@@ -33,7 +33,8 @@ export interface UndecidedIssue extends AccountedIssue {
 export type IssueAccountingRefusal =
   | { kind: "undecided"; issues: UndecidedIssue[] }
   | { kind: "conflicting_decision"; issue: AccountedIssue }
-  | { kind: "unkeepable"; issue: string };
+  | { kind: "unkeepable"; issue: string }
+  | { kind: "unclosable"; issue: string; issue_kind: LedgerIssueKind };
 
 export type IssueDecision = "close" | "keep_open";
 
@@ -335,6 +336,10 @@ export async function accountLandedIssues(db: Db, input: LandedScanInput): Promi
   for (const id of input.keepsOpen.keys()) {
     if (!set.has(id)) refusals.push({ kind: "unkeepable", issue: issue(id)?.short_id || id });
   }
+  for (const id of input.closes) {
+    const row = issue(id);
+    if (row && UNDELIVERABLE_ISSUE_KINDS.has(row.kind)) refusals.push({ kind: "unclosable", issue: row.short_id || id, issue_kind: row.kind });
+  }
   if (undecided.length > 0) refusals.unshift({ kind: "undecided", issues: undecided });
   return refusals.length > 0 ? { ok: false, refusals, accounting } : { ok: true, accounting };
 }
@@ -368,6 +373,9 @@ export function describeAccountingRefusals(refusals: readonly IssueAccountingRef
         break;
       case "unkeepable":
         lines.push(`${syntax.name("keep_open", refusal.issue)} refused: only an open issue that is neither a tracker nor a maintenance issue is kept open.`);
+        break;
+      case "unclosable":
+        lines.push(`${syntax.name("close", refusal.issue)} refused: ${refusal.issue} is ${refusal.issue_kind === "maintenance" ? "the project's maintenance issue" : "a tracker"}, which logs work and is never closed by a merge.`);
         break;
     }
   }

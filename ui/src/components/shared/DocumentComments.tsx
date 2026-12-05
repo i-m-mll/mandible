@@ -28,8 +28,6 @@ export type DocumentCommentThread = CommentMessage & {
   id: string;
   quote: string;
   range: MarkdownSourceRange | null;
-  /** Where a thread carried from elsewhere came from, such as the earlier round it was made on. */
-  origin?: { label: string; tip: string };
   draft?: boolean;
   resolved?: boolean;
   replies?: readonly (CommentMessage & { id: string })[];
@@ -78,10 +76,6 @@ export function useDocumentComments(scopeKey: string, drawerState?: {
 
 type CommentController = ReturnType<typeof useDocumentComments>;
 
-function CommentOrigin({ origin }: { origin: NonNullable<DocumentCommentThread['origin']> }) {
-  return <span className="document-comment__origin" {...appTip(origin.tip)}>{origin.label}</span>;
-}
-
 export function DocumentCommentsButton({ controller, count }: { controller: CommentController; count: number }) {
   return <button type="button" ref={controller.anchor} className="detail-pane-menu-trigger document-comments-button"
     aria-label={count ? `Comments (${count})` : 'Comments'} aria-expanded={controller.open}
@@ -123,7 +117,6 @@ export function DocumentCommentsDrawer({ controller, threads, onNavigate }: {
     return <SidebarItemRow key={thread.id} label={label} selectionLabel={label} selected={controller.selected === thread.id}
       className={thread.range ? undefined : 'document-comments__detached'}
       leading={<CommentAuthor message={thread} />}
-      badges={thread.origin && <CommentOrigin origin={thread.origin} />}
       detail={thread.range ? undefined : <s>{thread.quote}</s>}
       actions={<>
         {thread.onReopen && <CommentAction label="Reopen" icon={History} onClick={() => run(thread.onReopen!)} />}
@@ -251,14 +244,13 @@ export function DocumentCommentCard({ controller, thread }: { controller: Commen
       </span>
     </span>
     : null;
-  const message = (entry: CommentMessage, hover?: ReactNode, origin?: DocumentCommentThread['origin']) => <>
+  const message = (entry: CommentMessage, hover?: ReactNode) => <>
     <div className="document-comment__meta contextual-action-scope">
       <CommentAuthor message={entry} />
       <FadeText className="document-comment__meta-text">
         {entry.createdAt !== undefined && <time dateTime={new Date(entry.createdAt).toISOString()}>
           {formatRelativeTime(entry.createdAt, { style: 'recent' })}
         </time>}
-        {origin && <CommentOrigin origin={origin} />}
       </FadeText>
       {hover}
     </div>
@@ -270,7 +262,7 @@ export function DocumentCommentCard({ controller, thread }: { controller: Commen
     onPointerEnter={() => controller.hover(thread.id)} onPointerLeave={() => controller.hover(null)}>
     {edit && thread.onEdit && typeof thread.body === 'string'
       ? <CommentInput initial={thread.body} label="Add a comment…" autoFocus onSend={thread.onEdit} onCancel={() => setEdit(false)} />
-      : message(thread, actions, thread.origin)}
+      : message(thread, actions)}
     {thread.replies?.map(entry => <div key={entry.id} className="document-comment__reply">{message(entry)}</div>)}
     {thread.onReply && (reply
       ? <CommentInput label="Reply…" autoFocus onSend={thread.onReply} onCancel={() => setReply(false)} />

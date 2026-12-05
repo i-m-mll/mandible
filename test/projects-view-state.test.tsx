@@ -62,8 +62,6 @@ describe('ProjectsView', () => {
       if (url.includes('/audit')) {
         return new Response(JSON.stringify({
           repo: { id: 'r1', name: 'Repo One', root: '/repo/one', default_branch: 'main' },
-          maintenance_issue_ref: null,
-          maintenance_issue_note: 'No maintenance issue is configured.',
           worktree_inventory_known: true,
           entries: typeof entries === 'function' ? entries() : entries,
         }), { headers: { 'content-type': 'application/json' } });

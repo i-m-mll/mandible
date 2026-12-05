@@ -117,14 +117,19 @@ export function carryReviewLineRanges(before: string, after: string): (range: Re
 /** Artifacts and briefings share offsets in decoded text with the UTF-8 BOM omitted. */
 export const artifactReviewSource = (source: string): string => source.replace(/^\uFEFF/, "");
 
-export function carryReviewRangeKind(before: string, after: string, kind: ReviewRangeKind) {
+/**
+ * Maps a range from `before` into `after`. By default an edit inside the range stretches it over the edited text;
+ * `intact` keeps a range only where its whole quote survives unchanged.
+ */
+export function carryReviewRangeKind(before: string, after: string, kind: ReviewRangeKind, { intact = false } = {}) {
   const spans = before === after ? [] : matchingSpans(before, after);
   return (range: ReviewRange): CarriedReviewRange => {
     const original = reviewSelectionFromRange(before, range, kind);
     if (!original) return { status: "detached" };
     if (before === after) return { ...range, status: "preserved" };
     const mapped = mappedRange(before, after, spans, original.start, original.end);
-    const current = mapped && reviewRangeFromSelection(after, mapped.start, mapped.end, kind);
+    const candidate = mapped && reviewRangeFromSelection(after, mapped.start, mapped.end, kind);
+    const current = candidate && (!intact || candidate.quote === range.quote) ? candidate : null;
     if (current) return { ...current, status: current.start_offset === range.start_offset ? "preserved" : "moved" };
     const relocated = findUniqueReviewQuote(after, range.quote, kind);
     return relocated ? { ...relocated, status: "moved" } : { status: "detached" };

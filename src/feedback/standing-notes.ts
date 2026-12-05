@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "../db.js";
 import { requestOriginJson } from "../request-origin.js";
-import { carryReviewLineRanges, carryReviewRanges, reviewRangeMatches } from "./review-ranges.js";
+import { carryReviewRangeKind, reviewRangeMatches } from "./review-ranges.js";
 import { appendReviewAnnotation, createReviewRound, type ReviewActor, type ReviewAnnotationResult } from "./review-store.js";
 import type { CarriedReviewRange, ReviewRange, ReviewRangeKind, StandingDraftOrigin, StandingNote, StandingSourceReference } from "./review-types.js";
 
@@ -85,7 +85,7 @@ export function listStandingNotes(db: Db, target: Pick<StandingNoteSource, "docu
     let carry = maps.get(key);
     if (!carry) {
       const original = resolveSource(note.source_reference);
-      carry = original ? (target.rangeKind === "lines" ? carryReviewLineRanges : carryReviewRanges)(original.source, target.source)
+      carry = original ? carryReviewRangeKind(original.source, target.source, target.rangeKind, { intact: true })
         : () => ({ status: "detached" });
       maps.set(key, carry);
     }

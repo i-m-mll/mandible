@@ -40,6 +40,7 @@ import {
 import { startDaemon } from "../src/index.js";
 import { checkHealth } from "../src/lifecycle.js";
 import { readLedgerChangeFeed } from "../src/ledger/change-feed.js";
+import { planMaintenanceIssueRepair } from "../src/ledger/maintenance-issue-repair.js";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
 import { searchLedgerIssues } from "../src/ledger/issue-search.js";
 import { signedCommitObject } from "../src/commit-object.js";
@@ -250,6 +251,66 @@ describe("v280 annotation kind", () => {
         .map(({ id, kind }) => [id, kind]))).toEqual({
         filed: "annotation", "after-deleted": "annotation", "later-notes": "unknown", triaged: "bug", plain: "unknown",
       });
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("v281 one maintenance issue per project", () => {
+  it("plans every change by project without writing, then keeps the oldest log, folds later logs into it and makes the rest features", () => {
+    const db = migrateFixtureThrough(280);
+    try {
+      const project = (key: string) => addProject(db, { project_key: key }, 1).id;
+      const [alpha, beta, gamma] = ["alpha", "beta", "gamma"].map(project);
+      const issue = db.prepare(
+        `INSERT INTO ledger_issues (id, short_id, project_id, title, status, resolution, kind, created_at, updated_at, closed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const rows: Array<[id: string, project: string, title: string, resolution: string | null, kind: string]> = [
+        ["first", alpha, "Repo maintenance", "delivered", "maintenance"],
+        ["second", alpha, "Repo maintenance", null, "maintenance"],
+        ["chore", alpha, "Retire the archive", "delivered", "maintenance"],
+        ["other", alpha, "Unrelated", null, "bug"],
+        ["log", beta, "Repo maintenance", null, "maintenance"],
+        ["later", beta, " maintenance ", "duplicate", "maintenance"],
+        ["slot", gamma, "Declare output types", null, "maintenance"],
+      ];
+      rows.forEach(([id, projectId, title, resolution, kind], index) => issue.run(
+        id, id, projectId, title, resolution ? "closed" : "open", resolution, kind, index + 1, index + 1, resolution ? index + 1 : null,
+      ));
+      const issues = () => Object.fromEntries((db.prepare("SELECT id, kind, status, resolution FROM ledger_issues").all() as
+        Array<{ id: string; kind: string; status: string; resolution: string | null }>).map(({ id, ...rest }) => [id, rest]));
+      const before = issues();
+
+      const plan = planMaintenanceIssueRepair(db);
+      expect(issues()).toEqual(before);
+      expect(plan.rows.map(({ project, issue, change, ...rest }) => [project, issue, change, "of" in rest ? rest.of : null])).toEqual([
+        ["alpha", "first", "reopen_log", null],
+        ["alpha", "second", "duplicate_log", "first"],
+        ["alpha", "chore", "feature", null],
+        ["beta", "later", "duplicate_log", "log"],
+        ["gamma", "slot", "feature", null],
+      ]);
+      expect(plan.logs.map(({ project, issue }) => [project, issue])).toEqual([["alpha", "first"], ["beta", "log"]]);
+
+      migrate(db);
+      expect(issues()).toEqual({
+        first: { kind: "maintenance", status: "open", resolution: null },
+        second: { kind: "tracker", status: "closed", resolution: "duplicate" },
+        chore: { kind: "feature", status: "closed", resolution: "delivered" },
+        other: before.other,
+        log: before.log,
+        later: { kind: "tracker", status: "closed", resolution: "duplicate" },
+        slot: { kind: "feature", status: "open", resolution: null },
+      });
+      expect(db.prepare(
+        "SELECT source_issue_id, target_issue_id FROM ledger_relationship_edges WHERE link_type = 'duplicate_of' AND deleted_at IS NULL ORDER BY source_issue_id",
+      ).all()).toEqual([{ source_issue_id: "later", target_issue_id: "log" }, { source_issue_id: "second", target_issue_id: "first" }]);
+
+      expect(() => issue.run("third", "third", alpha, "Repo maintenance", "open", null, "maintenance", 9, 9, null)).toThrow();
+      expect(() => db.prepare("UPDATE ledger_issues SET status = 'closed', resolution = 'wontfix' WHERE id = 'first'").run()).toThrow("stays open");
+      expect(() => db.prepare("UPDATE ledger_issues SET kind = 'maintenance' WHERE id = 'slot'").run()).toThrow("keeps its kind");
     } finally {
       db.close();
     }

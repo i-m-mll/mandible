@@ -232,7 +232,6 @@ describe("GET /api/repos/:id/audit", () => {
     expect(getRepoScan).toHaveBeenCalledWith(repo.root, { refresh: false });
     expect(response.body).toMatchObject({
       repo: { id: "repo-1", name: "Example", root: repo.root, default_branch: "trunk" },
-      maintenance_issue_ref: null,
       worktree_inventory_known: true,
       entries: [{ branch: "safe", classification: "safe_candidate" }],
     });

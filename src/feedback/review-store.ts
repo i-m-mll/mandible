@@ -64,16 +64,18 @@ export function effectiveReviewAnnotations(db: Db, roundId: string, actorUserId:
   ).all(roundId, actorUserId) as ReviewAnnotation[];
 }
 
-export function reviewRoundsWithUnsentComments(db: Db, roundIds: readonly string[], actorUserId: string): Set<string> {
+/** The rounds among `roundIds` where the actor holds annotations, of `kind` when given, outside their latest submission. */
+export function reviewRoundsWithUnsentAnnotations(db: Db, roundIds: readonly string[], actorUserId: string,
+  kind?: ReviewAnnotation["annotation_kind"]): Set<string> {
   if (roundIds.length === 0) return new Set();
   const rows = db.prepare(`SELECT DISTINCT e.round_id FROM briefing_annotation_events e
     WHERE e.round_id IN (SELECT value FROM json_each(?)) AND e.actor_user_id = ?
-      AND e.annotation_kind = 'comment' AND ${EFFECTIVE_REVIEW_ANNOTATION}
+      AND (? IS NULL OR e.annotation_kind = ?) AND ${EFFECTIVE_REVIEW_ANNOTATION}
       AND NOT EXISTS (
         SELECT 1 FROM briefing_submission_annotations a WHERE a.annotation_event_id = e.id
           AND a.submission_id = (SELECT id FROM briefing_submissions
             WHERE round_id = e.round_id AND actor_user_id = e.actor_user_id ORDER BY ordinal DESC LIMIT 1)
-      )`).all(JSON.stringify(roundIds), actorUserId) as Array<{ round_id: string }>;
+      )`).all(JSON.stringify(roundIds), actorUserId, kind ?? null, kind ?? null) as Array<{ round_id: string }>;
   return new Set(rows.map(({ round_id }) => round_id));
 }
 

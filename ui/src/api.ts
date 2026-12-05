@@ -342,8 +342,6 @@ export type RepoAuditEntry = {
 
 export type RepoAudit = {
   repo: Record<string, unknown>;
-  maintenance_issue_ref: string | null;
-  maintenance_issue_note: string;
   worktree_inventory_known: boolean;
   entries: RepoAuditEntry[];
 };
@@ -3389,7 +3387,6 @@ export type BriefingRoundProjection = {
   directive_binding: null | { status: BriefingDirectiveBindingStatus; reason?: string };
   latest_frozen_membership?: null | { answer_event_ids: string[]; annotation_event_ids: string[]; comparison_target?: ReviewDocumentReference | null };
   annotations?: BriefingAnnotation[];
-  carried_annotations?: CarriedBriefingAnnotation[];
   standing_notes?: StandingNotePresentation[];
   submission_overlays?: BriefingSubmissionOverlaySummary[];
   selected_submission_overlay?: BriefingSubmissionOverlaySummary | null;
@@ -3419,6 +3416,8 @@ export type BriefingRoundSummary = {
   artifact_version_id: string;
   created_at: number;
   origin: null | { source: string | null; run_id: string | null; task_identity: string | null };
+  /** The reader holds annotations on this round that are not in their latest submission of it. */
+  unsent_annotations: boolean;
 };
 
 export type BriefingProjection = BriefingRoundProjection & {
@@ -3465,12 +3464,6 @@ export type BriefingAnnotation = {
     source: 'current_draft' | 'annotation_set';
     actor: { slug: string; display_name: string | null } | null;
   };
-};
-
-export type CarriedBriefingAnnotation = BriefingAnnotation & {
-  source_round_id: string;
-  source_round_ordinal: number;
-  anchor: CarriedReviewRange;
 };
 
 export type BriefingAnnotationOperation =
@@ -3842,23 +3835,6 @@ export function normalizeBriefingRoundProjection(payload: unknown): BriefingRoun
       return parsed;
     }).filter((entry): entry is BriefingAnnotation => entry !== null);
   }
-  const carriedAnnotations: CarriedBriefingAnnotation[] = [];
-  if (root.carried_annotations !== undefined) {
-    if (!Array.isArray(root.carried_annotations)) valid = false;
-    for (const entry of Array.isArray(root.carried_annotations) ? root.carried_annotations : []) {
-      const row = briefingRecord(entry);
-      const annotation = briefingAnnotation(entry);
-      const actor = briefingRecord(row.actor);
-      const source_round_id = briefingString(row.source_round_id);
-      const source_round_ordinal = briefingOptionalNumber(row.source_round_ordinal);
-      const placement = briefingCarriedRange(row.anchor, document?.source);
-      if (!annotation || !placement || !source_round_id || !source_round_ordinal || source_round_ordinal < 1
-          || !briefingString(actor.slug)) { valid = false; continue; }
-      carriedAnnotations.push({ ...annotation, source_round_id, source_round_ordinal, anchor: placement,
-        presentation: { source: 'annotation_set',
-          actor: { slug: briefingString(actor.slug), display_name: briefingOptionalString(actor.display_name) } } });
-    }
-  }
   const standingNotes = (Array.isArray(root.standing_notes) ? root.standing_notes : []).flatMap((entry): StandingNotePresentation[] => {
     const row = briefingRecord(entry);
     const id = briefingString(row.id);
@@ -3882,7 +3858,6 @@ export function normalizeBriefingRoundProjection(payload: unknown): BriefingRoun
     directive_binding: directiveBinding ?? null,
     ...(latestFrozenMembership !== undefined ? { latest_frozen_membership: latestFrozenMembership } : {}),
     ...(annotations ? { annotations } : {}),
-    carried_annotations: carriedAnnotations,
     standing_notes: standingNotes,
     items,
     valid,
@@ -4474,7 +4449,6 @@ export function normalizeBriefingProjection(payload: unknown): BriefingProjectio
     document: selected.document ?? null,
     directive_binding: selected.binding ?? null,
     latest_frozen_membership: selected.latest_frozen_membership ?? null,
-    carried_annotations: selected.carried_annotations,
     standing_notes: selected.standing_notes,
     annotations: rawSelectedOverlay == null
       ? currentAnnotations
@@ -4530,6 +4504,7 @@ export function normalizeBriefingProjection(payload: unknown): BriefingProjectio
       ordinal: briefingOptionalNumber(row.ordinal) ?? 0,
       artifact_version_id: briefingString(row.artifact_version_id),
       created_at: briefingOptionalNumber(row.created_at) ?? 0,
+      unsent_annotations: row.unsent_annotations === true,
       origin: row.origin == null ? null : {
         source: briefingOptionalString(origin.source),
         run_id: briefingOptionalString(origin.run_id),
