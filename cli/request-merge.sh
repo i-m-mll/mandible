@@ -65,119 +65,17 @@ validate_issue_ref_tokens() {
   done
 }
 
-# The Verification section is machine-owned: single non-empty paragraph,
-# no '#'-leading lines. Mirrors the daemon-side check in
-# src/request-change-message.ts.
-validate_verification_text() {
-  local text="$1"
-  if [[ -z "${text//[[:space:]]/}" ]]; then
-    echo "Error: --verification text must not be empty." >&2
-    exit 2
-  fi
-  local trimmed
-  trimmed=$(printf '%s\n' "$text" | canonicalize_verification_text)
-  if printf '%s\n' "$trimmed" | grep -qE '^[[:space:]]*$'; then
-    echo "Error: --verification text must be a single paragraph." >&2
-    exit 2
-  fi
-  local offending
-  offending=$(printf '%s\n' "$trimmed" | grep -nE '^#' || true)
+# git's commit-message cleanup drops a '#'-leading line, which would make the
+# merge commit differ from the message Mandible composes. Refused here, before
+# any protected-root or Git side effect; the daemon refuses it too.
+reject_comment_lines() {
+  local flag="$1" text="$2" offending
+  offending=$(printf '%s\n' "$text" | grep -nE '^#' || true)
   if [[ -n "$offending" ]]; then
-    echo "Error: --verification text must not contain '#'-leading lines:" >&2
+    echo "Error: ${flag} may not contain lines starting with '#':" >&2
     printf '%s\n' "$offending" >&2
     exit 2
   fi
-}
-
-# Strip trailing whitespace per line and drop leading/trailing blank lines, so
-# the CLI checks and the composed section see the same text the daemon will.
-canonicalize_verification_text() {
-  LC_ALL=C awk '
-    { sub(/\r$/, ""); sub(/[ \t]+$/, ""); lines[++n] = $0 }
-    END {
-      s = 1
-      while (s <= n && lines[s] == "") s++
-      e = n
-      while (e >= s && lines[e] == "") e--
-      for (i = s; i <= e; i++) printf "%s\n", lines[i]
-    }
-  '
-}
-
-# Refuse agent-authored text that claims a machine-owned section.
-reject_machine_owned_lines() {
-  local body="$1"
-  local offending
-  offending=$(printf '%s\n' "$body" |
-    grep -nE '^Verification:' || true)
-  if [[ -n "$offending" ]]; then
-    echo "Error: the change message may not author machine-owned lines:" >&2
-    printf '%s\n' "$offending" >&2
-    echo "Use --verification for the Verification section." >&2
-    exit 2
-  fi
-  # git's commit-message cleanup can drop a '#'-leading line, which would make
-  # the merge commit differ from the approved canonical bytes.
-  local commented
-  commented=$(printf '%s\n' "$body" | grep -nE '^#' || true)
-  if [[ -n "$commented" ]]; then
-    echo "Error: the change message may not contain lines starting with '#':" >&2
-    printf '%s\n' "$commented" >&2
-    echo "git's commit-message cleanup would strip them, breaking the canonical digest." >&2
-    exit 2
-  fi
-}
-
-# The request title is the merge commit subject; the whole description is the
-# body, with the Verification section placed before any trailing Caveats.
-compose_change_message() {
-  local branch_name="$1"
-  local title="$2"
-  local body="$3"
-  local verification="$4"
-
-  # Multi-line values travel through the environment: BSD awk rejects embedded
-  # newlines in -v assignments.
-  printf '%s\n' "$body" | \
-    MANDIBLE_CM_BRANCH="$branch_name" \
-    MANDIBLE_CM_TITLE="$title" \
-    MANDIBLE_CM_VERIFICATION="$verification" \
-    awk '
-    BEGIN {
-      branch = ENVIRON["MANDIBLE_CM_BRANCH"]
-      title = ENVIRON["MANDIBLE_CM_TITLE"]
-      verification = ENVIRON["MANDIBLE_CM_VERIFICATION"]
-    }
-    { sub(/\r$/, ""); lines[++n] = $0 }
-    END {
-      b1 = 1
-      while (b1 <= n && lines[b1] ~ /^[ \t]*$/) b1++
-      if (b1 > n) exit 3
-      b2 = n
-      while (b2 >= b1 && lines[b2] ~ /^[ \t]*$/) b2--
-
-      cav = 0
-      for (i = b1; i <= b2; i++) {
-        if (lines[i] ~ /^Caveats:/) { cav = i; break }
-      }
-      p2 = b2
-      if (cav > 0) {
-        p2 = cav - 1
-        while (p2 >= b1 && lines[p2] ~ /^[ \t]*$/) p2--
-      }
-
-      printf "Merge %s: %s\n", branch, title
-      if (b1 <= p2) {
-        printf "\n"
-        for (i = b1; i <= p2; i++) printf "%s\n", lines[i]
-      }
-      printf "\nVerification:\n%s\n", verification
-      if (cav > 0) {
-        printf "\n"
-        for (i = cav; i <= b2; i++) printf "%s\n", lines[i]
-      }
-    }
-  '
 }
 
 normalize_dirty_policy() {
@@ -402,17 +300,20 @@ ensure_clean_with_dirty_policy() {
   esac
 }
 
-# --- Canonical change message ---
-# Issues 7d64d8f and 4720024 — the merge commit message is authored, not
-# synthesized, and every merge request carries one. The command grammar
-# requires --message or --message-file plus --verification for a merge. It is
-# composed and validated here, before any protected-root or Git side effect.
+# --- Review text ---
+# Issue 426056c — the request carries its Description, Verification and
+# optional Caveats as separate fields; Mandible composes the Git message
+# `Merge <branch>: <title>` from them. Checked here, before any protected-root
+# or Git side effect.
 
-reject_machine_owned_lines "$change_message_body"
-
-validate_verification_text "$verification_text"
+if [[ -z "${verification_text//[[:space:]]/}" ]]; then
+  echo "Error: --verification text must not be empty." >&2
+  exit 2
+fi
+reject_comment_lines "the Description" "$change_message_body"
+reject_comment_lines "--verification" "$verification_text"
+reject_comment_lines "--caveats" "$caveats_text"
 validate_issue_ref_tokens
-verification_text=$(printf '%s\n' "$verification_text" | canonicalize_verification_text)
 
 # Issues 4cb0003 and a8bce67 — the title is the merge commit's author-written
 # subject; refuse rather than truncate.
@@ -420,14 +321,6 @@ if ! title_refusal=$(mandible_commit_subject_refusal "$title" "A merge request -
   printf 'Error: %s\n' "${title_refusal:-the commit subject rule could not be applied.}" >&2
   exit 2
 fi
-
-commit_message=$(compose_change_message \
-  "$branch" "$title" "$change_message_body" "$verification_text")
-if [[ -z "$commit_message" ]]; then
-  echo "Error: the change message could not be composed" >&2
-  exit 1
-fi
-canonical_message="true"
 
 # --- Validate local git context against requested repo ---
 

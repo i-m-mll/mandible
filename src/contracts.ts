@@ -666,7 +666,11 @@ export type MandibleRequest = {
   diff_summary: string | null;
   /** Authored Description; historical wire/storage name retained for signed evidence. */
   commit_message: string | null;
-  /** Issue 7d64d8f — SHA-256 of the canonical change message bytes, or null. */
+  /** A merge's authored Verification; null on non-merge and legacy merge rows. */
+  verification?: string | null;
+  /** A merge's authored Caveats, when it has any. */
+  caveats?: string | null;
+  /** SHA-256 of the exact Git message bytes of a merge, or null. */
   commit_message_digest?: string | null;
   spec_content: string | null;
   repo?: string;

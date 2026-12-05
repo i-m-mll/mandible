@@ -10,7 +10,8 @@ export type GitReviewDocument = {
 
 export type RequestReviewNarrative = { kind: "request_narrative"; request_id: string; sha256: string };
 
-export type RequestReviewDescription = { kind: "request_description"; text: string };
+/** A request's authored review text: its Description, and for a merge its Verification and Caveats. */
+export type RequestReviewText = { kind: "request_description" | "request_verification" | "request_caveats"; text: string };
 
 export type RequestReviewFile = {
   kind: "request_file";
@@ -24,7 +25,7 @@ export type RequestReviewFile = {
 
 export type SpaceReviewDocument = { kind: "space_saved_source"; history_id: string; generation: number };
 
-export type ReviewDocumentReference = ArtifactReviewDocument | GitReviewDocument | RequestReviewDescription
+export type ReviewDocumentReference = ArtifactReviewDocument | GitReviewDocument | RequestReviewText
   | RequestReviewNarrative | RequestReviewFile | SpaceReviewDocument;
 
 export type ReviewDocumentBinding = {

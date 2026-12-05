@@ -213,7 +213,7 @@ The check is read-only: it verifies that no tracked worktree changes or in-progr
 Submit a merge request. An ungated merge lands before the command returns; a gated one waits in the approvals queue. A request of another kind is submitted with `mandible request force-push|branch-delete|config-change|data-delete --command <command>`.
 
 ```
-mandible request merge <branch> --title <text> --issue <id> (--message <text> | --message-file <file>) --verification <text> [options]
+mandible request merge <branch> --title <text> --issue <id> (--message <text> | --message-file <file>) --verification <text> [--caveats <text>] [options]
 ```
 
 **Required for a merge request:**
@@ -223,9 +223,9 @@ mandible request merge <branch> --title <text> --issue <id> (--message <text> | 
 | `<branch>` | Branch to merge into the protected branch |
 | `--title <text>` | Request title; for a merge, the commit subject (at most 72 characters) |
 | `--issue <id>`, `--closes-issue <id>`, or `--keeps-open <id>=<what remains>` | At least one issue (repeatable) |
-| `--message <text>` | Agent-authored canonical change message (see below) |
-| `--message-file <file>` | Alternative to `--message`: read the change message from a file (`-` for stdin) |
-| `--verification <text>` | The checks run and their results; becomes the `Verification:` section |
+| `--message <text>` | The Description: what was done (see below) |
+| `--message-file <file>` | Alternative to `--message`: read the Description from a file (`-` for stdin) |
+| `--verification <text>` | Why we believe the change achieves its goal; becomes the `Verification:` section |
 
 **Options:**
 
@@ -235,6 +235,7 @@ mandible request merge <branch> --title <text> --issue <id> (--message <text> | 
 | `--ref-issue <id>` | Alias for `--issue` |
 | `--closes-issue <id>` | Issue ID to close on successful merge (repeatable) |
 | `--keeps-open <id>=<what remains>` | Keep a landed issue open and record what remains of it (repeatable) |
+| `--caveats <text>` | Known limitations and uncertainty; becomes the `Caveats:` section |
 | `--diff-summary <text>` | Override diff (auto-generated, truncated at 100KB) |
 | `--handoff <text>` | Post-merge handoff note for next session |
 | `--depends-on <id>` | Request ID that must complete first |
@@ -253,17 +254,17 @@ The script auto-detects:
 
 The daemon captures merge counts and the unified diff from the exact reviewed commits. The CLI displays the returned counts rather than computing a second set locally.
 
-**Canonical change message:**
+**Merge commit message:**
 
-`--message` / `--message-file` supply prose only: an outcome line, then `Why:` and an optional `Caveats:` section; all of it is the commit body. The CLI owns the rest of the template — the `Merge <branch>: <title>` subject from `--title`, and the `Verification:` section from `--verification`. A merge title over 72 characters, or one spanning lines, is refused rather than truncated. Authoring the Verification heading or a `#`-leading line is refused. Issue references and closure targets are separate structured fields; commit messages have no operational semantics.
+The author writes three fields: the Description (`--message` / `--message-file`), what was done; `--verification`, why we believe the change achieves its goal; and optionally `--caveats`, the known limitations and uncertainty. Mandible generates the merge commit message from them and the title: `Merge <branch>: <title>`, the Description, `Verification:` and, when present, `Caveats:`. A merge title over 72 characters, or one spanning lines, is refused rather than truncated, and a `#`-leading line in any field is refused. Issue references and closure targets are separate structured fields; commit messages have no operational semantics.
 
-Every merge request, including a `--supersedes` replacement, must carry the message and its verification text. The daemon refuses a merge request without them and names the missing flag, so no client can submit one.
+Every merge request, including a `--supersedes` replacement, must carry a Description and verification text. The daemon refuses a merge request without them and names the missing flag.
 
-The daemon validates canonical formatting and the Verification section. It then records the SHA-256 of the exact stored bytes and freezes both once the request leaves `pending`. `mandible request land` re-verifies that digest against the exact bytes it fetched, asserts they are already canonical, and commits them on every merge path, aborting rather than falling back. A request submitted before messages were required, and therefore carrying none, still merges with git's own default merge message.
+The daemon stores the fields in canonical form and records the SHA-256 of the exact generated message, recomputing it whenever the title, branch or a field is revised, and freezes them once the request leaves `pending`. `mandible request land` re-verifies that digest against the exact bytes it commits on every merge path, aborting rather than falling back. A request submitted before messages were required, and therefore carrying none, still merges with git's own default merge message.
 
 **No separate spec:**
 
-Requests carry no spec, and `--spec` / `--spec-file` are unknown options. The change message states the request's intent. If something must be done by hand after the merge, say what it is and who does it under `Caveats:`. A substantial design belongs in a tracked document registered as an artifact and linked to the request's issue, where it is versioned and reviewable as a Briefing. Requests submitted before this rule keep their stored spec, which the approval page shows read-only.
+Requests carry no spec, and `--spec` / `--spec-file` are unknown options. The change message states the request's intent. If something must be done by hand after the merge, say what it is and who does it under `--caveats`. A substantial design belongs in a tracked document registered as an artifact and linked to the request's issue, where it is versioned and reviewable as a Briefing. Requests submitted before this rule keep their stored spec, which the approval page shows read-only.
 
 **Pre-flight checks:**
 

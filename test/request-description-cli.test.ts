@@ -30,7 +30,6 @@ describe("command approval Description authoring", () => {
     expect(bodies).toHaveLength(2);
     for (const body of bodies) {
       expect(body.commit_message).toBe(text);
-      expect(body.canonical_message).toBe(false);
       expect(body.command).toBe("echo exact-private-action");
     }
   });

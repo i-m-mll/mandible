@@ -50,8 +50,7 @@ export function publishTestCandidate(db: Db, repo: string, request: MandibleRequ
  * as route payload fields and as the equivalent `mandible request merge` flags.
  */
 export const MERGE_CHANGE_MESSAGE = {
-  canonical_message: true,
-  commit_message: "Fixture outcome\n\nWhy:\nFixture.\n\nVerification:\nFixture checks pass.\n",
+  commit_message: "Fixture outcome\n\nWhy:\nFixture.\n",
   verification: "Fixture checks pass.",
 } as const;
 export const MERGE_CHANGE_MESSAGE_FLAGS: readonly string[] = [

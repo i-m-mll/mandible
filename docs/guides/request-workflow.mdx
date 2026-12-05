@@ -32,21 +32,23 @@ The agent runs:
 
 ```bash
 mandible request merge feature/add-dark-mode \
-  --title "Merge feature/add-dark-mode: dark mode support" \
+  --title "dark mode support" \
   --closes-issue abc1234 \
-  --message-file ./change-message.md \
-  --verification "Unit and UI suites pass; dark mode checked in the dashboard."
+  --message-file ./description.md \
+  --verification "Unit and UI suites pass; dark mode checked in the dashboard." \
+  --caveats "Charts keep the light palette until their theme lands."
 ```
 
 For merges, the `mandible request merge` CLI automatically detects the protected branch and repository, computes diff stats, runs Mandible's read-only merge preflight, checks for duplicate requests, and submits everything to the Mandible API. Use `--issue` for reference-only issue context and `--closes-issue` only for issues the merge should close. The daemon accounts for every issue the merge lands: a `done` issue closes unless `--keeps-open <id>=<what remains>` keeps it open, an open issue linked `fixed_by` a closing issue closes with it unless kept open, a `done` parent closes once its last open child closes, and any other landed issue must be decided with one of the two flags before the request is accepted. An issue with an open child or work the head does not contain is held: if it would otherwise close, it closes once the merge finds those holds released, so an issue whose work spans several requests closes with whichever merges last; `--keeps-open` keeps it open; with neither it stays open without a decision. Children never close by derivation; name each one that should close. Once a request is submitted, its closures, keep-open decisions and head are frozen; change them with `--supersedes`. The submission output lists the issues that close, close when released, stay open with a remainder, and are held open. To replace reviewed bytes, pass `--supersedes <request>` and carry every staged action identically or dispose it with repeatable `--drop-superseded-action <ordinal>:<reason>`.
 
 The command returns once the request is submitted. Request results reach the submitting session asynchronously as a notification. A person at a terminal who wants to wait for the outcome runs `mandible request watch <request>`, which exits 0 only when the request completes.
 
-`change-message.md` holds the agent-authored change message: an outcome line,
-then a short `Why:` paragraph, and an optional `Caveats:` section for any
-post-merge manual step. The CLI makes the subject `Merge <branch>: <title>`
-from the request title (at most 72 characters), puts the message in the body,
-and adds the `Verification:` section. Requests carry no separate spec; a substantial design
+`description.md` holds the Description: what was done and why. `--verification`
+says why we believe the change achieves its goal, and the optional `--caveats`
+gives known limitations, uncertainty and any post-merge manual step. Mandible
+generates the merge commit message from these fields: the subject
+`Merge <branch>: <title>` from the request title (at most 72 characters), the
+Description, `Verification:` and `Caveats:`. Requests carry no separate spec; a substantial design
 belongs in a tracked document registered as an artifact and linked to the
 issue.
 
@@ -114,9 +116,9 @@ The API receives a payload roughly like:
   "additions": 340,
   "deletions": 45,
   "diff_summary": "src/theme.ts | 120 ++++...\nsrc/settings.tsx | 85 +++...",
-  "commit_message": "Merge feature/add-dark-mode: dark mode support\n\nWhy:\nAdds a dark mode toggle to the settings panel...\n\nVerification:\nUnit and UI suites pass.",
-  "canonical_message": true,
+  "commit_message": "Adds a dark mode toggle to the settings panel...",
   "verification": "Unit and UI suites pass.",
+  "caveats": "Charts keep the light palette until their theme lands.",
   "issue_closures": ["abc1234"],
   "session_id": "sess-xyz",
   "execution_mode": "daemon"
@@ -144,7 +146,7 @@ The user examines the request in the dashboard. They can see:
 
 - **Diff stats** — How many files changed, lines added/deleted. A quick sanity check.
 - **Diff summary** — The git stat output showing which files were touched.
-- **Commit message** — The canonical change message: the outcome, why it matters, any post-merge caveats, and the verification run. This is the primary review surface.
+- **Description, Verification and Caveats** — What was done, why we believe it works, and its known limitations. Mandible generates the merge commit message from them. This is the primary review surface.
 - **Linked issues** — Click through to the issue details for full context.
 - **Prerequisites** — Every direct prerequisite has a navigable request reference, readiness, status, and outcome. Approval remains blocked until all prerequisites succeed; missing or ambiguous references and unavailable readiness data also block approval. Repeat `--depends-on <request>` when submitting to declare multiple prerequisites.
 

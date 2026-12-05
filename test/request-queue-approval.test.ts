@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { waitUntil } from "./helpers/wait-until.js";
+import { composeMergeMessage } from "../src/request-change-message.js";
 import { RequestQueue, RequestQueueError } from "../src/request-queue.js";
 import { reviewSubmissionAnnotations } from "../src/feedback/review-store.js";
 import { reviewedMergeMessage, verifyReviewSubmission } from "../src/feedback/review-attestation.js";
@@ -113,8 +114,8 @@ describe("request queue", () => {
       expect(published.replace(/^gpgsig [^]*?-----END SSH SIGNATURE-----\n/m, "")).toBe(touch.message.toString("utf8").trimEnd());
       expect(touch.message.toString("utf8")).toMatch(new RegExp(`^tree ${request.merge_candidate_tree_sha}\nparent ${base}\nparent ${request.merge_head_sha}\n`));
       const message = touch.message.toString("utf8").slice(touch.message.indexOf("\n\n") + 2);
-      expect(message).not.toBe(request.commit_message);
-      expect(reviewedMergeMessage(message)).toBe(request.commit_message);
+      expect(message).not.toBe(composeMergeMessage(request));
+      expect(reviewedMergeMessage(message)).toBe(composeMergeMessage(request));
       expect(await verifyReviewSubmission(db, approval!.review_submission_id!)).toMatchObject({ state: "signed", statement: { outcome: { kind: "approve" } } });
       const signers = path.join(repo, ".git", "approval-signers");
       fs.writeFileSync(signers, `${signing.credentialId} ${fs.readFileSync(`${signing.keyPath}.pub`, "utf8").trim()}\n`);

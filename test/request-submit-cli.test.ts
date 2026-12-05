@@ -229,7 +229,7 @@ describe("action-specific request preparation", () => {
       expect(server.bodies[0]).toMatchObject({
         type: "config-change", command, repo: "example", base_branch: null,
         head_branch: null, target_repo_root: null, protected_root_dirty_action: null,
-        canonical_message: false, issue_references: ["settings123"], actions: [],
+        issue_references: ["settings123"], actions: [],
         depends_on_ids: ["source123", "validation123"],
       });
       expect(fs.realpathSync(String(server.bodies[0].cwd))).toBe(fs.realpathSync(executionDir));

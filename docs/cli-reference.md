@@ -51,7 +51,7 @@ mandible issue markdown <audit|normalize|export> [opts]
 mandible request list [--json] [--repo R] [--head B] [--base B] [--status S] [--type T]
 mandible request check [--branch B] [--repo R] [--target B] [--cwd P] [--closes-issue <id>]... [--keeps-open <id>=<what remains>]... [--approval] [--json]
 mandible request merge <branch> --title <text> [--issue <id>]... [--closes-issue <id>]... [--keeps-open <id>=<what remains>]...
-  (--message T | --message-file F) --verification T [--narrative F] [--target B] [--approval]
+  (--message T | --message-file F) --verification T [--caveats T] [--narrative F] [--target B] [--approval]
   [--promote-briefing GROUP EXPECTED-BASE PROPOSAL]
   [--diff-summary T] [--handoff T] [--repo R]
   [--cwd P] [--target B] [--depends-on ID] [--dirty-policy block|allow-untracked|stash|branch-off]
@@ -66,7 +66,7 @@ mandible request review reply <request> <comment> --message <text> [--json]
 mandible request review address <request> <comment> [--json]
 mandible request review approval <request> > review.json    # operator only
 mandible request approve <request> (--revision <n> | --review <file>)    # operator only
-mandible request deliver <branch> --title <text> (--message T | --message-file F) --verification T
+mandible request deliver <branch> --title <text> (--message T | --message-file F) --verification T [--caveats T]
   [--issue <id>] [--kind <kind>] [--dirty-policy block|allow-untracked|stash|branch-off]    # operator only
 mandible request land <branch> [opts]    # executes the merge; invoked by daemon
 mandible commit -m <message>    # operator only; commits the staged changes to the protected branch with one touch

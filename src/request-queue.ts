@@ -93,8 +93,8 @@ import {
   commitSubjectRequirement,
   changeMessageDigest,
   isCanonicalChangeMessage,
-  validateCanonicalChangeMessage,
-  type CanonicalChangeMessageFields,
+  canonicalReviewField,
+  composeMergeMessage,
 } from "./request-change-message.js";
 import type { RequestHook, RebuildFailure } from "./types.js";
 import type { RuntimePublicationBinding } from "./runtime-handoff-proof.js";
@@ -2283,14 +2283,9 @@ export class RequestQueue {
           || Buffer.byteLength(payload.narrative) > 128 * 1024 || /[\u0000\uD800-\uDFFF]/u.test(payload.narrative))) {
         throw new RequestQueueError("invalid_command", "A review narrative must be nonblank UTF-8 Markdown of at most 128 KiB.");
       }
-      const descriptionError = requestDescriptionRequirement(payload);
-      if (descriptionError) throw { status: 400, message: descriptionError };
       const titleError = (payload.type ?? "merge") === "merge" ? commitSubjectRequirement(payload.title, "A merge request title") : null;
       if (titleError) throw { status: 400, message: titleError };
-      const canonical = this.resolveCanonicalChangeMessage(
-        payload.commit_message ?? null, payload.canonical_message === true,
-        { verification: payload.verification },
-      );
+      const canonical = this.resolveReviewText(payload.type ?? "merge", payload.title, payload.head_branch, payload);
       if (!this.allowExternalEffects && (payload.type ?? "merge") === "merge") {
         this.requireExternalEffects("Merge request preparation");
       }
@@ -2421,7 +2416,7 @@ export class RequestQueue {
       const accounted = await this.accountSubmissionIssues(payload, mergeCheck, custody);
       const approvalRequired = (payload.type ?? "merge") !== "merge" ||
         this.mergeGated(payload.repo, payload.base_branch, payload.approval_required === true);
-      if (!approvalRequired && (mergeCheck.status !== "clean" || !candidateTreeSha || !payload.merge_head_sha || !canonical.message)) {
+      if (!approvalRequired && (mergeCheck.status !== "clean" || !candidateTreeSha || !payload.merge_head_sha || !canonical.digest)) {
         throw new RequestQueueError(
           "merge_check_failed",
           "A merge that needs no approval executes from its exact candidate, and none could be computed for this request.",
@@ -2446,7 +2441,9 @@ export class RequestQueue {
         title: payload.title,
         cwd: payload.cwd ?? null,
         diff_summary: payload.diff_summary ?? null,
-        commit_message: canonical.message,
+        commit_message: canonical.commit_message,
+        verification: canonical.verification,
+        caveats: canonical.caveats,
         commit_message_digest: canonical.digest,
         // Issue 8ae6b5f — new requests carry no spec; the column holds history.
         spec_content: null,
@@ -2507,6 +2504,8 @@ export class RequestQueue {
         cwd,
         diff_summary,
         commit_message,
+        verification,
+        caveats,
         commit_message_digest,
         spec_content,
         narrative,
@@ -2565,6 +2564,8 @@ export class RequestQueue {
         @cwd,
         @diff_summary,
         @commit_message,
+        @verification,
+        @caveats,
         @commit_message_digest,
         @spec_content,
         @narrative,
@@ -2653,6 +2654,8 @@ export class RequestQueue {
           ...request,
           depends_on_ids: JSON.stringify(request.depends_on_ids),
           commit_message_digest: request.commit_message_digest ?? null,
+          verification: request.verification ?? null,
+          caveats: request.caveats ?? null,
           repo: request.repo ?? null,
           base_branch: request.base_branch ?? null,
           head_branch: request.head_branch ?? null,
@@ -3883,42 +3886,28 @@ export class RequestQueue {
   }
 
   /**
-   * Issue 7d64d8f — resolve the stored `commit_message` / `commit_message_digest`
-   * pair from a submitted message and the submitter's canonical declaration.
-   *
-   * When the message is declared canonical it is stored in canonical form and
-   * bound to its digest, so the bytes the reviewer approves are byte-identical
-   * to the bytes the merge commits. Otherwise the message is stored verbatim
-   * as explanatory Markdown with no Git digest. Historical rows and snapshots
-   * retain their original keys and bytes.
+   * Issue 426056c — the stored review text of a request and the digest of its
+   * Git message. A merge's Description, Verification and Caveats are stored in
+   * canonical form, and the digest binds the exact bytes composeMergeMessage
+   * generates from them with the title and head branch. Any other request's
+   * Description is explanatory Markdown, stored verbatim with no digest.
    */
-  private resolveCanonicalChangeMessage(
-    message: string | null,
-    declaredCanonical: boolean,
-    fields: CanonicalChangeMessageFields,
-  ): { message: string | null; digest: string | null } {
-    if (!declaredCanonical) {
-      return { message: message ?? null, digest: null };
-    }
-    const canonical = canonicalizeChangeMessage(message);
-    if (canonical.length === 0) {
-      throw {
-        status: 400,
-        message: "canonical_message was declared but commit_message is empty.",
-      };
-    }
-    // Validate the machine-owned envelope at the daemon boundary, before the
-    // bytes are digested and become immutable. The CLI runs the same checks for
-    // fast feedback, but this is the one that binds every submitter.
-    const invalid = validateCanonicalChangeMessage(canonical, fields);
-    if (invalid) {
-      throw { status: 400, message: invalid };
-    }
-    // Digest the exact stored octets, not a re-normalized copy.
-    if (!isCanonicalChangeMessage(canonical)) {
-      throw { status: 500, message: "Canonicalization did not produce canonical bytes." };
-    }
-    return { message: canonical, digest: changeMessageDigest(canonical) };
+  private resolveReviewText(
+    type: string,
+    title: string,
+    headBranch: string | null | undefined,
+    fields: { commit_message?: string | null; verification?: string | null; caveats?: string | null },
+  ): { commit_message: string | null; verification: string | null; caveats: string | null; digest: string | null } {
+    const descriptionError = requestDescriptionRequirement({ ...fields, type });
+    if (descriptionError) throw { status: 400, message: descriptionError };
+    if (type !== "merge") return { commit_message: fields.commit_message ?? null, verification: null, caveats: null, digest: null };
+    const stored = {
+      commit_message: canonicalReviewField(fields.commit_message),
+      verification: canonicalReviewField(fields.verification),
+      caveats: canonicalReviewField(fields.caveats),
+    };
+    const message = composeMergeMessage({ title, head_branch: headBranch, ...stored });
+    return { ...stored, digest: changeMessageDigest(message) };
   }
 
   private signatureVerificationForRequest(request: MandibleRequest): Record<string, unknown> | null {
@@ -4050,48 +4039,40 @@ export class RequestQueue {
         }
       }
 
-      // Issue 7d64d8f — canonical change message immutability. Once a request
-      // carrying a canonical message leaves `pending` (approved, executing, or
-      // already executed), the reviewed bytes are the bytes the merge uses, so
-      // they can no longer be edited in place; requeue the request to pending
-      // first and re-review. Free-form review text keeps its prior edit surface.
-      // `canonical_message` is honoured on presence, not truthiness: an explicit
-      // `false` is a demotion back to free-form review text and must take the
-      // same pending-only path (and must not fall through as "no fields to
-      // update"), not be silently ignored.
-      const editsMessageBytes = "commit_message" in payload && payload.commit_message !== undefined;
-      const declaresCanonicalFlag = "canonical_message" in payload;
-      if (editsMessageBytes || declaresCanonicalFlag) {
-        if (request.commit_message_digest && request.status !== "pending") {
+      // Issue 426056c — the Git message of a merge is a function of its title,
+      // head branch, Description, Verification and Caveats, so a revision of any
+      // of them recomputes its digest. The reviewed bytes are frozen once the
+      // request leaves pending (the UPDATE below is guarded on pending too).
+      const textFields = ["commit_message", "verification", "caveats"] as const;
+      const touchesText = textFields.some((field) => payload[field] !== undefined);
+      const touchesComposer = touchesText || (effectiveType === "merge" &&
+        (["title", "head_branch", "type"] as const).some((field) => payload[field] !== undefined));
+      if (touchesComposer) {
+        if (request.status !== "pending") {
           throw {
             status: 409,
-            message:
-              "The canonical change message is immutable once the request leaves pending; " +
-              "requeue the request to pending before editing it.",
+            message: "A request's reviewed text is immutable once it leaves pending; requeue it to pending before editing it.",
           };
         }
-        const nextRaw = editsMessageBytes
-          ? (payload.commit_message as string | null)
-          : request.commit_message;
-        const declaredCanonical = declaresCanonicalFlag
-          ? payload.canonical_message === true
-          : request.commit_message_digest != null;
-        const descriptionError = requestDescriptionRequirement({
-          type: effectiveType,
-          commit_message: nextRaw,
-          canonical_message: declaredCanonical,
-          verification: payload.verification as string | null | undefined,
-        });
-        if (descriptionError) throw { status: 400, message: descriptionError };
-        const resolved = this.resolveCanonicalChangeMessage(
-          nextRaw ?? null,
-          declaredCanonical && (nextRaw ?? "").length > 0,
-          {
-            verification: payload.verification as string | null | undefined,
-          },
+        if (effectiveType === "merge" && request.commit_message_digest != null && request.verification == null &&
+            (payload.commit_message === undefined || payload.verification === undefined)) {
+          throw {
+            status: 400,
+            message: "This merge request's Git message predates separate fields; revise its Description and Verification together.",
+          };
+        }
+        const next = Object.fromEntries(textFields.map((field) =>
+          [field, payload[field] !== undefined ? payload[field] as string | null : request[field] ?? null]));
+        const resolved = this.resolveReviewText(
+          effectiveType,
+          (payload.title as string | undefined) ?? request.title,
+          (payload.head_branch as string | undefined) ?? request.head_branch,
+          next,
         );
-        updates.push("commit_message = ?");
-        values.push(resolved.message);
+        for (const field of textFields) {
+          updates.push(`${field} = ?`);
+          values.push(resolved[field]);
+        }
         updates.push("commit_message_digest = ?");
         values.push(resolved.digest);
       }
@@ -4567,7 +4548,7 @@ export class RequestQueue {
   }
 
   private reviewedChangeMessage(request: MandibleRequest): string {
-    const message = request.commit_message;
+    const message = composeMergeMessage(request);
     if (!message || !isCanonicalChangeMessage(message) || changeMessageDigest(message) !== request.commit_message_digest) {
       throw new RequestQueueError("merge_check_failed", "The reviewed change message does not match its digest; requeue and reapprove. No protected state changed.");
     }
@@ -4997,7 +4978,7 @@ export class RequestQueue {
     catch { return `Merge commit ${mergeSha} is not an available commit in ${cwd}.`; }
     if (facts.tree !== request.merge_candidate_tree_sha) return "The merge commit's tree is not the admitted candidate tree.";
     if (facts.parents.join(" ") !== mergeParents(request.merge_preflight_base_sha, request.merge_head_sha).join(" ")) return "The merge commit's parents are not the admitted base and head.";
-    if (canonicalizeChangeMessage(facts.message) !== request.commit_message) return "The merge commit's message is not the admitted change message.";
+    if (canonicalizeChangeMessage(facts.message) !== composeMergeMessage(request)) return "The merge commit's message is not the admitted change message.";
     return null;
   }
 
@@ -6531,7 +6512,7 @@ export class RequestQueue {
       const published = (await readGitCommitFacts(cwd, mergeSha, options));
       const parents = published.parents;
       if (parents.join(" ") !== mergeParents(state.prepared.base_sha, state.prepared.head_sha).join(" ") || published.tree !== state.prepared.tree_sha) return "Published commit differs from the exact reviewed candidate.";
-      if (request.commit_message_digest && canonicalizeChangeMessage(reviewedMergeMessage(published.message)) !== request.commit_message) return "Published commit message differs from the reviewed canonical message.";
+      if (request.commit_message_digest && canonicalizeChangeMessage(reviewedMergeMessage(published.message)) !== composeMergeMessage(request)) return "Published commit message differs from the reviewed canonical message.";
       (await childOutput("git", ["merge-base", "--is-ancestor", mergeSha, `refs/heads/${request.base_branch}`], { cwd, ...options, stdio: "ignore" }));
     } catch {
       return "Exact signed candidate publication could not be verified on the protected branch.";
@@ -8416,7 +8397,8 @@ export class RequestQueue {
     const request = this.requireRequest(id);
     const custody = this.custodyAuthority(request);
     return JSON.stringify([request.id, request.status, request.approved_at, request.last_executed_at,
-      request.command, request.commit_message, request.commit_message_digest, request.approved_by_user_id,
+      request.command, request.title, request.commit_message, request.verification, request.caveats,
+      request.commit_message_digest, request.approved_by_user_id,
       request.execution_evidence_id,
       request.cwd, request.target_repo_root, request.base_branch, request.head_branch,
       request.merge_preflight_base_sha, request.merge_head_sha, request.merge_effective_head_sha, request.merge_candidate_tree_sha, request.merge_candidate_pin_sha, custody]);

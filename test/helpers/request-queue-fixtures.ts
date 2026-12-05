@@ -754,7 +754,6 @@ export const REQUEST_COMMAND_REVIEW = {
 /** A merge on the approved path; a test of a merge that needs no approval overrides `approval_required`. */
 export const REQUEST_MERGE_REVIEW = {
   approval_required: true,
-  commit_message: "Exercise the reviewed private merge.\n\nWhy:\nVerify the authorization contract against an isolated Git fixture.\n\nVerification:\nThe fixture validates the requested state transition.\n",
-  canonical_message: true,
+  commit_message: "Exercise the reviewed private merge.\n\nWhy:\nVerify the authorization contract against an isolated Git fixture.\n",
   verification: "The fixture validates the requested state transition.",
 };
