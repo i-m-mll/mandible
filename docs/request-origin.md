@@ -35,7 +35,7 @@ Claude SessionStart retains session-level projection into `CLAUDE_ENV_FILE`. Pre
 | Block content/tree changes, detach and deletion | `ledger_events`: `space_block` | Authored structure sequence checks rollback, failed history insertion and notification after outer commit. |
 | Managed, Git and historical document import | Space/block events inside the import transaction | Publication tests verify imported origins and rollback without an orphan Space or history. |
 | Publication preparation, worktree/commit/version changes and request binding | `ledger_events`: `space_publication`; destination checkout owns the project feed | Publication and request-publication tests verify native origin, frozen content, partial progress and atomic binding. |
-| Conversation tags, notes, star and archive state | `ledger_events`: `conversation_metadata` | Metadata tests cover authenticated authority, distinct native sessions, no-op/failure and reservation archive/unarchive. |
+| Conversation notes, star and archive state | `ledger_events`: `conversation_metadata` | Metadata tests cover authenticated authority, distinct native sessions, no-op/failure and reservation archive/unarchive. |
 
 Events contain entity/owner identifiers, operation and changed field names. Bodies, titles, tags, notes, embedded snapshots and publication content are compared only in memory. Existing legacy document history retains its original provenance; migration does not identify a historical author from the current request.
 

@@ -43,9 +43,9 @@ export type MandibleCommand = RegistryCommand | (Command<string, CommandContext>
 /** A run of a menu's items, set apart from the next; `choices` when its checked items are one choice among them. */
 export type CommandMenuGroup = { readonly commands: readonly CommandMenuEntry[]; readonly choices?: boolean };
 
-/** A menu item that opens a submenu of `groups` in place of running; with `reason`, disabled for that reason. */
+/** A menu item that opens, beside it and in place of running, a submenu of command groups or a panel of controls; with `reason`, disabled for that reason. */
 export type SubmenuCommand = Pick<Command<string, CommandContext>, 'id' | 'title' | 'label' | 'reason'> & Pick<Offered, 'icon'> & {
-  readonly submenu: readonly CommandMenuGroup[];
+  readonly submenu: readonly CommandMenuGroup[] | { readonly panel: ReactNode };
 };
 
 /** What one menu item shows: a command, or a submenu of commands. */

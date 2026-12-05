@@ -7,7 +7,7 @@
 //   - The graph-selection seed reads the relationship/issue source through the
 //     BACKEND graph endpoint (`getGraph`), never a direct UI DB read, and turns
 //     the selection into the same predicate AST.
-//   - The "label X" and "saved filter" seeds build the shared predicate shape.
+//   - The "tag X" and "saved filter" seeds build the shared predicate shape.
 
 import { render, screen, cleanup, fireEvent, waitFor } from './helpers/dom.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -51,8 +51,8 @@ describe('SpaceSeedDialog', () => {
     render(<SpaceSeedDialog spaceId="space-1" projectId="proj-1" />);
     // Default source is the saved-filter composer; add a chip token.
     fireEvent.click(screen.getByTestId('seed-source-filter'));
-    const input = screen.getByPlaceholderText('label:auth -kind:unknown') as HTMLInputElement;
-    fireEvent.input(input, { target: { value: 'label:auth' } });
+    const input = screen.getByPlaceholderText('tag:ui -kind:unknown') as HTMLInputElement;
+    fireEvent.input(input, { target: { value: 'tag:ui' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
     fireEvent.click(screen.getByTestId('seed-submit'));
@@ -60,8 +60,8 @@ describe('SpaceSeedDialog', () => {
     await waitFor(() => expect(seedSpaceMock).toHaveBeenCalledTimes(1));
     const [spaceId, body] = seedSpaceMock.mock.calls[0];
     expect(spaceId).toBe('space-1');
-    // Shared predicate shape: a single label predicate (field `predicate`).
-    expect(body.predicate).toEqual({ type: 'label', name: 'auth' });
+    // Shared predicate shape: a single tag predicate (field `predicate`).
+    expect(body.predicate).toEqual({ type: 'tag', name: 'ui' });
     expect(body.include_artifacts).toBe(true);
     expect(body.with_shelf_occurrences).toBe(true);
   });

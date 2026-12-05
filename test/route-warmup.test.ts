@@ -55,7 +55,7 @@ const WARM_SPACE = {
 
 const WARM_TIMELINE_ISSUE = {
   id: 'issue_root', display_id: '2733a47', project_id: 'prj_mandible', title: 'Warm timeline issue',
-  status: 'open', resolution: null, kind: 'feature', priority: 'normal', labels: [], deleted: false,
+  status: 'open', resolution: null, kind: 'feature', priority: 'normal', tags: [], deleted: false,
 };
 const WARM_TIMELINE = {
   project: { id: 'prj_mandible', display_name: 'mandible', repo_id: 'mandible', repo_name: 'mandible', repo_root: '/repo' },
@@ -282,9 +282,15 @@ describe('startup route warmup', () => {
     await harness.settle(false);
     expect((await screen.findAllByText('Warm graph node', { exact: false })).length).toBeGreaterThan(0);
     const reads = () => harness.requested.filter((request) => request.startsWith('GET /api/graph?')).length;
-    for (const type of ['ledger:relationship:added', 'ledger:comment:created', 'ledger:label:updated', 'artifact:changed']) {
+    const events: Array<[type: string, data: Record<string, unknown>]> = [
+      ['ledger:relationship:added', {}],
+      ['ledger:comment:created', {}],
+      ['ledger:tag:updated', { entity_kind: 'issue', entity_id: 'issue-warm', tag: 'ui', present: true }],
+      ['artifact:changed', {}],
+    ];
+    for (const [type, data] of events) {
       const before = reads();
-      act(() => harness.events.emit({ type, data: {} }));
+      act(() => harness.events.emit({ type, data }));
       await waitFor(() => expect(reads()).toBeGreaterThan(before));
       await harness.settle(false);
     }

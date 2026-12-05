@@ -454,7 +454,7 @@ export interface GitBugIssue extends IssueStateFacts {
   title: string;
   kind?: import("./ledger/types.js").LedgerIssueKind;
   priority?: import("./ledger/types.js").LedgerPriority;
-  labels: string[];
+  tags: string[];
   author: string;
   author_legacy_display?: string;
   author_attribution?: AttributionReadProjection | null;
@@ -523,16 +523,16 @@ export type TimelineEventKind =
   | "state"
   | "backlink"
   | "issue_state"
-  | "label"
+  | "tag"
   | "commit"
   | "request"
   | "session"
   | "work_unit";
 export type TimelineRowOccurrenceKind = "root" | "promoted_root" | "explicit_root" | "transient" | "member";
-export type TimelineLabelMembershipMode = "now" | "ever_in_window";
+export type TimelineTagMembershipMode = "now" | "ever_in_window";
 export type TimelineIssuePredicate =
   | { type: "referenced_by"; issue_id: string }
-  | { type: "label"; name: string; membership?: TimelineLabelMembershipMode }
+  | { type: "tag"; name: string; membership?: TimelineTagMembershipMode }
   | { type: "kind"; kind: LedgerIssueKind }
   | { type: "parent_subtree"; issue_id: string }
   | { type: "residual" }
@@ -606,7 +606,7 @@ export interface TimelineIssueRef {
   resolution: LedgerIssueResolution | null;
   kind: LedgerIssueKind;
   priority: LedgerPriority;
-  labels: string[];
+  tags: string[];
   deleted: boolean;
 }
 
@@ -621,12 +621,12 @@ export interface TimelineRowSpecRef {
   title: string;
   anchor_issue_id: string | null;
   scope: TimelineIssuePredicate | null;
-  label_intervals?: TimelineLabelMembershipInterval[];
+  tag_intervals?: TimelineTagMembershipInterval[];
 }
 
-export interface TimelineLabelMembershipInterval {
+export interface TimelineTagMembershipInterval {
   issue_id: string;
-  label: string;
+  tag: string;
   start: number;
   end: number | null;
   degraded: boolean;
@@ -1059,7 +1059,10 @@ export interface GraphNode {
   type: GraphNodeType;
   label: string;
   status?: string;
+  /** A provider graph entity's labels (`graph_entities.labels_json`). */
   labels?: string[];
+  /** An issue node's tags. */
+  tags?: string[];
   repo?: string;
   repo_id?: string;
   branch?: string;

@@ -40,6 +40,7 @@ import {
   TaskCommandError,
 } from "../task-commands.js";
 import { requireMappedTaskExecutor } from "./agent-publisher-auth.js";
+import { withTags } from "../tags/entity-payload.js";
 import { sendJson } from "./http.js";
 
 function handleError(res: ResponseLike, error: unknown): void {
@@ -98,7 +99,7 @@ export function registerTaskRoutes(server: RouteRegistrar, db: Db = getDb()): vo
   server.get("/api/tasks", (_req, res) => {
     try {
       const inventory = getTaskInventoryView(db);
-      const reminders = listManagedReminders(db).map((reminder) => ({
+      const reminders = withTags(db, "reminder", listManagedReminders(db)).map((reminder) => ({
         source_kind: "mandible" as const,
         key: `mandible-reminder:${reminder.id}`,
         reminder,

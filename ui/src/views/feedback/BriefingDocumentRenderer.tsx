@@ -752,7 +752,7 @@ export function BriefingDocumentRenderer({
           identity={{ kind: 'briefing', id: briefingId, link: { entity: 'briefing', ref: shortRouteId(briefingId) } }}
           title={<span {...appTip(title)}>{title}</span>}
           state={round && round.publication_mode !== 'published-report' ? { entry: STATES.briefingRound[round.state] } : undefined}
-          menu={{ metadata: menuMetadata }}
+          menu={{ tags: { ref: `briefing:${briefingId}` }, metadata: menuMetadata }}
           versions={round ? {
             label: round.publication_mode === 'published-report' ? 'Report history' : 'Round occurrence',
             selected: round.selected_round_id,

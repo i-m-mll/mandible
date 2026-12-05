@@ -228,7 +228,6 @@ export interface Conversation {
    */
   forked_from_session_id: string | null;
   starred: boolean;
-  tags: string[];
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -268,7 +267,7 @@ export interface SpawnTask {
 }
 
 export interface ParseResult {
-  conversation: Omit<Conversation, "id" | "created_at" | "updated_at" | "starred" | "tags" | "notes">;
+  conversation: Omit<Conversation, "id" | "created_at" | "updated_at" | "starred" | "notes">;
   /**
    * The session that created this conversation as its subagent or child
    * thread, as the provider's own transcript records it (a subagent header, a

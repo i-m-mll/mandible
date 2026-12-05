@@ -1,6 +1,7 @@
 import type { StatusTable } from '@window-shell/react/indicators';
 import { REQUEST_STATUSES, REQUEST_TYPES, SPACE_RENDERERS, type Space } from '../../../src/contracts';
 import { CONVERSATION_SOURCES } from '../../../src/parsers/types';
+import type { TaggedRow } from '../../../src/tags/tag';
 import { NOTIFICATION_SUBJECT_KINDS } from '../../../src/notices/contract';
 import type { ArtifactSeriesSummary, BriefingGroup, ConversationSidebarConversation, NotificationListItem, TaskInventoryItem } from '../api';
 import type { EntitySort } from '../query/entity-sort';
@@ -75,6 +76,14 @@ export type TagsField<Row> = FieldBase & OpenSelect & OpenMatch & {
   type: 'tags';
   value: (row: Row) => readonly string[];
 };
+
+/** The key of every entity's Tag field, its `tag:` filter token and its `field:tag` grouping. */
+export const TAG_FIELD_KEY = 'tag';
+
+/** The Tag field of a taggable entity: filters and groups by `tags`, the row's effective tags. */
+export function tagField<Row>(tags: (row: Row) => readonly string[]): TagsField<Row> {
+  return { key: TAG_FIELD_KEY, label: 'Tag', type: 'tags', filter: true, group: true, sort: false, value: tags };
+}
 
 export type TextField<Row> = FieldBase & OpenSelect & OpenMatch & {
   type: 'text';
@@ -187,7 +196,7 @@ export const ISSUE_DECLARATION: ProjectEntityDeclaration<IssueRow> = {
       filter: true, group: true, sort: true,
       value: ({ issue }) => normalizeLedgerIssuePriority(issue.priority),
     },
-    { key: 'label', label: 'Label', type: 'tags', filter: true, group: true, sort: false, value: ({ issue }) => issue.labels },
+    tagField(({ issue }) => issue.tags),
     { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: ({ issue }) => issue.title },
     { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: ({ issue }) => epochMs(issue.created_at) },
   ],
@@ -236,6 +245,7 @@ export const APPROVAL_DECLARATION: ProjectEntityDeclaration<MandibleRequest> = {
       value: (request) => request.type ?? 'merge',
     },
     { key: 'branch', label: 'Branch', type: 'text', filter: true, group: true, sort: false, value: (request) => request.head_branch ?? request.head ?? null },
+    tagField((request) => request.tags ?? []),
     { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: (request) => request.title ?? null },
     { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: (request) => epochMs(request.created_at) },
     { key: 'updated', label: 'Updated', type: 'timestamp', ...SORT_ONLY, value: (request) => epochMs(request.updated_at) },
@@ -272,6 +282,7 @@ export const BRIEFING_DECLARATION: ProjectEntityDeclaration<FeedbackCollection> 
       filter: true, group: true, sort: false,
       value: (briefing) => briefing.publicationMode,
     },
+    tagField((briefing) => briefing.tags),
     { key: 'unanswered', label: 'Unanswered', type: 'number', ...SORT_ONLY, value: (briefing) => briefing.unansweredDirectiveCount },
     { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: (briefing) => briefing.label },
     { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: (briefing) => epochMs(briefing.createdAt) },
@@ -319,7 +330,10 @@ export const CONVERSATION_SOURCE_LABELS: Readonly<Record<(typeof CONVERSATION_SO
   antigravity: 'Antigravity',
 };
 
-export const CONVERSATION_DECLARATION: ProjectEntityDeclaration<ConversationSidebarConversation> = {
+/** A Chat sidebar row: a conversation, and the owner of the live session running it while one does. */
+export type ChatSidebarConversation = ConversationSidebarConversation & { owner?: { display_name: string } | null };
+
+export const CONVERSATION_DECLARATION: ProjectEntityDeclaration<ChatSidebarConversation> = {
   entity: 'conversation',
   fields: [
     lifecycleField((conversation) => conversation.archived_at),
@@ -338,6 +352,8 @@ export const CONVERSATION_DECLARATION: ProjectEntityDeclaration<ConversationSide
       filter: true, group: false, sort: false,
       value: (conversation) => (conversation.block_count > 0 ? 'no' : 'yes'),
     },
+    tagField((conversation) => conversation.tags),
+    { key: 'owner', label: 'Owner', type: 'text', filter: true, group: true, sort: false, value: (conversation) => conversation.owner?.display_name ?? null },
     { key: 'title', label: 'Title', type: 'text', filter: false, group: false, sort: false, value: (conversation) => conversation.title },
     { key: 'started', label: 'Started', type: 'timestamp', ...SORT_ONLY, value: (conversation) => epochMs(conversation.started_at) },
     { key: 'blocks', label: 'Blocks', type: 'number', ...SORT_ONLY, value: (conversation) => conversation.block_count },
@@ -371,6 +387,7 @@ export const ARTIFACT_DECLARATION: ProjectEntityDeclaration<ArtifactSeriesSummar
       filter: true, group: true, sort: false,
       value: (artifact) => artifact.source_kind,
     },
+    tagField((artifact) => artifact.tags),
     { key: 'scheme', label: 'Location', type: 'tags', ...SERVER_FILTER, value: artifactSchemes },
     { key: 'custody', label: 'Custody', type: 'text', ...SERVER_FILTER, value: (artifact) => artifact.latest_artifact?.custody_mode ?? null },
     { key: 'availability', label: 'Availability', type: 'text', ...SERVER_FILTER, value: (artifact) => artifact.latest_artifact?.availability ?? null },
@@ -390,7 +407,7 @@ export const ARTIFACT_DECLARATION: ProjectEntityDeclaration<ArtifactSeriesSummar
   defaultSort: 'updated:desc',
 };
 
-export const SPACE_DECLARATION: ProjectEntityDeclaration<Space> = {
+export const SPACE_DECLARATION: ProjectEntityDeclaration<Space & TaggedRow> = {
   entity: 'space',
   fields: [
     {
@@ -398,6 +415,7 @@ export const SPACE_DECLARATION: ProjectEntityDeclaration<Space> = {
       filter: true, group: true, sort: false,
       value: (space) => space.default_renderer,
     },
+    tagField((space) => space.tags),
     { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: (space) => space.title },
     { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: (space) => space.created_at },
     { key: 'updated', label: 'Updated', type: 'timestamp', ...SORT_ONLY, value: (space) => space.updated_at },
@@ -426,6 +444,7 @@ export const TASK_DECLARATION: ProjectEntityDeclaration<TaskInventoryItem> = {
       any: 'all', filter: true, group: true, sort: false,
       value: (task) => (task.source_kind === 'executor' ? task.freshness : null),
     },
+    tagField((task) => (task.source_kind === 'mandible' ? task.reminder.tags : [])),
     { key: 'name', label: 'Name', type: 'text', ...SORT_ONLY, value: taskName },
   ],
   search: (task) => (task.source_kind === 'executor'

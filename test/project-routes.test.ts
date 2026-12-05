@@ -240,12 +240,11 @@ describe("canonical project_key round-trip", () => {
     expect(response.body).toMatchObject({ resolution: { status: "resolved", entity: { project_key: "feedbax" } } });
   });
 
-  it("filters lifecycle and resolution independently of free-form labels", async () => {
+  it("filters lifecycle and resolution", async () => {
     const { issue } = seedFeedbax();
     const store = new LedgerStore(db);
     const actor = { actor_type: "system" as const, author_display: "System", attribution: systemAction() };
     store.setIssueStatus(issue.id, "closed", "delivered", actor);
-    store.setLabel(issue.id, "merged", true, "mandible", actor);
     registerIssueRoutes(router, fakeScanner, undefined, inlineLedgerReader());
     const ids = (body: unknown) => (body as Array<{ issues: Array<{ id: string }> }>).flatMap(repo => repo.issues.map(item => item.id));
     const closed = await router.invoke({ method: "GET", url: "/api/issues?status=closed" });

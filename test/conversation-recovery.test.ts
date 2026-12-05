@@ -29,16 +29,18 @@ it("restores authored metadata and discovers native content, with honest missing
     configureIngestionWorker(() => {}, () => {});
     await ingestBatchForWorker([file], true, true, true);
     const { id } = original.prepare("SELECT id FROM conversations WHERE session_id = 'recovery-session'").get() as { id: string };
-    original.prepare("UPDATE conversations SET starred = 1, tags = '[\"retained\"]', notes = 'authored annotation' WHERE id = ?").run(id);
+    original.prepare("UPDATE conversations SET starred = 1, notes = 'authored annotation' WHERE id = ?").run(id);
+    original.prepare("INSERT INTO entity_tags (entity_kind, entity_id, tag, created_at) VALUES ('conversation', ?, 'retained', 0)").run(id);
     const metadata = buildMetadataBackupSql(original);
     getConversationStructureCache(original).close();
     restored = restoreConversationMetadata(metadata, path.join(root, "restored.db"));
     expect((await new ConversationSourceReader(restored).readAll(id)).status).not.toBe("source");
     actor = new IngestionActor({ dbPath: path.join(root, "restored.db"), logger: () => {}, publish: () => {}, workerUrl: new URL("./helpers/ingestion-demand-worker.ts", import.meta.url) });
     await actor.reconcile();
-    expect(restored.prepare("SELECT session_id, starred, tags, notes FROM conversations WHERE id = ?").get(id)).toEqual({
-      session_id: "recovery-session", starred: 1, tags: '["retained"]', notes: "authored annotation",
+    expect(restored.prepare("SELECT session_id, starred, notes FROM conversations WHERE id = ?").get(id)).toEqual({
+      session_id: "recovery-session", starred: 1, notes: "authored annotation",
     });
+    expect(restored.prepare("SELECT tag FROM entity_tags WHERE entity_kind = 'conversation' AND entity_id = ?").all(id)).toEqual([{ tag: "retained" }]);
     const reader = new ConversationSourceReader(restored);
     const content = await reader.readAll(id);
     expect(content.status === "source" && content.value.map(block => block.content)).toEqual(["restorable native needle"]);

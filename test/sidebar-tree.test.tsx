@@ -355,7 +355,10 @@ describe('sidebar groupings capped by the group limit', () => {
 describe('which sections the group limit caps', () => {
   type Row = { id: string };
   const items = (prefix: string, count: number): Row[] => Array.from({ length: count }, (_, index) => ({ id: `${prefix}${index}` }));
-  const group = (key: string, rows: Row[], projectId: string | null = null): SidebarGroupSection<Row> => ({ kind: 'group', key, label: key, projectId, rows });
+  const group = (key: string, rows: Row[], projectId: string | null = null): SidebarGroupSection<Row> => (
+    projectId === null
+      ? { kind: 'group', key, label: key, groupBy: 'field:status', value: key, rows }
+      : { kind: 'group', key, label: key, groupBy: 'project', value: projectId, rows });
   const grouping = (...groups: SidebarGroupSection<Row>[]): SidebarArrangedSection<Row> => ({
     kind: 'grouping', key: 'grouping:project', groupBy: 'project', label: 'Projects', groups,
   });

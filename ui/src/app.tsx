@@ -13,6 +13,7 @@ import { useNativeWindowPresentation } from './native-window-presentation';
 import { browserResourceKeys, refreshBrowserResources } from './query/browserResources';
 import { invalidateActivityTargets } from './query/activityTargets';
 import { isWorkUnitEvent } from './query/boardIssueInvalidation';
+import { TAG_UPDATED_SSE, tagEventKinds } from './query/tags';
 import { BRIEFING_EVENT_VALUES, DASHBOARD_BADGE_COUNTS, DOMAIN_EVENTS } from '../../src/contracts';
 import { createRoot } from 'react-dom/client';
 import { applyActivityForm } from '@window-shell/browser/activity';
@@ -1284,6 +1285,13 @@ function App(): JSX.Element {
       lastDashboardSseAtRef.current = Date.now();
       if (routeTabRef.current === "issues") scheduleIssuesRefresh();
     };
+    const tagHandler = (payload: SSEPayload) => {
+      lastDashboardSseAtRef.current = Date.now();
+      const kinds = tagEventKinds(payload.data);
+      if (kinds.includes('issue')) ledgerHandler();
+      if (kinds.includes('request')) scheduleRequestProjectionRefresh();
+      if (kinds.includes('reminder')) window.dispatchEvent(new CustomEvent('managed-reminder:sse', { detail: { type: payload.type } }));
+    };
     const ledgerEventHandler = (payload: SSEPayload) => {
       if (isWorkUnitEvent(payload.type, payload.data)) ledgerHandler();
     };
@@ -1465,7 +1473,7 @@ function App(): JSX.Element {
       client.on('ledger:comment:created', ledgerHandler),
       client.on('ledger:comment:updated', ledgerHandler),
       client.on('ledger:comment:deleted', ledgerHandler),
-      client.on('ledger:label:updated', ledgerHandler),
+      client.on(TAG_UPDATED_SSE, tagHandler),
       client.on('ledger:work_unit:linked', ledgerHandler),
       client.on('ledger:relationship:upserted', ledgerHandler),
       client.on('ledger:relationship:deleted', ledgerHandler),

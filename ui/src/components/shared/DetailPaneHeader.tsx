@@ -12,6 +12,7 @@ import { CommandMenuGroups, CommandMenuItems } from './CommandMenuItems';
 import { copyText } from './DetailHeaderIdentity';
 import { DetailPaneIconAction } from './DetailPaneIconAction';
 import { DetailPaneMenuTrigger } from './DetailPaneMenuTrigger';
+import { EntityTagsEditor } from './EntityTagsEditor';
 import { DetailPaneNotice } from './DetailPaneNotice';
 import { DetailPaneRowContext, type DetailPanePresentation } from './DetailPaneShell';
 import { useIsFrameHeader } from './FrameHeader';
@@ -74,10 +75,11 @@ export type DetailPaneHeaderVersions = {
 
 /**
  * What the entity's ellipsis offers after Copy ID and Copy link: the view's commands, which the view registers itself,
- * and the entity's metadata as label and value pairs.
+ * and the entity's metadata as label and value pairs, led by the tag editor of a taggable entity's `tags.ref`.
  */
 export type DetailPaneHeaderMenu = {
   commands?: readonly CommandMenuEntry[];
+  tags?: { ref: string };
   metadata?: readonly { label: string; value: ReactNode }[];
 };
 
@@ -308,7 +310,10 @@ function EntityMenu({ identity, versions, menu, registered }: {
   useRegisterCommands(registered ? ownCommands : NO_COMMANDS);
   return (
     <div className="detail-pane-header__menu">
-      <DetailPaneEllipsisMenu groups={[copyCommands, versionCommands, menu?.commands ?? []]} metadata={menu?.metadata} />
+      <DetailPaneEllipsisMenu groups={[copyCommands, versionCommands, menu?.commands ?? []]} metadata={[
+        ...menu?.tags ? [{ label: 'Tags', value: <EntityTagsEditor entity={menu.tags.ref} /> }] : [],
+        ...menu?.metadata ?? [],
+      ]} />
       {copyFailure && (
         <DetailPaneNotice severity="error" density="compact" source="detail.copy"
           actions={<DetailPaneIconAction label="Dismiss" onClick={() => setCopyFailure(null)}><Icon name="dismiss" /></DetailPaneIconAction>}>

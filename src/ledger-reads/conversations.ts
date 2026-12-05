@@ -1,6 +1,8 @@
 import { maskUnverifiedCandidates } from "../credential-leak-scan.js";
 import { createHash } from "node:crypto";
 import type { Db } from "../db.js";
+import { parseTag } from "../tags/tag.js";
+import { tagAliases } from "../tags/store.js";
 import type { RetentionNativeProjection } from "../conversations/retention-contract.js";
 import { MAX_ORDERED_SIDEBAR_IDS } from "../host-user-preferences.js";
 import { claudeSubagentSql, resolveConversationId } from "../conversations/identity.js";
@@ -26,7 +28,6 @@ export interface ConversationRow extends Partial<RetentionNativeProjection> {
   cli_version: string | null;
   starred: number;
   archived_at?: number | null;
-  tags: string;
   notes: string | null;
   parent_conversation_id: string | null;
   is_sidechain: number;
@@ -185,6 +186,12 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
   } else if (query.starred === "false" || query.starred === "0") {
     conditions.push("c.starred = 0");
   }
+  const tags = sidebarTagFilter(db, query.tag);
+  if (tags.length > 0) {
+    conditions.push(`EXISTS (SELECT 1 FROM entity_tags t WHERE t.entity_kind = 'conversation' AND t.entity_id = c.id
+      AND t.deleted_at IS NULL AND t.tag IN (SELECT value FROM json_each(?)))`);
+    params.push(JSON.stringify(tags));
+  }
 
   const searchNeedle = (query.search ?? "").trim();
   const fullTextSearch = query.full_text === "true" || query.full_text === "1";
@@ -214,6 +221,7 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
   const querySignature = createHash("sha256").update(JSON.stringify({
     source: query.source || null,
     starred: query.starred || null,
+    tags,
     search: searchNeedle,
     full_text: fullTextSearch,
     min_blocks: Number.isFinite(minBlocks) && minBlocks > 0 ? minBlocks : null,
@@ -230,8 +238,12 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
       CASE WHEN s.id IS NULL THEN NULL ELSE p.project_key END AS canonical_project_key
     ${SIDEBAR_CONVERSATION_FROM}
     ${where}`).all(...params) as Array<ConversationSidebarRow | ProjectedConversationRow>;
+  if (groupBy === "tag") {
+    const tagsOf = liveConversationTags(db);
+    for (const row of rows) (row as ConversationSidebarRow).tags = tagsOf.get(row.id) ?? [];
+  }
   const pendingSpawns = new Map<string, ProjectedConversationRow>();
-  if (!query.starred && !(Number.isFinite(minBlocks) && minBlocks > 0)) {
+  if (!query.starred && !(Number.isFinite(minBlocks) && minBlocks > 0) && tags.length === 0) {
     const spawnRows = db.prepare(`SELECT s.*, a.archived_at FROM conversation_spawn_requests s
       LEFT JOIN conversation_archive_states a ON a.conversation_id = s.id
       WHERE s.schema_version = 'mandible-conversation-spawn-request@3'
@@ -279,7 +291,6 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
         cli_version: null,
         starred: 0,
         archived_at: spawn.archived_at,
-        tags: "[]",
         notes: null,
         parent_conversation_id: null,
         is_sidechain: 0,
@@ -296,6 +307,29 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
     }
   }
   return { ok: true as const, rows, pendingSpawns, projects, groupBy: groupBy as ConversationSidebarGroupBy, pinnedIds, placedIds, limit, groupKey, cursor, sort, querySignature, searchNeedle, fullTextSearch };
+}
+
+/** The tags a sidebar `tag` filter names, comma-separated, any of which a row must carry; aliases resolve. */
+function sidebarTagFilter(db: Db, value: string | undefined): string[] {
+  const names = (value ?? "").split(",").map((name) => name.trim()).filter(Boolean);
+  if (names.length === 0) return [];
+  const aliases = tagAliases(db);
+  return [...new Set(names.map((name) => {
+    const tag = parseTag(name, aliases);
+    return tag.ok ? tag.value : name;
+  }))];
+}
+
+/** Every conversation's live tags, for grouping the whole candidate set by tag. */
+function liveConversationTags(db: Db): Map<string, string[]> {
+  const rows = db.prepare(`SELECT entity_id, tag FROM entity_tags WHERE entity_kind = 'conversation' AND deleted_at IS NULL ORDER BY tag`)
+    .all() as Array<{ entity_id: string; tag: string }>;
+  const tags = new Map<string, string[]>();
+  for (const row of rows) {
+    const list = tags.get(row.entity_id);
+    if (list) list.push(row.tag); else tags.set(row.entity_id, [row.tag]);
+  }
+  return tags;
 }
 
 function selectSearchConversations(db: Db, where: string, params: readonly string[]): ConversationRow[] {

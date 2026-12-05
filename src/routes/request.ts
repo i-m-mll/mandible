@@ -48,6 +48,9 @@ import { UserRegistryError } from "../users/store.js";
 import { globalCapabilityRoute } from "../permissions/routes.js";
 import { resolveProjectRef } from "../ledger/project-registry.js";
 import { createApprovalProjectResolver } from "../ledger/resource-projects.js";
+import { creationTags, detailTags, filterByTag, tagCreated, tagFilter, withTags } from "../tags/entity-payload.js";
+import { readEntityTags, type TagWrite } from "../tags/store.js";
+import { tagActor } from "./tags.js";
 import {
   isPersistentIabPreviewBranch,
   PERSISTENT_IAB_PREVIEW_DELIVERY_ERROR,
@@ -176,6 +179,11 @@ export function registerRequestRoutes(
     }
     if ("depends_on_id" in body) { res.status(400).json({ error: "'depends_on_id' is retired; use depends_on_ids as an array of request references." }); return; }
     if ("issues" in body) { res.status(400).json({ error: ISSUES_REFUSAL }); return; }
+    const tags = creationTags(db, body.tags);
+    if (!tags.ok) {
+      res.status(400).json(tags.error);
+      return;
+    }
     const payload = parseRequestPayload(body);
     if (!payload) {
       res.status(400).json({ error: "Invalid request payload." });
@@ -342,8 +350,12 @@ export function registerRequestRoutes(
       payload.requester_credential_id = requester.credentialId;
       payload.session_id = requesterLifecycleActor(req, requester).session_id;
       payload.require_delivery_custody = isRequestMerge;
-      const request = (await requestQueue.submit(payload, requester.userId));
+      let tag_writes: TagWrite[] = [];
+      const request = await requestQueue.submit(payload, requester.userId, (id) => {
+        tag_writes = tagCreated(db, { kind: "request", id, project_id: null }, tags.value, "mandible", tagActor(db, req));
+      });
       res.status(201).json({
+        tag_writes,
         ...passedOverReply(db, requestQueue, req, request.id),
         request_id: request.id,
         lifecycle_revision: requestQueue.lifecycleRevision(request.id),
@@ -415,6 +427,7 @@ export function registerRequestRoutes(
       execution_attempts: listRequestExecutionAttempts(db, request.id),
       outcome_report: outcomeReport(request.id),
       return_cause: latestRequestReturnCause(db, request.id),
+      ...detailTags(db, "request", request.id),
     });
   }, { operation: { id: "get:/api/requests/:id", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:read"] : ["request:protected"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
@@ -934,7 +947,12 @@ export function registerRequestRoutes(
     const typeFilter = typeof query.type === "string" && REQUEST_TYPES.includes(query.type as RequestType)
       ? (query.type as RequestType)
       : undefined;
-    let requests = (await requestQueue.listActive());
+    const tag = tagFilter(db, query.tag);
+    if (!tag.ok) {
+      res.status(400).json(tag.error);
+      return;
+    }
+    let requests = filterByTag(withTags(db, "request", await requestQueue.listActive()), tag.value);
     if (typeFilter) {
       requests = requests.filter((r) => r.type === typeFilter);
     }
@@ -971,13 +989,20 @@ export function registerRequestRoutes(
       limitRaw != null && Number.isFinite(limitRaw) && limitRaw > 0
         ? Math.min(limitRaw, 200)
         : 50;
-    const rows = await reader.run("request_history", { limit, type: typeFilter });
+    const tag = tagFilter(db, query.tag);
+    if (!tag.ok) {
+      res.status(400).json(tag.error);
+      return;
+    }
+    const rows = await reader.run("request_history", { limit, type: typeFilter, ...(tag.value === null ? {} : { tag: tag.value }) });
+    const tags = readEntityTags(db, "request", rows.map(({ request }) => request.id));
     const inspectOwnership = rows.some(row => row.selfUpdates && row.acceptance.applies);
     const blocker = rows.some(row => row.selfUpdates) ? await requestQueue.publicationObservation(inspectOwnership) : null;
     const approvalProjects = createApprovalProjectResolver(db);
     res.json({
       requests: rows.map(({ request, selfUpdates, acceptance }) => ({
         ...request,
+        tags: tags.get(request.id)!.tags,
         project_ids: approvalProjects(request.repo),
         publication_blocker: publicationBlockerFor({ id: request.id, selfUpdates, changesBuildInputs: acceptance.applies }, blocker),
         candidate_acceptance: requestQueue.candidateAcceptanceForRequest(request, acceptance),

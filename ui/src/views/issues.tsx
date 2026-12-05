@@ -13,6 +13,7 @@ import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { LedgerIssueDetail, type LedgerIssueCloseResolution } from '../components/ledger/IssueDetail';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
+import { tagsCommand } from '../components/shared/EntityTagsEditor';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
@@ -57,7 +58,7 @@ export type IssueSummary = IssueStateFacts & {
   title: string;
   kind?: string;
   priority?: string;
-  labels: string[];
+  tags: string[];
   author: string;
   created_at: string;
   // Perf (issue e5fc02b): the /api/issues list projection omits description.
@@ -196,7 +197,7 @@ function synthesizeLedgerIssueDetail(
     legacy_display: authorDisplay,
     attribution: null,
   };
-  const labels = issue.labels ?? [];
+  const tags = issue.tags ?? [];
   const kind = normalizeLedgerIssueKind(issue.kind);
   const priority = normalizeLedgerIssuePriority(issue.priority);
   return {
@@ -235,7 +236,7 @@ function synthesizeLedgerIssueDetail(
     updated_at: timestamp,
     closed_at: null,
     aliases: [],
-    labels,
+    tags,
     comments: [],
     checkpoints: [],
     timeline: [{
@@ -278,7 +279,7 @@ function issueItemId(item: Pick<ListItem, 'issue' | 'repo'>): string {
 
 
 const DEFAULT_ISSUES_FILTER = 'status:open';
-const ISSUES_VIEW_STATE_STORAGE_KEY = 'mandible_issues_view_state:v1';
+const ISSUES_VIEW_STATE_STORAGE_KEY = 'mandible_issues_view_state:v2';
 
 type IssuesViewState = {
   filter: string;
@@ -475,7 +476,7 @@ export function IssuesView({
 
   const projectLabel = useMemo(() => issueProjectLabels(repos), [repos]);
   const allIssueRows = useMemo(() => buildIssueItems(repos), [repos]);
-  const issueQuery = useEntityQuery(ISSUE_DECLARATION, filter, allIssueRows, projectLabel);
+  const issueQuery = useEntityQuery(ISSUE_DECLARATION, filter, allIssueRows, projectLabel, setIssueFilter);
   const filterText = issueQuery.filter.text;
 
   const filteredRepos = useMemo(() => {
@@ -866,7 +867,7 @@ export function IssuesView({
                 selected={selected}
                 onSelect={() => selectIssue(item.repo, item.issue.id)}
                 leading={<StatusIndicator entry={issueState(item.issue)} display="icon" />}
-                actions={place.actions()}
+                actions={place.actions([tagsCommand(`issue:${item.issue.id}`)])}
                 reorder={place.reorder}
                 drag={place.drag}
               />

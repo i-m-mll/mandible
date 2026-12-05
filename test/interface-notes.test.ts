@@ -112,7 +112,7 @@ it("files each listed unfiled note onto one comment exactly once", async () => {
   expect(first.status).toBe(201);
   expect(first.body.filed).toEqual(["a", "b"]);
   const created = await detail(first.body.issue_id);
-  expect(created).toMatchObject({ title: "Interface polish", body: "", kind: "annotation", labels: [] });
+  expect(created).toMatchObject({ title: "Interface polish", body: "", kind: "annotation", tags: [] });
   expect(created.comments).toHaveLength(1);
   const [comment] = created.comments;
   expect(comment.notes.map((n) => n.id)).toEqual(["a", "b"]);

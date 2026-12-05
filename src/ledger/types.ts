@@ -273,14 +273,6 @@ export interface LedgerBodyRevision {
   redaction_reason: string | null;
 }
 
-export interface LedgerLabel {
-  issue_id: string;
-  label: string;
-  source: string;
-  created_at: number;
-  deleted_at: number | null;
-}
-
 export interface LedgerIssueBranch {
   issue_id: string;
   branch: string;
@@ -365,7 +357,6 @@ export interface LedgerIssueDetail extends LedgerIssue {
   aliases: LedgerIssueAlias[];
   comments: LedgerComment[];
   checkpoints: LedgerIssueCheckpoint[];
-  labels: LedgerLabel[];
   branches: LedgerIssueBranch[];
   outgoing_relationships: LedgerIssueRelationship[];
   incoming_relationships: LedgerIssueRelationship[];

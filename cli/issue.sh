@@ -16,6 +16,7 @@ GREEN=$'\033[32m'
 
 API_HELPER="${MANDIBLE_CLI_DIR:-$(cd "$(dirname "$0")" && pwd)}/api.sh"
 source "$API_HELPER"
+source "${MANDIBLE_CLI_DIR:-$(cd "$(dirname "$0")" && pwd)}/tag-notice.sh"
 CLIENT_HELPER="${MANDIBLE_CLI_DIR:-$(cd "$(dirname "$0")" && pwd)}/ledger-client.sh"
 source "$CLIENT_HELPER"
 
@@ -220,12 +221,19 @@ require_inferred_repo_ref() {
   printf '%s\n' "$repo"
 }
 
-labels_json() {
+strings_json() {
   if (( $# == 0 )); then
     printf '[]'
     return
   fi
   printf '%s\n' "$@" | jq -R . | jq -s .
+}
+
+# The `&tag=` query parameters of an issue list filtered by every given tag.
+tag_query() {
+  local tag query=""
+  for tag in "$@"; do query+="&tag=$(urlencode "$tag")"; done
+  printf '%s' "$query"
 }
 
 print_issue_detail() {
@@ -234,7 +242,7 @@ print_issue_detail() {
     "kind: \(.kind // "unknown")",
     "priority: \(.priority)",
     "resolution: \(.resolution // "none")",
-    (if (.labels | length) > 0 then "labels: \(.labels | join(", "))" else "labels:" end),
+    (if (.tags | length) > 0 then "tags: \(.tags | join(", "))" else "tags:" end),
     (if ((.dependencies // []) | length) > 0 then
       "prerequisites:",
       ((.dependencies // [])[] | "- \(.display_id // .id) \(.title) [status=\(.status // "unknown"); resolution=\(.resolution // "none")]" + (if .status == "open" then " (open warning)" else "" end))
@@ -400,7 +408,7 @@ cmd_report() {
       status,
       worker_status,
       resolution,
-      labels,
+      tags,
       issue_branches,
       priority,
       kind,
@@ -429,7 +437,7 @@ cmd_report() {
       "\(.display_id) [\(.status)] \(.title)",
       "worker_status: \(.worker_status // "none")",
       "branches: \(list_or_dash((.issue_branches // []) | map(.branch + " (" + .role + (if .work_unit_state then ", " + .work_unit_state else "" end) + ")")))",
-      "labels: \(list_or_dash(.labels))",
+      "tags: \(list_or_dash(.tags))",
       "kind: \(.kind // "unknown")",
       "prerequisites: \(list_or_dash((.dependencies // []) | map((.display_id // .id) + " " + .title + " [status=" + (.status // "unknown") + "; resolution=" + (.resolution // "none") + "]" + (if .status == "open" then " (open warning)" else "" end))))",
       "updated: \(.updated_at // "-")",
@@ -454,7 +462,7 @@ cmd_report() {
 cmd_triage() {
   local status="open"
   local resolution=""
-  local label=""
+  local -a tags=()
   local kind=""
   local priority=""
   local stale_days=""
@@ -465,7 +473,7 @@ cmd_triage() {
 
   local binding
   local landed_open=0
-  binding=$(mandible_bind_arguments "issue.triage" '{"landed_open":{"option":"landed-open","constant":"1"},"status":{"option":"status"},"resolution":{"option":"resolution"},"label":{"option":"label"},"kind":{"option":"kind"},"priority":{"option":"priority"},"repo":{"option":["repo","project"]},"stale_days":{"option":"stale-days"},"limit":{"option":"limit"},"notes":{"option":"notes","constant":"1"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "issue.triage" '{"landed_open":{"option":"landed-open","constant":"1"},"status":{"option":"status"},"resolution":{"option":"resolution"},"tags":{"option":"tag","array":true},"kind":{"option":"kind"},"priority":{"option":"priority"},"repo":{"option":["repo","project"]},"stale_days":{"option":"stale-days"},"limit":{"option":"limit"},"notes":{"option":"notes","constant":"1"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
   eval "$binding"
 
   if [[ "$landed_open" == "1" ]]; then
@@ -494,11 +502,10 @@ cmd_triage() {
     inferred_repo=$(require_inferred_repo_ref) || exit $?
     root=$(urlencode "$inferred_repo")
   fi
-  query="repo=${root}&status=$(urlencode "$status")"
+  query="repo=${root}&status=$(urlencode "$status")$(tag_query "${tags[@]+"${tags[@]}"}")"
   if [[ "$notes" == "1" ]]; then query="${query}&has_notes=true"; fi
   api_get "/api/issues?${query}" | jq \
     --argjson notes "$notes" \
-    --arg label_filter "$label" \
     --arg resolution_filter "$resolution" \
     --arg kind_filter "$kind" \
     --arg priority_filter "$priority" \
@@ -516,7 +523,6 @@ cmd_triage() {
       [ .[] as $repo
         | $repo.issues[]
         | . + {repo_name: $repo.repo_name}
-        | select($label_filter == "" or ((.labels // []) | index($label_filter)))
         | select($resolution_filter == "" or .resolution == $resolution_filter)
         | select($kind_filter == "" or .kind == $kind_filter)
         | select($priority_filter == "" or .priority == $priority_filter)
@@ -525,7 +531,7 @@ cmd_triage() {
       | if $notes == 1 then sort_by(-(.interface_notes.last_at // 0)) else sort_by(.updated_at // "") end
       | .[0:$limit]
       | if $json then .
-        else .[] | "\(.display_id // .short_id // .id)\t\(.status)\t\(.kind // "unknown")\t\(.priority)\t\(.resolution // "-")\t\(.repo_name)\t\(.updated_at // "-")\t\((.labels // []) | join(","))\t\(.title)"
+        else .[] | "\(.display_id // .short_id // .id)\t\(.status)\t\(.kind // "unknown")\t\(.priority)\t\(.resolution // "-")\t\(.repo_name)\t\(.updated_at // "-")\t\((.tags // []) | join(","))\t\(.title)"
         end
     '
 }
@@ -1110,12 +1116,12 @@ cmd_new() {
   local body=""
   local kind=""
   local priority=""
-  local -a labels=()
+  local -a tags=()
   local project_ref=""
   local json=0
 
   local binding
-  binding=$(mandible_bind_arguments "issue.new" '{"title":{"option":["t","title"]},"body":{"option":["m","message"]},"kind":{"option":"kind"},"json":{"option":"json","constant":"1"},"priority":{"option":"priority"},"labels":{"option":"label","array":true},"project_ref":{"option":"project"}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "issue.new" '{"title":{"option":["t","title"]},"body":{"option":["m","message"]},"kind":{"option":"kind"},"json":{"option":"json","constant":"1"},"priority":{"option":"priority"},"tags":{"option":"tag","array":true},"project_ref":{"option":"project"}}' "$@") || return $?
   eval "$binding"
 
   if [[ -z "$title" || -z "$body" || -z "$kind" ]]; then
@@ -1124,24 +1130,24 @@ cmd_new() {
   require_creation_kind "$kind"
 
   require_tools
-  local root payload id label_json repo
+  local root payload id tags_json repo
   root=$(repo_root)
-  label_json=$(labels_json "${labels[@]+"${labels[@]}"}")
+  tags_json=$(strings_json "${tags[@]+"${tags[@]}"}")
   if [[ -n "$project_ref" ]]; then
     repo="$project_ref"
     payload=$(jq -n \
       --arg title "$title" --arg body "$body" --arg root "$root" \
-      --argjson labels "$label_json" --arg project "$project_ref" \
+      --argjson tags "$tags_json" --arg project "$project_ref" \
       --arg kind "$kind" --arg priority "$priority" \
-      '{title:$title, body:$body, root:$root, labels:$labels, project:$project}
+      '{title:$title, body:$body, root:$root, tags:$tags, project:$project}
        + (if $kind == "" then {} else {kind:$kind} end)
        + (if $priority == "" then {} else {priority:$priority} end)')
   else
     repo=$(basename "$root")
     payload=$(jq -n \
-      --arg title "$title" --arg body "$body" --arg root "$root" --argjson labels "$label_json" \
+      --arg title "$title" --arg body "$body" --arg root "$root" --argjson tags "$tags_json" \
       --arg kind "$kind" --arg priority "$priority" \
-      '{title:$title, body:$body, root:$root, labels:$labels}
+      '{title:$title, body:$body, root:$root, tags:$tags}
        + (if $kind == "" then {} else {kind:$kind} end)
        + (if $priority == "" then {} else {priority:$priority} end)')
   fi
@@ -1153,10 +1159,12 @@ cmd_new() {
   [[ "$status" =~ ^2 ]] || die_api_status "Failed to create issue" "$status" "$response"
   if (( json )); then
     printf '%s\n' "$response" | jq .
+    printf '%s\n' "$response" | jq '.tag_writes' | mandible_tag_report >/dev/null
     return
   fi
   id=$(printf '%s\n' "$response" | jq -r '.display_id // .id')
   err "${GREEN}Created issue ${id}${RESET}"
+  printf '%s\n' "$response" | jq '.tag_writes' | mandible_tag_report
 }
 
 cmd_maintenance() {
@@ -1185,9 +1193,10 @@ cmd_maintenance() {
 cmd_list() {
   local status="open"
   local repo=""
+  local -a tags=()
 
   local binding
-  binding=$(mandible_bind_arguments "issue.list" '{"status":{"option":"status"},"repo":{"option":"repo"}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "issue.list" '{"status":{"option":"status"},"repo":{"option":"repo"},"tags":{"option":"tag","array":true}}' "$@") || return $?
   eval "$binding"
 
   case "$status" in
@@ -1203,7 +1212,7 @@ cmd_list() {
     inferred_repo=$(require_inferred_repo_ref) || exit $?
     root=$(urlencode "$inferred_repo")
   fi
-  query="repo=${root}&status=$(urlencode "$status")"
+  query="repo=${root}&status=$(urlencode "$status")$(tag_query "${tags[@]+"${tags[@]}"}")"
   api_get "/api/issues?${query}" | api_jq_human '.[] as $repo | $repo.issues[] | "\(mandible_display_id)\t\(.status)\t\($repo.repo_name)\t\(.title)"'
 }
 
@@ -1348,41 +1357,6 @@ cmd_parent_role_release() {
   status=$(api_send_capture DELETE "/api/ledger/issues/$(urlencode "$issue_ref")/parent-role" "$payload" "$tmp_response")
   parent_role_report "$status" "$tmp_response" "$json" \
     "${PARENT_ROLE_HOLDER_JQ}"'if .released then "parent-role released checkpoint=\(.checkpoint.id | mandible_short_id) previous holder=\(.checkpoint.payload.previous_holder | parent_role_holder)" else "no parent-role holder; nothing released" end'
-}
-
-cmd_label() {
-  if (( $# < 1 )); then
-    mandible_command_help issue label
-    exit 2
-  fi
-
-  local action="$1"
-  shift
-
-  case "$action" in
-    add) cmd_label_set true "$@" ;;
-    rm)  cmd_label_set false "$@" ;;
-    *)   die "Unknown label action: $action (expected add or rm)" 2 ;;
-  esac
-}
-
-cmd_label_set() {
-  local present="$1"
-  shift
-  local action=rm binding id="" label=""
-  [[ "$present" != true ]] || action=add
-  binding=$(mandible_bind_arguments "issue.label.$action" '{"id":{"position":0},"label":{"position":1}}' "$@") || return $?
-  eval "$binding"
-  local payload
-  require_tools
-  payload=$(jq -n --arg label "$label" --argjson present "$present" '{"label":$label, present:$present}')
-  api_send POST "/api/ledger/issues/$(urlencode "$id")/labels" "$payload" >/dev/null \
-    || die "${RED}Failed to update label '${label}' on ${id}${RESET}" 1
-  if [[ "$present" == "true" ]]; then
-    err "${GREEN}Added label '${label}' to ${id}${RESET}"
-  else
-    err "${GREEN}Removed label '${label}' from ${id}${RESET}"
-  fi
 }
 
 cmd_open() {
@@ -1943,7 +1917,6 @@ case "$subcmd" in
   body-history) cmd_description_history "$@" ;;
   comment-history) cmd_comment_history "$@" ;;
   revision) cmd_revision "$@" ;;
-  label)   cmd_label "$@" ;;
   markdown) cmd_markdown "$@" ;;
   refs)    cmd_refs "$@" ;;
   -h|--help) usage ;;

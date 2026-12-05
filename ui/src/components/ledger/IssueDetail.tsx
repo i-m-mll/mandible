@@ -197,7 +197,6 @@ export function LedgerIssueDetail({
   );
   const liveSession = detail.sessions.find((session) => session.liveness === 'live') ?? null;
   const timeline = detail.timeline ?? fallbackTimeline(detail);
-  const displayLabels = detail.labels;
   const { children: umbrellaChildren, rest: otherRelationships } = partitionUmbrellaChildren(detail);
   const editingCurrentIssue = editingWorkNotes && workNotesEditorIssueId === detail.id;
   const hasIssueWorkNotes = typeof detail.work_notes === 'string' && (Boolean(onUpdateWorkNotes) || Boolean(detail.work_notes));
@@ -540,7 +539,7 @@ export function LedgerIssueDetail({
           }}
           title={<span dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(detail.title) }} />}
           state={stateMenu.length > 0 ? { entry: issueState(detail), commands: stateMenu } : { entry: issueState(detail) }}
-          menu={{ commands: issueCommands, metadata: issueMetadata(detail) }}
+          menu={{ commands: issueCommands, tags: { ref: `issue:${detail.id}` }, metadata: issueMetadata(detail) }}
         />
       )}
       footer={{
@@ -585,12 +584,7 @@ export function LedgerIssueDetail({
       ariaBusy={hydrating}
     >
       <DetailPaneReadingColumn metadata={[
-        <span className="ledger-issue-detail__meta">
-          <span>{detail.kind} · {detail.priority}</span>
-          {displayLabels.map((label) => (
-            <span key={label} className="ledger-label">{displayLabel(label)}</span>
-          ))}
-        </span>,
+        <span className="ledger-issue-detail__meta">{detail.kind} · {detail.priority}</span>,
         <span {...appTip(formatAbsoluteTime(detail.created_at, LEDGER_TIME_OPTIONS))}>
           Created {formatRelativeTime(detail.created_at, LEDGER_TIME_OPTIONS)}
         </span>,
@@ -1155,9 +1149,6 @@ function formatJsonValue(value: unknown): string {
   }
 }
 
-function displayLabel(label: string): string {
-  return label;
-}
 
 function requestEvidenceLinkLabel(mandibleRequest: LedgerIssueDetailRequest): string {
   if (mandibleRequest.link_type === 'resolves' || mandibleRequest.link_type === 'fixed_by') return 'resolved by';

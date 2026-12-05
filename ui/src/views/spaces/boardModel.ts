@@ -82,14 +82,14 @@ function normalizeWorkerStatus(raw: unknown): WorkerStatus {
 /**
  * The subset of issue facts the board derives from the C2 unified resolver
  * (`/api/spaces/resolve`). The resolver returns the bare `ledger_issues` row,
- * plus effective worker status and active labels. Relationship predicates are
+ * plus effective worker status and live tags. Relationship predicates are
  * outside this lightweight projection.
  */
 export type IssueFacts = {
   id: string;
   worker_status: WorkerStatus;
   kind: string | null;
-  labels: string[];
+  tags: string[];
 };
 
 /** A by-item-id map of resolved issue facts, keyed by `SpaceItem.id`. */
@@ -97,23 +97,13 @@ export type IssueFactsByItemId = Record<string, IssueFacts>;
 
 /** Build an {@link IssueFacts} record from a resolved issue entity (resolver `entity`). */
 export function issueFactsFromEntity(id: string, entity: Record<string, unknown> | null): IssueFacts {
-  const labelsRaw = entity?.labels;
-  const labels = Array.isArray(labelsRaw)
-    ? labelsRaw
-        .map((value) =>
-          typeof value === 'string'
-            ? value
-            : value && typeof value === 'object' && typeof (value as { name?: unknown }).name === 'string'
-              ? (value as { name: string }).name
-              : null,
-        )
-        .filter((value): value is string => Boolean(value))
-    : [];
+  const tagsRaw = entity?.tags;
+  const tags = Array.isArray(tagsRaw) ? tagsRaw.filter((value): value is string => typeof value === 'string') : [];
   return {
     id,
     worker_status: normalizeWorkerStatus(entity?.worker_status),
     kind: typeof entity?.kind === 'string' ? (entity.kind as string) : null,
-    labels,
+    tags,
   };
 }
 
@@ -249,8 +239,8 @@ function evaluatePredicate(predicate: TimelineIssuePredicate, facts: IssueFacts)
       return predicate.predicates.some((child) => evaluatePredicate(child, facts));
     case 'not':
       return !evaluatePredicate(predicate.predicate, facts);
-    case 'label':
-      return facts.labels.includes(predicate.name);
+    case 'tag':
+      return facts.tags.includes(predicate.name);
     case 'kind':
       return facts.kind === predicate.kind;
     case 'referenced_by':

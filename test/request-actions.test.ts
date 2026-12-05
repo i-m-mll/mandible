@@ -127,7 +127,7 @@ describe("request action execution", () => {
         execution_mode: "remote",
         actions: [
           { kind: "comment_add", target_issue_ref: issue.short_id, payload: { body: "Closeout comment" } },
-          { kind: "label_add", target_issue_ref: issue.short_id, payload: { label: "verified" } },
+          { kind: "tag_add", target_issue_ref: issue.short_id, payload: { tag: "verified" } },
           { kind: "worker_status_set", target_issue_ref: issue.short_id, payload: { value: "done" } },
           { kind: "checkpoint_add", target_issue_ref: issue.short_id, payload: { kind: "handoff", payload: { ok: true } } },
           { kind: "issue_close", target_issue_ref: issue.short_id, payload: { reason_comment: "Merged cleanly" } },
@@ -183,9 +183,9 @@ describe("request action execution", () => {
         worker_status: "done",
       });
       expect(
-        db.prepare("SELECT label FROM ledger_labels WHERE issue_id = ? AND label = 'verified' AND deleted_at IS NULL")
+        db.prepare("SELECT tag FROM entity_tags WHERE entity_kind = 'issue' AND entity_id = ? AND tag = 'verified' AND deleted_at IS NULL")
           .get(issue.id),
-      ).toEqual({ label: "verified" });
+      ).toEqual({ tag: "verified" });
       expect(
         db.prepare("SELECT body FROM ledger_comments WHERE issue_id = ? ORDER BY ordinal").all(issue.id),
       ).toEqual([{ body: "Closeout comment" }, { body: "Merged cleanly" }]);
@@ -228,7 +228,7 @@ describe("request action execution", () => {
         repo: path.basename(repoRoot),
         execution_mode: "remote",
         actions: [
-          { kind: "label_add", target_issue_ref: issue.short_id, payload: { label: "verified" } },
+          { kind: "tag_add", target_issue_ref: issue.short_id, payload: { tag: "verified" } },
           { kind: "comment_add", target_issue_ref: issue.short_id, payload: { body: "Closeout" } },
         ],
       }));
@@ -262,7 +262,7 @@ describe("request action execution", () => {
         execution_mode: "remote",
         actions: [
           { kind: "comment_add", target_issue_ref: "missing123", payload: { body: "Will fail" } },
-          { kind: "label_add", target_issue_ref: issue.short_id, payload: { label: "still-applied" } },
+          { kind: "tag_add", target_issue_ref: issue.short_id, payload: { tag: "still-applied" } },
           { kind: "comment_add", target_issue_ref: issue.short_id, payload: { body: "Vetoed" } },
         ],
       }));
@@ -283,9 +283,9 @@ describe("request action execution", () => {
       expect(after.map((action) => action.state)).toEqual(["failed", "applied", "vetoed"]);
       expect(after[0].outcome_detail).toContain("could not be resolved");
       expect(
-        db.prepare("SELECT label FROM ledger_labels WHERE issue_id = ? AND label = 'still-applied' AND deleted_at IS NULL")
+        db.prepare("SELECT tag FROM entity_tags WHERE entity_kind = 'issue' AND entity_id = ? AND tag = 'still-applied' AND deleted_at IS NULL")
           .get(issue.id),
-      ).toEqual({ label: "still-applied" });
+      ).toEqual({ tag: "still-applied" });
       expect(
         db.prepare("SELECT COUNT(*) AS count FROM ledger_comments WHERE issue_id = ?").get(issue.id),
       ).toEqual({ count: 0 });
@@ -483,7 +483,7 @@ describe("request action queue persistence", () => {
         repo: path.basename(repoRoot),
         actions: [
           { kind: "comment_add", target_issue_ref: issue.short_id, payload: { body: "First" } },
-          { kind: "label_add", target_issue_ref: issue.short_id, payload: { label: "ready" } },
+          { kind: "tag_add", target_issue_ref: issue.short_id, payload: { tag: "ready" } },
           { kind: "checkpoint_add", target_issue_ref: issue.short_id, payload: { kind: "handoff", payload: { ok: true } } },
         ],
       }));
@@ -495,9 +495,9 @@ describe("request action queue persistence", () => {
 
       now = 2000;
       await queue.updateAction(request.id, before[1].id, {
-        kind: "label_rm",
+        kind: "tag_rm",
         target_issue_ref: issue.short_id,
-        payload: { label: "ready" },
+        payload: { tag: "ready" },
       });
 
       const after = queue.listActions(request.id);
@@ -508,8 +508,8 @@ describe("request action queue persistence", () => {
       });
       expect(after[1]).toMatchObject({
         id: before[1].id,
-        kind: "label_rm",
-        payload: { label: "ready" },
+        kind: "tag_rm",
+        payload: { tag: "ready" },
         updated_at: 2000,
       });
       expect(after[2]).toMatchObject({
@@ -534,9 +534,9 @@ describe("request action queue persistence", () => {
       (await seedHistoricalRequestCompletion(queue, request.id, "ok"));
 
       await expect(queue.addAction(request.id, {
-        kind: "label_add",
+        kind: "tag_add",
         target_issue_ref: "abc123",
-        payload: { label: "late" },
+        payload: { tag: "late" },
       })).rejects.toThrow(RequestQueueError);
     } finally {
       db.close();
@@ -728,12 +728,12 @@ describe("request action routes", () => {
           type: "config-change",
           command: "echo bad",
           title: "Bad staged action",
-          actions: [{ kind: "label_add", target_issue_ref: "abc123", payload: {} }],
+          actions: [{ kind: "tag_add", target_issue_ref: "abc123", payload: {} }],
         },
       });
 
       expect(response.status).toBe(400);
-      expect(response.body).toMatchObject({ error: "label is required" });
+      expect(response.body).toMatchObject({ error: "tag_add payload.tag is required" });
     } finally {
       db.close();
     }

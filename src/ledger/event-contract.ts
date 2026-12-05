@@ -8,7 +8,7 @@ export const LEDGER_EVENT_SSE_TYPES = Object.freeze({
   "comment.created": "ledger:comment:created",
   "comment.updated": "ledger:comment:updated",
   "comment.deleted": "ledger:comment:deleted",
-  "label.updated": "ledger:label:updated",
+  "tag.updated": "ledger:tag:updated",
   "relationship.upserted": "ledger:relationship:upserted",
   "relationship.deleted": "ledger:relationship:deleted",
   "relationship.added": "ledger:relationship:added",

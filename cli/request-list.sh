@@ -17,12 +17,13 @@ head_filter=""
 base_filter=""
 status_filter=""
 type_filter=""
+tag_filter=""
 
 usage() {
   mandible_command_help request list
 }
 
-binding=$(mandible_bind_main_arguments "request.list" '{"json":{"option":"json","constant":"1"},"repo_filter":{"option":"repo"},"head_filter":{"option":"head"},"base_filter":{"option":"base"},"status_filter":{"option":"status"},"type_filter":{"option":"type"}}' "$@") || exit $?
+binding=$(mandible_bind_main_arguments "request.list" '{"json":{"option":"json","constant":"1"},"repo_filter":{"option":"repo"},"head_filter":{"option":"head"},"base_filter":{"option":"base"},"status_filter":{"option":"status"},"type_filter":{"option":"type"},"tag_filter":{"option":"tag"}}' "$@") || exit $?
 eval "$binding"
 
 if ! command -v jq >/dev/null 2>&1; then
@@ -30,15 +31,12 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 1
 fi
 
-url="/api/requests/queue"
-if [[ -n "$type_filter" ]]; then
-  url="${url}?type=$(urlencode "$type_filter")"
-fi
+query=""
+[[ -z "$type_filter" ]] || query="type=$(urlencode "$type_filter")"
+[[ -z "$tag_filter" ]] || query="${query:+$query&}tag=$(urlencode "$tag_filter")"
+url="/api/requests/queue${query:+?$query}"
 
-response=$(api_get "$url" 2>/dev/null) || {
-  printf '%s\n' "Error: could not reach Mandible daemon at ${MANDIBLE_BASE}." >&2
-  exit 1
-}
+response=$(api_get "$url") || exit 1
 
 jq_filter='.requests'
 jq_args=()

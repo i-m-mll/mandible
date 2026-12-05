@@ -156,6 +156,7 @@ import {
   type DecisionSyntax, type IssueAccounting, type IssueAccountingRefusal,
 } from "./landed-issues.js";
 import { LedgerStore } from "./ledger/store.js";
+import { setTags } from "./tags/store.js";
 import {
   assertEvidenceMethod,
   localDefaultAttribution,
@@ -2269,7 +2270,11 @@ export class RequestQueue {
     } finally { finishObservation(); }
   }
 
-  async submit(payload: RequestInput, requestedByUserId?: string): Promise<MandibleRequest> {
+  /**
+   * `withinCreation` runs inside the transaction that inserts the request row,
+   * so a write it makes (the request's creation tags) lands with the row or not at all.
+   */
+  async submit(payload: RequestInput, requestedByUserId?: string, withinCreation?: (requestId: string) => void): Promise<MandibleRequest> {
     const finishObservation = this.beginObservation();
     try {
       if ("depends_on_id" in payload) throw { status: 400, message: "depends_on_id is retired; use depends_on_ids." };
@@ -2673,6 +2678,7 @@ export class RequestQueue {
         });
         this.db.prepare("INSERT INTO request_responsibility (request_id, owner_user_id, responsibility_session_id) VALUES (?, ?, ?)").run(request.id, actor.user_id, actor.session_id ?? null);
         insertRequestActions(this.db, request, actions, now);
+        withinCreation?.(request.id);
         if (carriedDrafts.length) insertCarriedDrafts(this.db, request.id, carriedDrafts);
         if (payload.space_publication_id) withLedgerMutationActor({ actor_type: "mandible_user",
           attribution: { user_id: actor.user_id, evidence_method: actor.evidence_method, evidence_id: actor.evidence_id } },
@@ -8904,7 +8910,7 @@ export class RequestQueue {
     const actions = hasPersistedActions ? persistedActions : this.legacyIssueCloseActions(request);
     // Delivery transitions stay staged while convergence is pending or failed;
     // `releaseWithheldClosures` applies them once the hooks converge. The other
-    // deferred actions (comments, worker status, labels) record what happened
+    // deferred actions (comments, worker status, tags) record what happened
     // and still run before convergence completes.
     const withheld: string[] = [];
     const supersededBy = this.convergenceForRequest(request.id).superseded_by;
@@ -9089,12 +9095,19 @@ export class RequestQueue {
         store.setWorkerStatus(issueId, value as LedgerStoredWorkerStatus, actor, "request_queue");
         break;
       }
-      case "label_add":
-        store.setLabel(issueId, stringPayload(action.payload, "label"), true, "request_queue", actor);
+      case "tag_add":
+      case "tag_rm": {
+        const tagged = setTags(
+          this.db,
+          { kind: "issue", id: issueId, project_id: target.project_id },
+          [stringPayload(action.payload, "tag")],
+          action.kind === "tag_add",
+          "request_queue",
+          actor,
+        );
+        if (!tagged.ok) throw new Error(`${action.kind} failed: ${JSON.stringify(tagged.error)}`);
         break;
-      case "label_rm":
-        store.setLabel(issueId, stringPayload(action.payload, "label"), false, "request_queue", actor);
-        break;
+      }
       case "checkpoint_add": {
         const checkpointId = this.actionEntityId("chk", action.id);
         if (!this.tableRowExists("ledger_issue_checkpoints", checkpointId)) {

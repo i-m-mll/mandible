@@ -51,6 +51,8 @@ import {
   type LedgerStoredWorkerStatus,
 } from "../ledger/types.js";
 import { getUserById } from "../users/store.js";
+import { resolveTag, setTags, tagAliases, type TagWrite } from "../tags/store.js";
+import { tagErrorMessage } from "../tags/tag.js";
 import { batchIssueBranches, effectiveWorkerStatusSql, issueProgressByIssue, type IssueProgress } from "../ledger/issue-work-state.js";
 import {
   buildLedgerIssueDetailInitialProjection,
@@ -74,6 +76,7 @@ import {
   suggestProjectRefs,
 } from "../ledger/project-registry.js";
 import {
+  batchTagsByIssue,
   getLedgerIssueDetailForRoute,
   resolveLedgerIssueIdForRoute,
 } from "../ledger/issue-projection.js";
@@ -133,6 +136,13 @@ function getQueryParam(req: unknown, key: string): string | undefined {
     return typeof value[0] === "string" ? (value[0] as string) : undefined;
   }
   return typeof value === "string" ? (value as string) : undefined;
+}
+
+function getQueryParams(req: unknown, key: string): string[] {
+  const query = req && typeof req === "object" ? (req as Record<string, unknown>).query : undefined;
+  if (!query || typeof query !== "object") return [];
+  const value = (query as Record<string, unknown>)[key];
+  return (Array.isArray(value) ? value : [value]).filter((entry): entry is string => typeof entry === "string");
 }
 
 function getBody(req: unknown): Record<string, unknown> | null {
@@ -269,7 +279,7 @@ function sendLedgerIssueProjection(
   db: Db,
   issueId: string,
   warnings: MarkdownBodyPolicyWarning[] = [],
-  options: { stage?: "initial" | "full"; profile?: boolean } = {},
+  options: { stage?: "initial" | "full"; profile?: boolean; extra?: Record<string, unknown> } = {},
 ): void {
   try {
     if (options.profile) {
@@ -286,7 +296,7 @@ function sendLedgerIssueProjection(
     const projection = options.stage === "initial"
       ? buildLedgerIssueDetailInitialProjection(db, issueId)
       : buildLedgerIssueDetailProjection(db, issueId);
-    sendJson(res, 200, withMarkdownBodyWarnings(projection, warnings));
+    sendJson(res, 200, withMarkdownBodyWarnings({ ...projection, ...options.extra }, warnings));
   } catch (error) {
     sendJson(res, 404, { error: error instanceof Error ? error.message : "ledger issue not found" });
   }
@@ -637,23 +647,6 @@ function latestCloseoutsByIssue(db: Db, issueIds: string[]): Map<string, unknown
   return new Map(rows.map((row) => [row.issue_id, checkpointResponse(row)]));
 }
 
-function labelsByIssue(db: Db, issueIds: string[]): Map<string, string[]> {
-  if (issueIds.length === 0) return new Map();
-  const { sql, bindings } = placeholders(issueIds, "issue");
-  const rows = db.prepare(
-    `SELECT issue_id, label FROM ledger_labels
-      WHERE deleted_at IS NULL AND issue_id IN (${sql})
-      ORDER BY label`,
-  ).all(bindings) as Array<{ issue_id: string; label: string }>;
-  const labels = new Map<string, string[]>();
-  for (const row of rows) {
-    const group = labels.get(row.issue_id) ?? [];
-    group.push(row.label);
-    labels.set(row.issue_id, group);
-  }
-  return labels;
-}
-
 function requestsByIssue(db: Db, issueIds: string[]): Map<string, unknown[]> {
   if (issueIds.length === 0 || !tableExists(db, "ledger_request_issue_links") || !tableExists(db, "requests")) {
     return new Map();
@@ -720,7 +713,7 @@ function buildUmbrellaChildSummaries(
     remainder_set_at: number | null;
   }>;
   const byId = new Map(rows.map((row) => [row.id, row]));
-  const labels = labelsByIssue(db, childIds);
+  const tags = batchTagsByIssue(db, childIds);
   const branches = batchIssueBranches(db, childIds);
   const requests = requestsByIssue(db, childIds);
   const latestComments = latestCommentsByIssue(db, childIds);
@@ -731,14 +724,13 @@ function buildUmbrellaChildSummaries(
     const row = byId.get(childId);
     if (!row) continue;
     const issueBranches = branches.get(childId) ?? [];
-    const childLabels = labels.get(childId) ?? [];
     summaries.push({
       id: row.id,
       short_id: row.short_id || row.id.slice(0, 7),
       title: row.title,
       status: row.status,
       worker_status: row.worker_status,
-      labels: childLabels,
+      tags: tags.get(childId) ?? [],
       kind: row.kind,
       child_count: progress.get(childId)!.children?.total ?? 0,
       head: requireLedgerIssueHead(heads, childId),
@@ -767,7 +759,7 @@ export function buildUmbrellaStatus(db: Db, issueId: string, options: { deep?: b
       title: child.title,
       status: child.status,
       worker_status: child.worker_status,
-      labels: child.labels,
+      tags: child.tags,
       kind: child.kind,
       child_count: deepProgress.get(childId)?.children?.total ?? 0,
       head: requireLedgerIssueHead(heads, child.id),
@@ -807,7 +799,7 @@ export function buildUmbrellaStatus(db: Db, issueId: string, options: { deep?: b
       title: umbrella.title,
       status: umbrella.status,
       worker_status: umbrella.worker_status,
-      labels: umbrella.labels,
+      tags: umbrella.tags,
       body: umbrella.body,
       current_revision_id: currentIssueBodyRevisionId(db, umbrella.id),
       head: requireLedgerIssueHead(heads, umbrella.id),
@@ -916,13 +908,6 @@ function invalidRelationshipTypeResponse(value: unknown): {
   };
 }
 
-function kindFromLabels(labels: string[]): LedgerIssueKind {
-  if (labels.includes("error")) return "bug";
-  if (labels.includes("umbrella")) return "umbrella";
-  if (labels.includes("feature")) return "feature";
-  return "unknown";
-}
-
 function resolveContextLedgerIssueId(db: Db, issueId: string, repoId: string): string | null {
   try {
     const resolved = resolveOperationalIssueRef(db, issueId, repoId);
@@ -996,7 +981,7 @@ export function registerIssueRoutes(
     const repoFilter = getQueryParam(req, "repo");
     const statusFilter = getQueryParam(req, "status");
     const resolutionFilter = getQueryParam(req, "resolution");
-    const labelFilter = getQueryParam(req, "label");
+    const tagFilter = getQueryParams(req, "tag").map((input) => ({ input, parsed: resolveTag(input, tagAliases(getDb())) }));
     const hasNotes = getQueryParam(req, "has_notes") === "true";
     const projectFilter = getQueryParam(req, "project");
     if (statusFilter && !["all", "open", "closed"].includes(statusFilter)) {
@@ -1007,10 +992,16 @@ export function registerIssueRoutes(
       sendJson(res, 400, { error: `resolution must be ${LEDGER_ISSUE_RESOLUTIONS.join(", ")}` });
       return;
     }
+    const invalidTag = tagFilter.find((entry) => !entry.parsed.ok);
+    if (invalidTag && !invalidTag.parsed.ok) {
+      sendJson(res, 400, { error: tagErrorMessage(invalidTag.input, invalidTag.parsed.error) });
+      return;
+    }
+    const tags = tagFilter.flatMap((entry) => entry.parsed.ok ? [entry.parsed.value.tag] : []);
     try {
       const summaries = await reader.run("issue_summaries", {
         repos: repoScanner.getRepos(),
-        filters: { repo: repoFilter, project_id: projectFilter, status: statusFilter, resolution: resolutionFilter, label: labelFilter, has_notes: hasNotes },
+        filters: { repo: repoFilter, project_id: projectFilter, status: statusFilter, resolution: resolutionFilter, tags, has_notes: hasNotes },
       });
       sendJson(res, 200, summaries);
     } catch (error) {
@@ -1641,7 +1632,11 @@ export function registerIssueRoutes(
     const body = getBody(req) ?? {};
     const title = typeof body.title === "string" ? body.title.trim() : "";
     const issueBody = typeof body.body === "string" ? body.body : "";
-    const labels = getStringArray(body.labels ?? body.label) ?? [];
+    const tags: unknown = body.tags ?? [];
+    if (!Array.isArray(tags) || tags.some((tag) => typeof tag !== "string")) {
+      sendJson(res, 400, { error: "tags must be an array of strings" });
+      return;
+    }
     const requestedKind = body.kind === undefined
       ? undefined
       : enumValue(body.kind, LEDGER_ISSUE_KINDS);
@@ -1676,26 +1671,41 @@ export function registerIssueRoutes(
       });
       return;
     }
-    const store = new LedgerStore(db);
-    let issue;
+    const aliases = tagAliases(db);
+    for (const input of tags) {
+      const parsed = resolveTag(input, aliases);
+      if (!parsed.ok) {
+        sendJson(res, 400, { error: tagErrorMessage(input, parsed.error) });
+        return;
+      }
+    }
+    const projectId = project.id;
+    const actor = {
+      actor_type: "mandible_user" as const,
+      author_display: "Mandible",
+      attribution: attributionForRequest(db, req),
+    };
+    let created: { id: string; tag_writes: TagWrite[] };
     try {
-      issue = store.createIssue({
-        project_id: project.id,
-        title,
-        body: issueBody,
-        labels,
-        kind: requestedKind ?? kindFromLabels(labels),
-        priority: requestedPriority ?? undefined,
-        actor_type: "mandible_user",
-        author_display: "Mandible",
-        attribution: attributionForRequest(db, req),
-        source: "mandible",
-      });
+      created = db.transaction(() => {
+        const issue = new LedgerStore(db).createIssue({
+          ...actor,
+          project_id: projectId,
+          title,
+          body: issueBody,
+          kind: requestedKind ?? "unknown",
+          priority: requestedPriority ?? undefined,
+          source: "mandible",
+        });
+        const written = setTags(db, { kind: "issue", id: issue.id, project_id: projectId }, tags, true, "mandible", actor);
+        if (!written.ok) throw new Error(`tags were validated before the issue was created: ${JSON.stringify(written.error)}`);
+        return { id: issue.id, tag_writes: written.value };
+      })();
     } catch (error) {
       if (sendMaintenanceIssueConflict(res, error)) return;
       throw error;
     }
-    sendLedgerIssueProjection(res, db, issue.id, markdownPolicy.warnings);
+    sendLedgerIssueProjection(res, db, created.id, markdownPolicy.warnings, { extra: { tag_writes: created.tag_writes } });
   }, { operation: { id: "post:/api/issues/:repoId", effects: ["ledger:write"], requestSchema: null, reportingCategory: "issues" }, fileRpc: { allowWhen: ({ params }) => !["migration", "reconcile", "scan"].includes(params.repoId ?? "") } });
 
   server.post("/api/ledger/issues/:issueId/comments", (req, res) => {
@@ -2149,44 +2159,6 @@ export function registerIssueRoutes(
     );
     sendLedgerIssueProjection(res, db, resolved.issue_id);
   }, { operation: { id: "post:/api/ledger/issues/:issueId/branches", effects: ["ledger:write"], requestSchema: null, reportingCategory: "ledger" }, fileRpc: "allow" });
-
-  server.post("/api/ledger/issues/:issueId/labels", (req, res) => {
-    const issueRef = getParam(req, "issueId");
-    const body = getBody(req);
-    const label = typeof body?.label === "string" ? body.label.trim() : "";
-    const present = typeof body?.present === "boolean"
-      ? body.present
-      : body?.action === "add"
-        ? true
-        : body?.action === "remove"
-          ? false
-          : null;
-    if (!issueRef) {
-      sendJson(res, 400, { error: "missing issueId" });
-      return;
-    }
-    if (present === null) {
-      sendJson(res, 400, { error: "present boolean or add/remove action is required" });
-      return;
-    }
-    if (!label) {
-      sendJson(res, 400, { error: "label is required" });
-      return;
-    }
-    const db = getDb();
-    const resolved = resolveLedgerIssueId(db, issueRef);
-    if (!resolved.ok) {
-      sendJson(res, resolved.status, { error: resolved.error });
-      return;
-    }
-
-    new LedgerStore(db).setLabel(resolved.issue_id, label, present, "mandible", {
-      actor_type: "mandible_user",
-      author_display: "Mandible",
-      attribution: attributionForRequest(db, req),
-    });
-    sendLedgerIssueProjection(res, db, resolved.issue_id);
-  }, { operation: { id: "post:/api/ledger/issues/:issueId/labels", effects: ["ledger:write"], requestSchema: null, reportingCategory: "ledger" }, fileRpc: "allow" });
 
   // GET /api/issues/resolutions/:issueId — get resolutions for an issue
   // Bug: c934e60 — issue lifecycle tracking

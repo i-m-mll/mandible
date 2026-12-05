@@ -32,8 +32,8 @@ describe("conversation custody routes", () => {
     fs.writeFileSync(sourcePath, `${JSON.stringify({ type: "user", sessionId: "session", message: { content: "raw secret bytes" } })}\n`);
     db.prepare(`INSERT INTO conversations (
       id, source, source_hash, source_mtime, title, started_at, session_id,
-      starred, tags, notes, created_at, updated_at
-    ) VALUES (?, 'claude_code', 'hash', 1, 'Title', '2026-08-17', 'session', 1, '["keep"]', 'note', '2026-08-17', '2026-08-17')`)
+      starred, notes, created_at, updated_at
+    ) VALUES (?, 'claude_code', 'hash', 1, 'Title', '2026-08-17', 'session', 1, 'note', '2026-08-17', '2026-08-17')`)
       .run("conv-route");
     sourceStore = new ConversationSourceStore(db);
     const parsed = await new ClaudeParser().parse(sourcePath);

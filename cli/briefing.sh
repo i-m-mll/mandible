@@ -6,6 +6,7 @@ set -euo pipefail
 
 API_HELPER="${MANDIBLE_CLI_DIR:-$(cd "$(dirname "$0")" && pwd)}/api.sh"
 source "$API_HELPER"
+source "$(dirname "$API_HELPER")/tag-notice.sh"
 
 die() {
   printf '%s\n' "$1" >&2
@@ -163,9 +164,9 @@ emit_bundle() {
 }
 
 cmd_create() {
-  local artifact_version_ref="" comparison_base="" target_briefing="" distinct_reason="" title="" description="" has_description=0 has_target_briefing=0 has_distinct_reason=0 json=0 response payload
+  local artifact_version_ref="" comparison_base="" target_briefing="" distinct_reason="" title="" description="" has_description=0 has_target_briefing=0 has_distinct_reason=0 json=0 response payload tags_json='[]'
   local binding
-  binding=$(mandible_bind_arguments "briefing.create" '{"title":{"option":"title"},"description":{"option":"description"},"has_description":{"option":"description","constant":"1"},"comparison_base":{"option":"comparison-base"},"target_briefing":{"option":"briefing"},"has_target_briefing":{"option":"briefing","constant":"1"},"distinct_reason":{"option":"reason"},"has_distinct_reason":{"option":"reason","constant":"1"},"json":{"option":"json","constant":"1"},"artifact_version_ref":{"position":0}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "briefing.create" '{"tags_json":{"option":"tag","array":true,"json":true},"title":{"option":"title"},"description":{"option":"description"},"has_description":{"option":"description","constant":"1"},"comparison_base":{"option":"comparison-base"},"target_briefing":{"option":"briefing"},"has_target_briefing":{"option":"briefing","constant":"1"},"distinct_reason":{"option":"reason"},"has_distinct_reason":{"option":"reason","constant":"1"},"json":{"option":"json","constant":"1"},"artifact_version_ref":{"position":0}}' "$@") || return $?
   eval "$binding"
   [[ "$artifact_version_ref" == artifact-version:* ]] \
     || die "create requires one exact artifact-version:<id> ref" 2
@@ -178,19 +179,21 @@ cmd_create() {
   [[ $has_target_briefing -eq 0 || $has_distinct_reason -eq 0 ]] \
     || die "--briefing and --reason are mutually exclusive" 2
   command -v jq >/dev/null 2>&1 || die "jq not found" 1
-  payload="$(jq -n --arg artifact_version_ref "$artifact_version_ref" --arg comparison_base "$comparison_base" --arg target_briefing "$target_briefing" --arg distinct_reason "$distinct_reason" --arg title "$title" --arg description "$description" \
+  payload="$(jq -n --arg artifact_version_ref "$artifact_version_ref" --arg comparison_base "$comparison_base" --arg target_briefing "$target_briefing" --arg distinct_reason "$distinct_reason" --arg title "$title" --arg description "$description" --argjson tags "$tags_json" \
     '{artifact_version_ref:$artifact_version_ref,title:$title}
      + (if $description == "" then {} else {description:$description} end)
      + (if $comparison_base == "" then {} else {comparison_base_artifact_version_ref:$comparison_base} end)
      + (if $target_briefing == "" then {} else {target_briefing_ref:$target_briefing} end)
-     + (if $distinct_reason == "" then {} else {distinct_reason:$distinct_reason} end)')"
+     + (if $distinct_reason == "" then {} else {distinct_reason:$distinct_reason} end)
+     + (if ($tags | length) == 0 then {} else {tags:$tags} end)')"
   response="$(api_send POST "/api/briefings" "$payload")" || die "Failed to create Briefing from exact artifact version." 1
   if (( json )); then
     printf '%s\n' "$response" | jq .
   else
     printf '%s\n' "$response" | api_jq_human \
       '"\(.outcome | gsub("_"; " ")) \(.briefing_id | mandible_briefing_ref) round \(.round_id | mandible_short_id) from \(.artifact_version_id | mandible_typed_short_ref)\(if (.archived_candidates | length) > 0 then "; archived advisories=" + ((.archived_candidates | length) | tostring) else "" end)"'
-  fi
+    fi
+  mandible_report_created_tags "$response" "$json"
 }
 
 cmd_bundle_create() {
@@ -298,14 +301,15 @@ cmd_group_configure() {
 }
 
 cmd_group_convert() {
-  local group_ref="" base_ref="" digest="" submit=0 json=0 response payload endpoint
+  local group_ref="" base_ref="" digest="" submit=0 json=0 response payload endpoint tags_json='[]'
   local binding
-  binding=$(mandible_bind_arguments "briefing.group.convert" '{"group_ref":{"position":0},"submit":{"option":"request","constant":"1"},"base_ref":{"option":"expected-base"},"digest":{"option":"plan-digest"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "briefing.group.convert" '{"tags_json":{"option":"tag","array":true,"json":true},"group_ref":{"position":0},"submit":{"option":"request","constant":"1"},"base_ref":{"option":"expected-base"},"digest":{"option":"plan-digest"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
   eval "$binding"
   endpoint="/api/briefing-groups/$(urlencode "$group_ref")/tracking-conversion"
   if (( submit )); then
     [[ -n "$base_ref" && -n "$digest" ]] || die "Request submission requires --expected-base and --plan-digest from the dry run." 2
-    payload="$(jq -n --arg base "$base_ref" --arg digest "$digest" '{expected_base_bundle_ref:$base,plan_digest:$digest}')"
+    payload="$(jq -n --arg base "$base_ref" --arg digest "$digest" --argjson tags "$tags_json" \
+      '{expected_base_bundle_ref:$base,plan_digest:$digest} + (if ($tags | length) == 0 then {} else {tags:$tags} end)')"
     response="$(api_send POST "$endpoint/requests" "$payload")" || die "Failed to submit Briefing group conversion for approval." 1
   else
     [[ -z "$base_ref" && -z "$digest" ]] || die "--expected-base and --plan-digest require --request." 2
@@ -325,6 +329,7 @@ cmd_group_convert() {
         "Track \(.project_key)/\(.path)\(if .evidence == "recorded_rename" then " from \(.old_path)" else "" end)"
       else "Keep custody \(.old_path // .title) (\(.reason))" end)'
   fi
+  (( ! submit )) || mandible_report_created_tags "$response" "$json"
 }
 
 cmd_group_add() {

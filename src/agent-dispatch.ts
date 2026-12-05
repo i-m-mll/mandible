@@ -35,6 +35,7 @@ import { getSetting } from "./client-auth/settings-kv.js";
 import { getDb, getDbPath, type Db } from "./db.js";
 import { LedgerStore } from "./ledger/store.js";
 import { resolveProjectRef } from "./ledger/project-registry.js";
+import { batchTagsByIssue } from "./ledger/issue-projection.js";
 import { effectiveWorkerStatus, listIssueBranches } from "./ledger/issue-work-state.js";
 import {
   getOperationalIncident,
@@ -327,7 +328,7 @@ function issuePlan(db: Db, issueRef: string, instruction: string, actorUserId: s
       evidence: {
         title: detail.title,
         body: detail.body,
-        labels: detail.labels.map((label) => label.label),
+        tags: batchTagsByIssue(db, [detail.id]).get(detail.id) ?? [],
       },
       evidenceNote:
         "The issue title and body below are a snapshot of authored ledger text,"

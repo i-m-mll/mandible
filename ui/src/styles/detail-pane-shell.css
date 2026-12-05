@@ -747,3 +747,7 @@ button.detail-pane-menu__item > .app-icon {
 .detail-pane-menu__command[aria-expanded='true'] {
   background: var(--neutral-alpha-06);
 }
+
+.detail-pane-menu--panel {
+  padding: 6px;
+}

@@ -146,7 +146,6 @@ function createLedgerIssue(input: {
   alias: string;
   title?: string;
   body?: string;
-  labels?: string[];
 }) {
   const { project } = createLedgerProject(db, input.repo.root, {
     name: input.repo.name,
@@ -163,7 +162,6 @@ function createLedgerIssue(input: {
     status: "open",
     kind: "feature",
     priority: "normal",
-    labels: input.labels ?? ["feature"],
     aliases: [{ alias_kind: "git_bug_human", alias: input.alias, external_id: input.alias, is_primary: true }],
   });
   return { project, issue, store };
@@ -314,7 +312,6 @@ describe("ledger issue routes", () => {
       repo: repoInfo,
       alias: "umb123",
       title: "Umbrella",
-      labels: ["umbrella"],
     });
     const child = store.createIssue({
       ...SYSTEM_ACTOR,
@@ -322,7 +319,6 @@ describe("ledger issue routes", () => {
       title: "Child",
       body: "Child body",
       kind: "feature",
-      labels: ["feature"],
       aliases: [{ alias_kind: "git_bug_human", alias: "chi123", external_id: "chi123", is_primary: true }],
     });
     store.linkRelationshipEdges({
@@ -394,7 +390,6 @@ describe("ledger issue routes", () => {
       repo: repoInfo,
       alias: "umbdeep",
       title: "Deep umbrella",
-      labels: ["umbrella"],
     });
     const child = store.createIssue({
       ...SYSTEM_ACTOR,
@@ -402,7 +397,6 @@ describe("ledger issue routes", () => {
       title: "Deep child",
       body: "Deep child body",
       kind: "feature",
-      labels: ["feature"],
       aliases: [{ alias_kind: "git_bug_human", alias: "deepch", external_id: "deepch", is_primary: true }],
     });
     store.linkRelationshipEdges({
@@ -475,7 +469,6 @@ describe("ledger issue routes", () => {
       repo: repoInfo,
       alias: "umbadopt",
       title: "Adopt umbrella",
-      labels: ["umbrella"],
     });
     const first = store.createIssue({
       ...SYSTEM_ACTOR,
@@ -483,7 +476,6 @@ describe("ledger issue routes", () => {
       title: "First child",
       body: "Child body",
       kind: "feature",
-      labels: ["feature"],
       aliases: [{ alias_kind: "git_bug_human", alias: "adopta", external_id: "adopta", is_primary: true }],
     });
     const second = store.createIssue({
@@ -492,7 +484,6 @@ describe("ledger issue routes", () => {
       title: "Second child",
       body: "Child body",
       kind: "feature",
-      labels: ["feature"],
       aliases: [{ alias_kind: "git_bug_human", alias: "adoptb", external_id: "adoptb", is_primary: true }],
     });
     const server = new TestIssueServer();
@@ -558,7 +549,6 @@ describe("ledger issue routes", () => {
       repo: repoInfo,
       alias: "umbmani",
       title: "Manifest umbrella",
-      labels: ["umbrella"],
     });
     const child = store.createIssue({
       ...SYSTEM_ACTOR,
@@ -566,7 +556,6 @@ describe("ledger issue routes", () => {
       title: "Manifest child",
       body: "Child body",
       kind: "feature",
-      labels: ["feature"],
       aliases: [{ alias_kind: "git_bug_human", alias: "manich", external_id: "manich", is_primary: true }],
     });
     store.linkRelationshipEdges({
@@ -610,7 +599,6 @@ describe("ledger issue routes", () => {
       repo: repoInfo,
       alias: "umbstable",
       title: "Stable manifest umbrella",
-      labels: ["umbrella"],
     });
     const child = store.createIssue({
       ...SYSTEM_ACTOR,
@@ -618,7 +606,6 @@ describe("ledger issue routes", () => {
       title: "Stable manifest child",
       body: "Child body",
       kind: "umbrella",
-      labels: ["umbrella"],
     });
     const grandchild = store.createIssue({
       ...SYSTEM_ACTOR,
@@ -626,7 +613,6 @@ describe("ledger issue routes", () => {
       title: "Stable manifest grandchild",
       body: "Grandchild body",
       kind: "feature",
-      labels: ["feature"],
     });
     let clock = Date.now() - 10_000;
     store.linkRelationshipEdges({
@@ -737,7 +723,6 @@ describe("ledger issue routes", () => {
       repo: repoInfo,
       alias: "umbzero",
       title: "Zero-child umbrella",
-      labels: ["umbrella"],
     });
     const server = new TestIssueServer();
     registerIssueRoutes(server, fakeRepoScanner([repoInfo]) as never, undefined, inlineLedgerReader());
@@ -772,7 +757,6 @@ describe("ledger issue routes", () => {
         title: "Escaped Markdown issue",
         body: escapedBody,
         root: repoInfo.root,
-        labels: ["feature"],
       },
     });
 
@@ -810,7 +794,6 @@ describe("ledger issue routes", () => {
         title: "Rejected issue",
         body: "Bad escaped body.\\n\\nDetails:\\n- item",
         root: repoInfo.root,
-        labels: ["feature"],
       },
     });
     const rejectedComment = await server.invoke("POST", "/api/ledger/issues/:issueId/comments", {

@@ -35,7 +35,6 @@ import type {
   LedgerIssueRelationshipSource,
   LedgerIssueResolution,
   LedgerIssueStatus,
-  LedgerLabel,
   LedgerPriority,
   LedgerRelationshipEdge,
   LedgerRelationshipEntityType,
@@ -84,7 +83,6 @@ export interface CreateLedgerIssueInput extends LedgerActorInput {
   source?: LedgerEventSource;
   created_at?: number;
   aliases?: LedgerAliasInput[];
-  labels?: string[];
 }
 
 export interface UpdateLedgerIssuePatch {
@@ -466,13 +464,6 @@ export class LedgerStore {
           is_primary: alias.is_primary ? 1 : 0,
           created_at: now,
         });
-      }
-      for (const label of input.labels ?? []) {
-        this.db.prepare(
-          `INSERT OR IGNORE INTO ledger_labels
-           (issue_id, label, source, created_at, deleted_at)
-           VALUES (?, ?, ?, ?, NULL)`,
-        ).run(id, label, source, now);
       }
 
       const { event } = this.recordBodyRevisionEvent({
@@ -1305,75 +1296,6 @@ export class LedgerStore {
     return event;
   }
 
-  setLabel(
-    issueId: string,
-    label: string,
-    present: boolean,
-    source: LedgerEventSource = "mandible",
-    actor: LedgerActorInput,
-  ): { changed: boolean; label: LedgerLabel | null } {
-    const issue = this.requireIssue(issueId);
-    const emitted: LedgerSsePayload[] = [];
-    const now = Date.now();
-    const normalizedActor = this.resolveActor(actor);
-    const trimmed = label.trim();
-    if (!trimmed) {
-      throw new Error("Ledger label cannot be empty");
-    }
-
-    const run = this.db.transaction(() => {
-      const row = this.getLabel(issueId, trimmed);
-      let changed = false;
-
-      if (present) {
-        if (!row) {
-          this.db.prepare(
-            `INSERT INTO ledger_labels
-             (issue_id, label, source, created_at, deleted_at)
-             VALUES (?, ?, ?, ?, NULL)`,
-          ).run(issueId, trimmed, source, now);
-          changed = true;
-        } else if (row.deleted_at !== null) {
-          this.db.prepare(
-            `UPDATE ledger_labels
-             SET source = ?, deleted_at = NULL, created_at = ?
-             WHERE issue_id = ? AND label = ?`,
-          ).run(source, now, issueId, trimmed);
-          changed = true;
-        }
-      } else if (row && row.deleted_at === null) {
-        this.db.prepare(
-          "UPDATE ledger_labels SET deleted_at = ? WHERE issue_id = ? AND label = ?",
-        ).run(now, issueId, trimmed);
-        changed = true;
-      }
-
-      if (changed) {
-        const event = this.insertEvent({
-          entity_type: "issue",
-          entity_id: issueId,
-          event_type: "label.updated",
-          actor_id: normalizedActor.actor_id,
-          actor_type: normalizedActor.actor_type,
-          actor_user_id: normalizedActor.actor_user_id,
-          evidence_method: normalizedActor.evidence_method,
-          evidence_id: normalizedActor.evidence_id,
-          source,
-          payload: { issue_id: issueId, label: trimmed, present },
-          project_id: issue.project_id,
-          occurred_at: now,
-        });
-        emitted.push({ event, payload: { issue_id: issueId, label: trimmed, present } });
-      }
-
-      return { changed, label: this.getLabel(issueId, trimmed) };
-    });
-
-    const result = run();
-    this.emitAfterCommit(emitted);
-    return result;
-  }
-
   upsertIssueRelationship(input: UpsertRelationshipInput): LedgerIssueRelationship {
     const sourceIssue = this.requireIssue(input.source_issue_id);
     this.requireIssue(input.target_issue_id);
@@ -1984,9 +1906,6 @@ export class LedgerStore {
         "SELECT * FROM ledger_comments WHERE issue_id = ? AND deleted_at IS NULL ORDER BY created_at",
       ).all(id) as LedgerComment[],
       checkpoints: this.listIssueCheckpoints(id),
-      labels: this.db.prepare(
-        "SELECT * FROM ledger_labels WHERE issue_id = ? ORDER BY label",
-      ).all(id) as LedgerLabel[],
       branches: this.listIssueBranches(id),
       outgoing_relationships: this.db.prepare(
         "SELECT * FROM ledger_issue_relationships WHERE source_issue_id = ? ORDER BY created_at",
@@ -2289,12 +2208,6 @@ export class LedgerStore {
       "SELECT COALESCE(MAX(ordinal), 0) + 1 AS ordinal FROM ledger_comments WHERE issue_id = ?",
     ).get(issueId) as { ordinal: number } | undefined;
     return row?.ordinal ?? 1;
-  }
-
-  private getLabel(issueId: string, label: string): LedgerLabel | null {
-    return (this.db.prepare(
-      "SELECT * FROM ledger_labels WHERE issue_id = ? AND label = ?",
-    ).get(issueId, label) as LedgerLabel | undefined) ?? null;
   }
 
   private getIssueBranch(issueId: string, branch: string): LedgerIssueBranch | null {

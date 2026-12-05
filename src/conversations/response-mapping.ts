@@ -1,4 +1,5 @@
-import { getDb } from "../db.js";
+import { getDb, type Db } from "../db.js";
+import { readEntityTags } from "../tags/store.js";
 import { currentConversationPath } from "./current-path.js";
 import { maskUnverifiedCandidates } from "../credential-leak-scan.js";
 import type { ConversationRow, ProjectedConversationRow } from "../ledger-reads/conversations.js";
@@ -6,19 +7,17 @@ import type { ConversationExternalNavigation } from "../contracts.js";
 import type { ConversationSpawnReceipt } from "../conversation-spawn/types.js";
 import type { RetentionNativeProjection } from "./retention-contract.js";
 
-export function mapConversation(row: ConversationRow, externalNavigation?: ConversationExternalNavigation) {
+/** Each conversation's effective tags, read from the tag store in a fixed number of queries. */
+export function conversationTags(db: Db, ids: readonly string[]): Map<string, readonly string[]> {
+  return new Map([...readEntityTags(db, "conversation", ids)].map(([id, tags]) => [id, tags.tags]));
+}
+
+export function mapConversation(row: ConversationRow, tags: readonly string[], externalNavigation?: ConversationExternalNavigation) {
   const native = getDb().prepare(`SELECT native_pending,last_native_outcome FROM conversation_retention_state WHERE conversation_id=?`)
     .get(row.id) as { native_pending: number; last_native_outcome: string | null } | undefined;
   const outcome = native?.last_native_outcome ? JSON.parse(native.last_native_outcome) as {
     status: RetentionNativeProjection["retention_native_status"]; reason?: string;
   } : null;
-  let tags: string[] = [];
-  try {
-    const parsed: unknown = JSON.parse(row.tags);
-    if (Array.isArray(parsed)) tags = parsed.filter((tag): tag is string => typeof tag === "string");
-  } catch {
-    // The schema validates storage. Keep corrupt external fixtures readable.
-  }
   return {
     id: row.id,
     source: row.source,
@@ -41,7 +40,7 @@ export function mapConversation(row: ConversationRow, externalNavigation?: Conve
     notes: row.notes,
     created_at: row.created_at,
     updated_at: row.updated_at,
-    tags,
+    tags: [...tags],
     starred: row.starred === 1,
     archived_at: row.archived_at ?? null,
     retention_native_status: outcome?.status ?? (native?.native_pending ? "pending" : null),
@@ -63,8 +62,8 @@ export function maskSourceBackedConversationRow(row: ConversationRow): Conversat
   };
 }
 
-export function mapSearchConversation(row: ConversationRow) {
-  return mapConversation(maskSourceBackedConversationRow(row));
+export function mapSearchConversation(row: ConversationRow, tags: readonly string[]) {
+  return mapConversation(maskSourceBackedConversationRow(row), tags);
 }
 
 function projectedSpawn(row: ProjectedConversationRow): ConversationSpawnReceipt | undefined {
@@ -89,13 +88,14 @@ function projectedSpawn(row: ProjectedConversationRow): ConversationSpawnReceipt
 
 export function mapSidebarConversation(
   row: ProjectedConversationRow,
+  tags: readonly string[],
   fullTextSearch: boolean,
 ) {
   const spawn = row.spawn ?? projectedSpawn(row);
   return {
     ...(fullTextSearch
-      ? mapSearchConversation(row)
-      : mapConversation(row)),
+      ? mapSearchConversation(row, tags)
+      : mapConversation(row, tags)),
     canonical_project_id: row.canonical_project_id ?? null,
     canonical_project_key: row.canonical_project_key ?? null,
     ...(spawn ? { spawn } : {}),

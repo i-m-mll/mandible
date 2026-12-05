@@ -50,6 +50,7 @@ import {
   type InstanceInfo,
 } from '../api';
 import { ViewSidebar } from '../components/ViewSidebar';
+import { tagsCommand } from '../components/shared/EntityTagsEditor';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
@@ -921,7 +922,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
   const tasks = inventory?.tasks ?? [];
   const executors = inventory?.executors ?? [];
   const projectLabel = useProjectLabels();
-  const taskQuery = useEntityQuery(TASK_DECLARATION, query, tasks, projectLabel);
+  const taskQuery = useEntityQuery(TASK_DECLARATION, query, tasks, projectLabel, setQuery);
   const filteredTasks = useMemo(
     () => tasks.filter((item) => matchesEntityFilter(taskQuery.model, taskQuery.filter, item)),
     [taskQuery.filter, taskQuery.model, tasks],
@@ -1270,7 +1271,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
               className="tasks-row"
               label={taskName(item)}
               selectionLabel={`Select ${taskName(item)}`}
-              actions={place.actions()}
+              actions={place.actions(item.source_kind === 'mandible' ? [tagsCommand(`reminder:${item.reminder.id}`)] : [])}
               reorder={place.reorder}
               drag={place.drag}
               selectionDescription={freshnessTitle(item)}
@@ -1308,6 +1309,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
               identity={{ kind: 'reminder', id: selected.reminder.id }}
               title={selected.reminder.revision.payload.message}
               state={{ entry: STATES.reminder[selected.reminder.lifecycle] }}
+              menu={{ tags: { ref: `reminder:${selected.reminder.id}` } }}
             />
           )
         ) : (

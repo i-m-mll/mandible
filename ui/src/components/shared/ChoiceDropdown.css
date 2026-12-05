@@ -144,3 +144,5 @@
 }
 .choice-dropdown__menu--filter [role='option'][data-active] { background: var(--neutral-alpha-05); }
 .choice-dropdown__menu--filter [aria-selected='true'] { font-weight: 400; color: var(--accent-blue); }
+.choice-dropdown__chip--locked { padding-right: 8px; background: var(--neutral-alpha-08); color: var(--text-muted); }
+.choice-dropdown__create .app-icon { flex: none; width: 12px; height: 12px; color: var(--text-muted); }

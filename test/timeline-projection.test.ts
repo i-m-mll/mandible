@@ -54,7 +54,7 @@ describe("project timeline projection", () => {
       root_policy: "coordination_and_explicit",
       statuses: ["open"],
       depth: 1,
-      event_kinds: ["request", "body", "comment", "commit", "issue_state", "label"],
+      event_kinds: ["request", "body", "comment", "commit", "issue_state", "tag"],
     });
     expect(projection.time_axis).toEqual({
       start: fixture.issues.rootA.created_at,
@@ -142,27 +142,27 @@ describe("project timeline projection", () => {
       root_policy: "explicit",
       explicit_root_issue_ids: [fixture.issues.rootB.id],
     });
-    const labelsOnly = buildProjectTimelineProjection(fixture.db, {
+    const tagsOnly = buildProjectTimelineProjection(fixture.db, {
       project_id: fixture.project.id,
       root_policy: "explicit",
       explicit_root_issue_ids: [fixture.issues.rootB.id],
-      event_kinds: ["label"],
+      event_kinds: ["tag"],
     });
     const withSession = buildProjectTimelineProjection(fixture.db, {
       project_id: fixture.project.id,
       root_policy: "explicit",
       explicit_root_issue_ids: [fixture.issues.rootB.id],
-      event_kinds: ["label", "session"],
+      event_kinds: ["tag", "session"],
     });
 
     expect(defaults.events.some((event) => event.state?.event_type === "session.issue_linked")).toBe(false);
-    expect(labelsOnly.events.map((event) => event.state?.event_type)).toEqual([
-      "label.updated",
-      "label.updated",
+    expect(tagsOnly.events.map((event) => event.state?.event_type)).toEqual([
+      "tag.updated",
+      "tag.updated",
     ]);
     expect(withSession.events.map((event) => event.state?.event_type)).toEqual([
-      "label.updated",
-      "label.updated",
+      "tag.updated",
+      "tag.updated",
       "session.issue_linked",
     ]);
     expect(withSession.events.at(-1)).toMatchObject({
@@ -378,7 +378,7 @@ describe("project timeline projection", () => {
   it("keeps default residual as the allowed project-issue complement for empty filters", () => {
     const projection = buildProjectTimelineProjection(fixture.db, {
       project_id: fixture.project.id,
-      root_specs: [{ id: "empty", scope: { type: "label", name: "not-present" } }],
+      root_specs: [{ id: "empty", scope: { type: "tag", name: "not-present" } }],
     });
 
     expect(memberIssueIds(projection, "empty")).toEqual([]);
@@ -392,13 +392,13 @@ describe("project timeline projection", () => {
     ]);
   });
 
-  it("distinguishes current label membership from ever-in-window membership", () => {
+  it("distinguishes current tag membership from ever-in-window membership", () => {
     const now = buildProjectTimelineProjection(fixture.db, {
       project_id: fixture.project.id,
       root_specs: [{
         id: "review-now",
         title: "Currently needs review",
-        scope: { type: "label", name: "needs-review" },
+        scope: { type: "tag", name: "needs-review" },
       }],
       from: fixture.issues.rootB.created_at + 156,
       to: fixture.issues.rootB.created_at + 156,
@@ -408,7 +408,7 @@ describe("project timeline projection", () => {
       root_specs: [{
         id: "review-ever",
         title: "Ever needed review",
-        scope: { type: "label", name: "needs-review", membership: "ever_in_window" },
+        scope: { type: "tag", name: "needs-review", membership: "ever_in_window" },
       }],
       from: fixture.issues.rootB.created_at + 156,
       to: fixture.issues.rootB.created_at + 156,
@@ -429,13 +429,13 @@ describe("project timeline projection", () => {
     const projection = buildProjectTimelineProjection(fixture.db, {
       project_id: fixture.project.id,
       root_specs: [
-        { id: "review", scope: { type: "label", name: "needs-review" } },
+        { id: "review", scope: { type: "tag", name: "needs-review" } },
         {
           id: "review-feature",
           scope: {
             type: "and",
             predicates: [
-              { type: "label", name: "needs-review" },
+              { type: "tag", name: "needs-review" },
               { type: "kind", kind: "feature" },
             ],
           },
@@ -446,7 +446,7 @@ describe("project timeline projection", () => {
             type: "and",
             predicates: [
               { type: "kind", kind: "feature" },
-              { type: "not", predicate: { type: "label", name: "needs-review" } },
+              { type: "not", predicate: { type: "tag", name: "needs-review" } },
             ],
           },
         },
@@ -526,7 +526,7 @@ describe("project timeline projection", () => {
 
   it("joins pages cut by event count or by elapsed time into the unpaged projection", () => {
     const allKinds: ProjectTimelineInput["event_kinds"] = [
-      "request", "backlink", "body", "comment", "commit", "issue_state", "label", "session", "state", "work_unit",
+      "request", "backlink", "body", "comment", "commit", "issue_state", "tag", "session", "state", "work_unit",
     ];
     const inputs: ProjectTimelineInput[] = [
       { project_id: fixture.project.id },
@@ -539,7 +539,7 @@ describe("project timeline projection", () => {
         root_specs: [{
           id: "review-ever",
           title: "Ever needed review",
-          scope: { type: "label", name: "needs-review", membership: "ever_in_window" },
+          scope: { type: "tag", name: "needs-review", membership: "ever_in_window" },
         }],
       },
       {

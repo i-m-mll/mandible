@@ -121,6 +121,7 @@ source "$GIT_ENV_HELPER"
 
 API_HELPER="${MANDIBLE_CLI_DIR:-$(cd "$(dirname "$0")" && pwd)}/api.sh"
 source "$API_HELPER"
+source "$(dirname "$API_HELPER")/tag-notice.sh"
 
 # Installed after api.sh, which sets its own EXIT trap.
 request_exit() {
@@ -179,10 +180,11 @@ promote_briefing_group=""
 promote_briefing_expected_base=""
 promote_briefing_proposal=""
 approval_required=0
+tags_json='[]'
 
 request_type="${1:?request kind}"
 shift
-binding=$(mandible_bind_main_arguments "@request $request_type" '{"space_publication_id":{"option":"space-publication"},"title":{"option":"title"},"command":{"option":"command"},"command_set":{"option":"command","constant":"1"},"change_message_text":{"option":"message"},"change_message_set":[{"option":"message","constant":"1"},{"option":"message-file","constant":"1"}],"change_message_file":{"option":"message-file"},"verification_text":{"option":"verification"},"narrative_file":{"option":"narrative"},"narrative_set":{"option":"narrative","constant":"1"},"diff_summary":{"option":"diff-summary"},"post_merge_handoff":{"option":"handoff"},"dirty_policy":{"option":"dirty-policy"},"dirty_branch_prefix":{"option":"dirty-branch-prefix"},"DEPENDS_ON_IDS":{"option":"depends-on","array":true},"supersedes_request_id":{"option":"supersedes"},"expected_revision":{"option":"expected-revision"},"expected_custody_generation":{"option":"expected-custody-generation"},"SUPERSEDED_ACTION_DISPOSITIONS":{"option":"drop-superseded-action","array":true},"ISSUE_REFERENCES":{"option":["issue","ref-issue","references-issue"],"array":true},"ISSUE_CLOSURES":{"option":["closes-issue","close-issue"],"array":true},"KEEPS_OPEN":{"option":"keeps-open","array":true},"promote_briefing_group":{"option":"promote-briefing","valueIndex":0},"promote_briefing_expected_base":{"option":"promote-briefing","valueIndex":1},"promote_briefing_proposal":{"option":"promote-briefing","valueIndex":2},"repo":{"option":"repo"},"cwd_override":{"option":"cwd"},"target_override":{"option":"target"},"json":{"option":"json","constant":"1"},"approval_required":{"option":"approval","constant":"1"},"force":{"option":["force","f"],"constant":"true"},"branch":{"position":0}}' "$@") || exit $?
+binding=$(mandible_bind_main_arguments "@request $request_type" '{"tags_json":{"option":"tag","array":true,"json":true},"space_publication_id":{"option":"space-publication"},"title":{"option":"title"},"command":{"option":"command"},"command_set":{"option":"command","constant":"1"},"change_message_text":{"option":"message"},"change_message_set":[{"option":"message","constant":"1"},{"option":"message-file","constant":"1"}],"change_message_file":{"option":"message-file"},"verification_text":{"option":"verification"},"narrative_file":{"option":"narrative"},"narrative_set":{"option":"narrative","constant":"1"},"diff_summary":{"option":"diff-summary"},"post_merge_handoff":{"option":"handoff"},"dirty_policy":{"option":"dirty-policy"},"dirty_branch_prefix":{"option":"dirty-branch-prefix"},"DEPENDS_ON_IDS":{"option":"depends-on","array":true},"supersedes_request_id":{"option":"supersedes"},"expected_revision":{"option":"expected-revision"},"expected_custody_generation":{"option":"expected-custody-generation"},"SUPERSEDED_ACTION_DISPOSITIONS":{"option":"drop-superseded-action","array":true},"ISSUE_REFERENCES":{"option":["issue","ref-issue","references-issue"],"array":true},"ISSUE_CLOSURES":{"option":["closes-issue","close-issue"],"array":true},"KEEPS_OPEN":{"option":"keeps-open","array":true},"promote_briefing_group":{"option":"promote-briefing","valueIndex":0},"promote_briefing_expected_base":{"option":"promote-briefing","valueIndex":1},"promote_briefing_proposal":{"option":"promote-briefing","valueIndex":2},"repo":{"option":"repo"},"cwd_override":{"option":"cwd"},"target_override":{"option":"target"},"json":{"option":"json","constant":"1"},"approval_required":{"option":"approval","constant":"1"},"force":{"option":["force","f"],"constant":"true"},"branch":{"position":0}}' "$@") || exit $?
 eval "$binding"
 # The daemon resolves a relative path against its own working directory.
 [[ -z "$cwd_override" ]] || cwd_override=$(api_resolve_user_path "$cwd_override")
@@ -459,6 +461,7 @@ payload=$(jq -nc \
   --argjson actions "$actions_json" \
   --argjson protected_root_dirty_action "$protected_root_dirty_action_json" \
   --arg approval_required "$approval_required" \
+  --argjson tags "$tags_json" \
   '{
     command: $command,
     cwd: $cwd,
@@ -486,7 +489,8 @@ payload=$(jq -nc \
   } + (if $supersedes_request_id != "" and ($depends_on_ids | length) == 0 then {} else {depends_on_ids:$depends_on_ids} end)
     + (if $space_publication_id == "" then {} else {space_publication_id:$space_publication_id} end)
     + (if $narrative == "" then {} else {narrative:$narrative} end)
-    + (if $approval_required == "1" then {approval_required:true} else {} end)') || exit $?
+    + (if $approval_required == "1" then {approval_required:true} else {} end)
+    + (if ($tags | length) == 0 then {} else {tags:$tags} end)') || exit $?
 
 # Bug: de8d29c — use -w to capture HTTP status separately so we can distinguish
 # a 409 Conflict (duplicate) from a connection failure. curl -sf treats HTTP 4xx
@@ -570,6 +574,7 @@ else
   fi
   if [[ $json -eq 1 ]]; then
     printf '%s\n' "$response" | jq .
+    mandible_report_created_tags "$response" 1
     exit 0
   fi
 
@@ -608,4 +613,5 @@ else
   else
     echo "Waiting for approval in the approvals queue."
   fi
+  mandible_report_created_tags "$response"
 fi

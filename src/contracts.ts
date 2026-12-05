@@ -9,6 +9,7 @@ import { SPACE_EVENTS, SPACE_EVENT_VALUES } from "./spaces/events.js";
 // daemon and UI read one definition.
 import type { BlockType, ConversationSource, Role } from "./parsers/types.js";
 import type { LedgerIssueResolution, LedgerIssueStatus } from "./ledger/types.js";
+import type { TaggedRow } from "./tags/tag.js";
 
 export type { BlockType, ConversationSource, Role };
 
@@ -582,8 +583,8 @@ export const REQUEST_ACTION_KINDS = [
   "issue_close",
   "issue_keep_open",
   "worker_status_set",
-  "label_add",
-  "label_rm",
+  "tag_add",
+  "tag_rm",
   "checkpoint_add",
   "link_add",
   "briefing_group_promote",
@@ -1398,7 +1399,7 @@ export type ArtifactSeriesSummary = {
   links: ArtifactLinkRecord[];
   /** Every project the logical Artifact belongs to; it may have none or several. */
   project_ids: string[];
-};
+} & TaggedRow;
 
 export type ArtifactDraftRecord = {
   standing_notes?: import("./feedback/review-types.js").ArtifactDraftStandingNote[];
@@ -1667,7 +1668,7 @@ export type SpaceGroup = {
   /** Stable registry slug from `ledger_projects.project_key`, or null. */
   project_key: string | null;
   project_name: string | null;
-  spaces: Space[];
+  spaces: Array<Space & TaggedRow>;
 };
 
 /**
@@ -1676,7 +1677,7 @@ export type SpaceGroup = {
  * group per owning project. `spaces` is every Space flattened across the groups so
  * existing flat-list callers keep working.
  */
-export type SpaceGroupedListResponse = { groups: SpaceGroup[]; spaces: Space[] };
+export type SpaceGroupedListResponse = { groups: SpaceGroup[]; spaces: Array<Space & TaggedRow> };
 export type SpaceResponse = { space: Space };
 export type DeleteSpaceResponse = { ok: true; id: string };
 
@@ -1824,7 +1825,7 @@ export type BriefingListEntry = {
   archived_at: number | null;
   created_at: number;
   updated_at: number;
-};
+} & TaggedRow;
 export type BriefingBundleMember = {
   position: number;
   briefing: BriefingListEntry;
@@ -2289,7 +2290,7 @@ export type MandibleTaskInventoryView = {
   source_kind: 'mandible';
   /** `mandible-reminder:<id>` — deliberately outside executor/task identity. */
   key: string;
-  reminder: ManagedReminder;
+  reminder: ManagedReminder & TaggedRow;
 };
 
 /** Explicit source discrimination is required; field absence is never a source signal. */

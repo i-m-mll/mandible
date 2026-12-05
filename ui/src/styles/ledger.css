@@ -181,17 +181,6 @@
   letter-spacing: 0;
 }
 
-.ledger-label {
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: rgba(77,163,255,0.13);
-  color: var(--accent-blue);
-  font-size: 12px;
-}
-
 .ledger-copy-ref-button,
 .ledger-icon-button {
   display: inline-flex;

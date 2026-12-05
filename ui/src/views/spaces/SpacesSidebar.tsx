@@ -1,3 +1,7 @@
+import type { TaggedRow } from '../../../../src/tags/tag';
+import { tagsCommand } from '../../components/shared/EntityTagsEditor';
+import { acquireSharedSse } from '../../sse-shared';
+import { TAG_UPDATED_SSE, tagEventKinds } from '../../query/tags';
 import { NativeSelect } from '../../components/shared/NativeSelect';
 import { Icon } from '../../components/icons/Icon';
 // SpacesSidebar — the Spaces home interaction sidebar (umbrella de56ffa,
@@ -273,6 +277,15 @@ export function SpacesSidebar({
 
   const refresh = useCallback(() => setInternalRefresh((n) => n + 1), []);
 
+  useEffect(() => {
+    const client = acquireSharedSse();
+    client.on(TAG_UPDATED_SSE, (payload) => {
+      if (tagEventKinds(payload.data).includes('space')) refresh();
+    });
+    client.connect();
+    return () => client.close();
+  }, [refresh]);
+
   const spaceCount = groups.reduce((total, group) => total + group.spaces.length, 0);
   useEffect(() => {
     if (loaded) onListed?.(spaceCount);
@@ -312,7 +325,7 @@ export function SpacesSidebar({
   const names = useMemo(() => projectNames(groups), [groups]);
   const projectLabel = useCallback((id: string) => names.get(id) ?? id, [names]);
   const allSpaces = useMemo(() => groups.flatMap((group) => group.spaces), [groups]);
-  const spaceQuery = useEntityQuery(SPACE_DECLARATION, filter, allSpaces, projectLabel);
+  const spaceQuery = useEntityQuery(SPACE_DECLARATION, filter, allSpaces, projectLabel, setFilter);
   const needle = spaceQuery.filter.text.trim().toLowerCase();
   const fold = useSidebarFold('spaces', Boolean(needle), migrateSpacesFold);
   const visibleSpaces = useMemo(() => {
@@ -324,7 +337,7 @@ export function SpacesSidebar({
         && (!needle || projectMatches || space.title.toLowerCase().includes(needle)));
     });
   }, [groups, needle, spaceQuery.filter, spaceQuery.model]);
-  const arrangement = useSidebarArrangement<Space>({
+  const arrangement = useSidebarArrangement<Space & TaggedRow>({
     view: 'spaces',
     declaration: SPACE_DECLARATION,
     rows: visibleSpaces,
@@ -457,13 +470,13 @@ export function SpacesSidebar({
     renderer: null,
   });
 
-  const renderSpaceRow = (space: Space, place: SidebarArrangedRowContext<Space>): JSX.Element => {
+  const renderSpaceRow = (space: Space & TaggedRow, place: SidebarArrangedRowContext<Space & TaggedRow>): JSX.Element => {
     const active = selectedSpaceId === space.id;
     const title = space.title || 'Untitled space';
     return (
       <SidebarItemRow
         key={place.key}
-        actions={place.actions()}
+        actions={place.actions([tagsCommand(`space:${space.id}`)])}
         reorder={place.reorder}
         drag={place.drag}
         className="spaces-tree__space"

@@ -1856,7 +1856,6 @@ async function removeConversationForMissingSource(
 
 interface ConversationMetadata {
   starred: number;
-  tags: string;
   notes: string | null;
 }
 
@@ -1865,11 +1864,11 @@ function preservedConversationMetadata(
   conversationId: string,
 ): ConversationMetadata {
   const row = db.prepare(`
-    SELECT starred, tags, notes
+    SELECT starred, notes
       FROM conversations
      WHERE id = ?
   `).get(conversationId) as ConversationMetadata | undefined;
-  return row ?? { starred: 0, tags: "[]", notes: null };
+  return row ?? { starred: 0, notes: null };
 }
 
 function writeAppendState(
@@ -2985,13 +2984,13 @@ async function ingestFilePass(
           id, source, source_hash, source_mtime,
           title, summary, started_at, ended_at, block_count,
           session_id, project_path, cwd, branch, model, effort, cli_version,
-          starred, tags, notes, is_sidechain, agent_id, forked_from_session_id,
+          starred, notes, is_sidechain, agent_id, forked_from_session_id,
           created_at, updated_at
         ) VALUES (
           ?, ?, ?, ?,
           ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?,
           datetime('now'), datetime('now')
         )
         ON CONFLICT(id) DO UPDATE SET
@@ -3003,7 +3002,7 @@ async function ingestFilePass(
           project_path = excluded.project_path, cwd = excluded.cwd,
           branch = excluded.branch, model = excluded.model,
           effort = excluded.effort, cli_version = excluded.cli_version,
-          starred = excluded.starred, tags = excluded.tags, notes = excluded.notes,
+          starred = excluded.starred, notes = excluded.notes,
           is_sidechain = MAX(conversations.is_sidechain, excluded.is_sidechain),
           agent_id = COALESCE(excluded.agent_id, conversations.agent_id),
           forked_from_session_id = COALESCE(excluded.forked_from_session_id, conversations.forked_from_session_id),
@@ -3026,7 +3025,6 @@ async function ingestFilePass(
         result.conversation.effort,
         result.conversation.cli_version,
         metadata.starred,
-        metadata.tags,
         metadata.notes,
         isSidechain ? 1 : 0,
         agentId,

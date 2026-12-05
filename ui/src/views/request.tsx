@@ -1,5 +1,7 @@
+import type { InheritedTag, Tag } from '../../../src/tags/tag';
 import { TrackedBriefingDisclosure, TrackedBriefingDocumentPanel } from './feedback/TrackedBriefingDocumentPanel';
 import { NativeSelect } from '../components/shared/NativeSelect';
+import { tagsCommand } from '../components/shared/EntityTagsEditor';
 import { Icon } from '../components/icons/Icon';
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RequestReviewRejectComposer, RequestReviewMarkdown, RequestReviewTextFile, RequestReviewDetachedDrafts, RequestReviewComments, RequestReviewCommentsButton, requestReviewVersions, RequestReviewComparison,
@@ -138,6 +140,10 @@ export type MandibleRequest = {
   repo?: string;
   /** The registered project `repo` resolves to; none when it names no single project. */
   project_ids?: string[];
+  /** Effective tags: the request's own and its issues'. */
+  tags?: Tag[];
+  /** In the detail payload: the tags inherited from its issues, and from which. */
+  inherited_tags?: InheritedTag[];
   base?: string;
   head?: string;
   base_branch?: string;
@@ -641,8 +647,8 @@ function formatActionKind(kind: RequestAction['kind']): string {
     case 'issue_close': return 'Close issue';
     case 'issue_keep_open': return 'Keep issue open';
     case 'worker_status_set': return 'Set worker status';
-    case 'label_add': return 'Add label';
-    case 'label_rm': return 'Remove label';
+    case 'tag_add': return 'Add tag';
+    case 'tag_rm': return 'Remove tag';
     case 'checkpoint_add': return 'Add checkpoint';
     case 'link_add': return 'Link issue';
     case 'briefing_group_promote': return 'Promote Briefing Base';
@@ -675,9 +681,9 @@ function actionPayloadSummary(action: RequestAction, preview = true): string {
       return summarize(String(payload.remainder ?? ''), 180);
     case 'worker_status_set':
       return String(payload.value ?? '');
-    case 'label_add':
-    case 'label_rm':
-      return String(payload.label ?? '');
+    case 'tag_add':
+    case 'tag_rm':
+      return String(payload.tag ?? '');
     case 'checkpoint_add':
       return preview ? humanizeKind(String(payload.kind ?? '')) : JSON.stringify(payload.payload ?? {}, null, 2);
     case 'link_add': {
@@ -1458,7 +1464,7 @@ function RequestDetail({
           identity={{ kind: 'request', id: shortRef, link: { entity: 'request', ref: shortRef } }}
           state={{ entry: statusEntry, tip: getStatusTip(request), open: successor }}
           versions={revisionVersions}
-          menu={{ commands: menuCommands, metadata: menuMetadata }}
+          menu={{ commands: menuCommands, tags: { ref: `request:${fullId}` }, metadata: menuMetadata }}
           title={<span dangerouslySetInnerHTML={{
             __html: linkifyArtifactRefs(renderInlineMarkdown(getRequestTitle(request))),
           }} />}
@@ -2576,7 +2582,7 @@ export function RequestQueueView({
   }, [handleApprove, handleRerunAcceptance, handleRetry, handleToggleActionVeto]);
 
   const queueRows = useMemo(() => [...queue, ...(historyQueue ?? [])], [queue, historyQueue]);
-  const requestQuery = useEntityQuery(APPROVAL_DECLARATION, requestSearch, queueRows, projectLabel);
+  const requestQuery = useEntityQuery(APPROVAL_DECLARATION, requestSearch, queueRows, projectLabel, setRequestSearch);
   const filterMode = requestQuery.filter.values.queue?.[0] ?? 'all';
 
   // The queue chooses the source list, which keeps recently resolved requests in the active queue for a while.
@@ -2983,7 +2989,7 @@ export function RequestQueueView({
               request={request}
               selected={getRequestId(request) === selectedId}
               onSelect={handleSelect}
-              actions={place.actions()}
+              actions={place.actions([tagsCommand(`request:${getRequestId(request)}`)])}
               reorder={place.reorder}
               drag={place.drag}
             />

@@ -1,8 +1,10 @@
 import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline } from "./db-baseline.js";
+import { ISSUE_TAG_MIGRATIONS } from "./db-migrations-issue-tags.js";
 import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
 import type { Db } from "./db.js";
 import { takeLedgerBackup } from "./ledger-backups.js";
 import { applyMaintenanceIssueRepair, planMaintenanceIssueRepair } from "./ledger/maintenance-issue-repair.js";
+import { normalizeTagSpelling, parseTag, type Tag } from "./tags/tag.js";
 
 const SCHEMA_VERSION_KEY = "schema_version";
 
@@ -97,7 +99,59 @@ export const MIGRATIONS: readonly Migration[] = [
       for (const statement of MAINTENANCE_ISSUE_SCHEMA) db.exec(statement);
     },
   },
+  {
+    version: 282,
+    name: "entity_tags",
+    statements: [
+      `CREATE TABLE entity_tags (
+    entity_kind TEXT NOT NULL CHECK(entity_kind IN ('issue', 'artifact', 'briefing', 'request', 'conversation', 'reminder', 'space')),
+    entity_id TEXT NOT NULL,
+    tag TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'mandible',
+    created_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    PRIMARY KEY (entity_kind, entity_id, tag)
+  )`,
+      "CREATE INDEX idx_entity_tags_tag ON entity_tags(tag) WHERE deleted_at IS NULL",
+      `CREATE TABLE tag_aliases (
+    alias TEXT PRIMARY KEY,
+    tag TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  )`,
+    ],
+  },
+  ...ISSUE_TAG_MIGRATIONS,
+  {
+    version: 284,
+    name: "conversation_tags_to_tag_store",
+    backup: "conversation-tags-to-tag-store",
+    apply: moveConversationTagsToStore,
+    statements: [],
+  },
 ];
+
+/**
+ * Copy each element of `conversations.tags` into `entity_tags` through
+ * `parseTag`, then drop the column. An element that is not a valid tag (a
+ * reserved field value or a grammar failure) is kept soft-deleted under its
+ * normalized spelling, so nothing authored is lost.
+ */
+function moveConversationTagsToStore(db: Db): void {
+  const aliases = new Map((db.prepare("SELECT alias, tag FROM tag_aliases").all() as Array<{ alias: string; tag: Tag }>)
+    .map(({ alias, tag }) => [alias, tag]));
+  const rows = db.prepare(`SELECT c.id, t.value AS tag, COALESCE(c.updated_at_ms, c.created_at_ms, ?) AS at
+    FROM conversations c, json_each(c.tags) t WHERE t.type = 'text' ORDER BY c.id, t.key`).all(Date.now()) as Array<{ id: string; tag: string; at: number }>;
+  const insert = db.prepare(`INSERT INTO entity_tags (entity_kind, entity_id, tag, source, created_at, deleted_at)
+    VALUES ('conversation', ?, ?, 'mandible', ?, ?)
+    ON CONFLICT(entity_kind, entity_id, tag) DO UPDATE SET deleted_at = CASE WHEN excluded.deleted_at IS NULL THEN NULL ELSE entity_tags.deleted_at END`);
+  for (const row of rows) {
+    const parsed = parseTag(row.tag, aliases);
+    const tag = parsed.ok ? parsed.value : normalizeTagSpelling(row.tag);
+    if (!tag) continue;
+    insert.run(row.id, tag, row.at, parsed.ok ? null : row.at);
+  }
+  db.exec("ALTER TABLE conversations DROP COLUMN tags");
+}
 
 /**
  * Migration versions must be unique and form a contiguous ascending run
