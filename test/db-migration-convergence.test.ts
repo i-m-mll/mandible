@@ -214,6 +214,48 @@ describe("v279 unfinished trash removals", () => {
   });
 });
 
+describe("v280 annotation kind", () => {
+  it("gives kind annotation to unknown issues whose first comment carries interface notes, and keeps rowids", () => {
+    const db = migrateFixtureThrough(279);
+    try {
+      const projectId = addProject(db, { project_key: "alpha" }, 1).id;
+      const issue = db.prepare(
+        "INSERT INTO ledger_issues (id, short_id, project_id, title, status, kind, created_at, updated_at) VALUES (?, ?, ?, ?, 'open', ?, 1, 1)",
+      );
+      const comment = db.prepare(
+        "INSERT INTO ledger_comments (id, issue_id, ordinal, body, author_actor_type, source, created_at, deleted_at) VALUES (?, ?, ?, 'b', 'mandible_user', 'mandible', 1, ?)",
+      );
+      const note = db.prepare(
+        `INSERT INTO interface_notes (id, comment_id, text, target_json, pin_json, created_at, updated_at)
+         VALUES (?, ?, 'n', '{}', json_object('id', ?), 1, 1)`,
+      );
+      const rows: Array<[id: string, kind: string, comments: Array<[ordinal: number, notes: boolean, deleted?: boolean]>]> = [
+        ["filed", "unknown", [[1, true], [2, false]]],
+        ["after-deleted", "unknown", [[1, false, true], [2, true]]],
+        ["later-notes", "unknown", [[1, false], [2, true]]],
+        ["triaged", "bug", [[1, true]]],
+        ["plain", "unknown", []],
+      ];
+      for (const [id, kind, comments] of rows) {
+        issue.run(id, id.slice(0, 7), projectId, id, kind);
+        for (const [ordinal, notes, deleted] of comments) {
+          comment.run(`${id}-${ordinal}`, id, ordinal, deleted ? 2 : null);
+          if (notes) note.run(`${id}-${ordinal}-note`, `${id}-${ordinal}`, `${id}-${ordinal}-note`);
+        }
+      }
+      const rowids = db.prepare("SELECT id, rowid FROM ledger_issues ORDER BY id").all();
+      migrate(db);
+      expect(db.prepare("SELECT id, rowid FROM ledger_issues ORDER BY id").all()).toEqual(rowids);
+      expect(Object.fromEntries((db.prepare("SELECT id, kind FROM ledger_issues").all() as Array<{ id: string; kind: string }>)
+        .map(({ id, kind }) => [id, kind]))).toEqual({
+        filed: "annotation", "after-deleted": "annotation", "later-notes": "unknown", triaged: "bug", plain: "unknown",
+      });
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe("supported version range", () => {
   /** A database recording a version outside what this build serves. */
   function databaseRecording(version: number): Db {

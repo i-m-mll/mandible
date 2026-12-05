@@ -517,7 +517,8 @@ export function LedgerIssueDetail({
           presentation={presentation}
           variant="entity"
           identity={{
-            ref: `${projectRef}/${detail.display_id}`,
+            kind: 'issue',
+            id: `${projectRef}/${detail.display_id}`,
             link: { entity: 'issue', ref: `${projectRef}/${detail.display_id}` },
           }}
           title={<span dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(detail.title) }} />}

@@ -9,7 +9,6 @@ import { LedgerStore } from "../ledger/store.js";
 import type { LedgerActorInput } from "../ledger/types.js";
 import {
   INTERFACE_NOTES_APP_PATTERN,
-  INTERFACE_NOTES_ISSUE_LABEL,
   MAX_INTERFACE_NOTES_APP,
   MANDIBLE_INTERFACE_NOTES_APP,
   renderInterfaceNotesBody,
@@ -199,8 +198,7 @@ export class InterfaceNoteStore {
           project_id: projectId,
           title: destination.value.title,
           body: "",
-          kind: "unknown",
-          labels: [INTERFACE_NOTES_ISSUE_LABEL],
+          kind: "annotation",
           source: "mandible",
         }).id;
       }

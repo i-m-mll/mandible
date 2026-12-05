@@ -225,7 +225,7 @@ export function SessionOverviewView({ initialSessionId, agentBinding }: SessionO
   const sharedHeader = session ? (
     <DetailPaneHeader
       variant="entity"
-      identity={{ ref: session.id }}
+      identity={{ kind: 'session', id: session.id }}
       title={sessionLabel(session)}
       state={{ entry: sessionState(session.liveness) }}
       menu={{ commands: sessionCommands, metadata: sessionMetadata(session, agentBinding) }}

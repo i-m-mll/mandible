@@ -40,6 +40,7 @@ import { canonicalJson } from "../canonical-json.js";
 import { submissionAttestation, verifyReviewSubmission } from "./review-attestation.js";
 import { resolveId, shortRef, type RefResolution } from "../entity-refs.js";
 import { isEvidenceMethod, type EvidenceMethod } from "../users/types.js";
+import { stripTypedRefKind } from "../typed-refs.js";
 
 export const BRIEFING_RUN_SCHEMA = "mandible-briefing-run@1" as const;
 
@@ -1199,7 +1200,7 @@ export function readBriefing(
     },
   }));
   let selected: (typeof rounds)[number] | undefined = rounds[0];
-  const roundRef = options.roundId;
+  const roundRef = options.roundId && stripTypedRefKind("briefing-round", options.roundId);
   if (roundRef) {
     selected = rounds.find((round) => round.id === roundRef);
     if (!selected) {
