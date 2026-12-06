@@ -92,7 +92,7 @@ export function AttachmentPreviewModal({ attachment, onClose, actions, contentUr
       headerActions={actions} className="attachment-preview-modal" panelClassName="attachment-preview">
       {attachment?.kind === 'annotation' ? <AnnotationPreviewContent annotation={attachment} screenshotUrl={attachmentContentUrl} />
         : attachment?.kind === 'image' ? <img src={contentUrl(attachment.file)} alt={attachment.file.name} />
-          : <pre>{text ?? ''}</pre>}
+          : <pre className="detail-pane-modal__text">{text ?? ''}</pre>}
     </DetailPaneModal>
   );
 }

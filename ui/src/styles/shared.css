@@ -149,3 +149,16 @@ tr:last-child td {
 :root[data-theme='light'] pre {
   background: var(--surface-code);
 }
+
+.detail-pane-modal__text-panel {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.detail-pane-modal__text {
+  margin: 0;
+  max-height: 50vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

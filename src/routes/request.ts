@@ -420,6 +420,8 @@ export function registerRequestRoutes(
       execution_attempts: listRequestExecutionAttempts(db, request.id),
       outcome_report: outcomeReport(request.id),
       return_cause: latestRequestReturnCause(db, request.id),
+      // Issue e4c137d — the exact Git message bytes the digest binds, composed on read.
+      merge_message: request.type === "merge" && request.commit_message_digest ? composeMergeMessage(request) : null,
       ...detailTags(db, "request", request.id),
     });
   }, { operation: { id: "get:/api/requests/:id", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:read"] : ["request:protected"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });

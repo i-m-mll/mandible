@@ -129,7 +129,7 @@ curl -X POST http://localhost:19420/api/requests \
 
 ### GET /api/requests/:id
 
-Get details of a single request. Supports prefix matching on the ID.
+Get details of a single request. Supports prefix matching on the ID. A merge with a message digest also carries `merge_message`: the Git message composed from its title, head branch, Description, Verification and Caveats, exactly the bytes `commit_message_digest` covers (the merge commit adds its review trailer after them). Other requests have `merge_message: null`.
 
 **Response:** `200 OK`
 
@@ -149,6 +149,7 @@ Get details of a single request. Supports prefix matching on the ID.
   "deletions": 12,
   "diff_summary": "...",
   "commit_message": "...",
+  "merge_message": "Merge feature/foo: ...",
   "spec_content": null,
   "post_merge_handoff": null,
   "issue_ids": null,
