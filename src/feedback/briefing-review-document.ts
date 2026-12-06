@@ -17,7 +17,7 @@ class BriefingDocumentError extends BriefingStoreError {
 
 export type PinnedBriefingText = { source: string; content_hash: string; utf8_bom: boolean };
 
-function briefingText(bytes: Uint8Array, content_hash = createHash("sha256").update(bytes).digest("hex")): PinnedBriefingText {
+export function briefingText(bytes: Uint8Array, content_hash = createHash("sha256").update(bytes).digest("hex")): PinnedBriefingText {
   try {
     return {
       source: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
