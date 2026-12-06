@@ -88,6 +88,7 @@ try {
   const unmarkedEnv = success(await run(['identity', 'exec', '--', '/bin/sh', '-c', 'printf "%s|%s" "${MANDIBLE_EXECUTION_CONTEXT-unset}" "${MANDIBLE_AGENT_REF-unset}"']));
   assert.equal(unmarkedEnv, 'unset|unset');
   const unmarkedDirect = await run(['settings', 'read']);
+  success(unmarkedDirect);
   const unmarkedWrapped = await run(['identity', 'exec', '--', cli, 'settings', 'read']);
   assert.deepEqual([unmarkedWrapped.status, unmarkedWrapped.stdout], [unmarkedDirect.status, unmarkedDirect.stdout], unmarkedWrapped.stderr);
 
