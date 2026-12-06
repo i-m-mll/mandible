@@ -52,6 +52,7 @@ import {
   projectArtifactVersionWriteResult,
   canonicalArtifactIdFromSeriesId,
   publishArtifactDraft,
+  ArtifactDraftRefusedError,
   planArtifactVersion,
   planArtifactVersionBatch,
   commitArtifactVersion,
@@ -88,7 +89,8 @@ import { resolveProjectRef } from "../ledger/project-registry.js";
 
 function handleError(res: ResponseLike, error: unknown): void {
   if (error instanceof ClientAuthzError || error instanceof ArtifactLinkTargetError
-    || error instanceof ArtifactBundleMemberError || error instanceof ArtifactAttachmentError) {
+    || error instanceof ArtifactBundleMemberError || error instanceof ArtifactAttachmentError
+    || error instanceof ArtifactDraftRefusedError) {
     sendJson(res, error.status, { error: error.message, code: error.code });
     return;
   }

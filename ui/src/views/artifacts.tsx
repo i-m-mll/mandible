@@ -610,7 +610,7 @@ export function ArtifactDetail({
   const sourceQuery = useProjectionQuery(artifactTextOptions(sourceRef, editing ? null : selectedCurrent?.blob ?? null),
     active && (markdownArtifact || showLineSource || editing));
   const readReviewSource = sourceQuery.data;
-  const editableState = artifactEditableState(artifact, content, readReviewSource);
+  const editableState = artifactEditableState(artifact, content, readReviewSource, current !== null);
   const visibleReviewSource = editing ? draftValue : readReviewSource ?? '';
   const noteQuery = useArtifactStandingNotes(active && (markdownArtifact || showLineSource || editing) ? reviewVersionRef : null);
   const visibleNotes = useMemo(() => {
@@ -1302,8 +1302,18 @@ function artifactEditableState(
   artifact: ArtifactRecord,
   content: ArtifactContentResult | null,
   markdownText: string | undefined,
+  hasCurrentText: boolean,
 ): ArtifactEditableState {
   const mediaType = content?.media_type ?? artifact.media_type ?? null;
+  if (hasCurrentText) {
+    return {
+      editable: false,
+      reason: 'This repository file changes through a merge request.',
+      showBodyHint: false,
+      sourceText: '',
+      mediaType,
+    };
+  }
   if (!content || content.status !== 'available' || !content.preview) {
     return {
       editable: false,
