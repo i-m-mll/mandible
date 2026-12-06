@@ -85,6 +85,13 @@ try {
   db.prepare('INSERT INTO settings (key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('claude_notifications_enabled', 'false', Date.now());
   assert.equal(JSON.parse(success(await run(['settings', 'read'], '', { CLAUDE_CODE_SESSION_ID: 'child-native' }))).claude_notifications_enabled, 'false');
 
+  const unmarkedEnv = success(await run(['identity', 'exec', '--', '/bin/sh', '-c', 'printf "%s|%s" "${MANDIBLE_EXECUTION_CONTEXT-unset}" "${MANDIBLE_AGENT_REF-unset}"']));
+  assert.equal(unmarkedEnv, 'unset|unset');
+  const unmarkedDirect = await run(['settings', 'read']);
+  success(unmarkedDirect);
+  const unmarkedWrapped = await run(['identity', 'exec', '--', cli, 'settings', 'read']);
+  assert.deepEqual([unmarkedWrapped.status, unmarkedWrapped.stdout], [unmarkedDirect.status, unmarkedDirect.stdout], unmarkedWrapped.stderr);
+
   for (const launch of [['identity', 'exec', '--'], ['wrap', '--app', 'launch-proof', '--id', 'launch-proof', '--']]) {
     const launched = new Map(success(await run([...launch, '/usr/bin/env'])).trim().split('\n').map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
     assert.deepEqual([...env.MANDIBLE_INSTALLED_KEYS.split(' '), 'MANDIBLE_INSTALLED_KEYS'].filter(key => launched.has(key)), []);
@@ -134,6 +141,7 @@ try {
   assert.notEqual(db.prepare('SELECT status FROM sessions WHERE id=?').get('stale-parent').status, 'ended');
   process.stdout.write(`${JSON.stringify({ passed: true, commit: release.provenance.commit, source_digest: release.provenance.source_digest,
     evidence: ['identity exec and wrap launch their command outside the installed runtime', 'identity exec retains PID, argument boundaries, stdin/stdout/stderr and exit status while removing stale managed identity',
+      'identity exec exports no execution context for an unmarked caller and authenticates as the direct call',
       'concurrent installed per-call Claude child/root projections and exact identity exec refs', 'settings read over authenticated private socket', 'lifecycle native ID environment projection, process attachment and navigation',
       'subagent registration/end and session end preserve parent ownership', 'checkout, developer stores and ambient developer tools denied'], scratch }, null, 2)}\n`);
 } finally { await closeSocket(); db.close(); }

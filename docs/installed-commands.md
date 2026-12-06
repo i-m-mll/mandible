@@ -12,7 +12,7 @@ The public command retains the existing CLI grammar, argument boundaries, stdin/
 
 | Invocation | Contract |
 | --- | --- |
-| `mandible identity exec -- <command> [args...]` | Scope inherited identity and export `MANDIBLE_EXECUTION_CONTEXT` plus exact `MANDIBLE_AGENT_REF`, then exec outside the installed runtime with the same PID, streams and exit status |
+| `mandible identity exec -- <command> [args...]` | Scope inherited identity; when there is an agent execution context or one was inherited, export `MANDIBLE_EXECUTION_CONTEXT` plus exact `MANDIBLE_AGENT_REF`, otherwise leave both unset so the command authenticates as a direct call would; then exec outside the installed runtime with the same PID, streams and exit status |
 | `mandible settings read` | Settings JSON from `/api/settings` through the CLI local transport and identity |
 | `mandible hook pre-tool-use` | Claude PreToolUse JSON on stdin; return a per-call Bash `updatedInput`, preserving permission decisions |
 | `mandible hook session-start` | Project the native Claude ID into `CLAUDE_ENV_FILE`, and attach the process and navigation metadata |
