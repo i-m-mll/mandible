@@ -113,7 +113,6 @@ This section is Mandible's interface contract. It describes daemon and CLI behav
 - {{command briefing.group.create}} - Create a Briefing group with an immutable lower-kebab active key, optional explicit Base bundle, and ordered active proposals. Omitting --current does not infer a Base bundle.
 - {{command briefing.group.add}} - Append one existing Briefing bundle as a proposed update; a bundle belongs to at most one group.
 - {{command briefing.group.configure}} - Configure initial Base state and the complete ordered active-proposal list. Once a Base exists, ordinary configuration cannot replace or clear it; use guarded promotion or disposition.
-- {{command briefing.group.convert}} - Inspect the exact tracked-member conversion plan or submit it for courtesy approval in Mandible. Apply checks the expected Base, plan digest, and outstanding custody proposals, and takes an online backup.
 - {{command briefing.group.archive}} - Archive one Briefing group without archiving its bundles or member Briefings. A group that owns a destination cannot be archived.
 - {{command briefing.group.restore}} - Atomically restore one archived Briefing group; active key and placement conflicts fail and leave it archived.
 - {{command briefing.group.promote}} - Guardedly apply or replay one completed successful merge transition. The exact merge request, merge head, expected prior Base, group, and active proposal must match; convergence must have succeeded. Retries are no-ops and drift fails closed.
