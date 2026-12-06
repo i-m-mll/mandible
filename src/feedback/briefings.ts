@@ -1192,8 +1192,6 @@ export function readBriefing(
     if (!selected) throw new BriefingStoreError("round not found", 404, "not_found");
   } else {
     selected = defaultSelection();
-    // Selecting an unrecorded Current by default is turned on with the briefing selector (issue 9fc60ee).
-    if (selected === "current") selected = rounds[0];
   }
   if (selected === "current") {
     if (options.submissionId || options.comparisonCommit) {

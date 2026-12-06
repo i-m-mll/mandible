@@ -20,6 +20,7 @@ import {
   isApiErrorStatus,
   postBriefingAnswers,
   postBriefingAnnotations,
+  postBriefingCurrentRound,
   postBriefingSubmission,
   updateBriefingTitle,
   type BriefingAnswerOperation,
@@ -97,12 +98,26 @@ function inputId(item: BriefingDirectiveItem): string {
 }
 
 function draftStorageScope(briefingId: string, round: BriefingProjection): BriefingDraftScope | null {
-  return round.document ? {
-    briefingId,
-    roundId: round.selected_round_id,
-    artifactVersionId: round.document.artifact_version_id,
-    profile: round.document.profile,
-  } : null;
+  if (!round.document) return null;
+  return round.selected_round_id === null
+    ? { briefingId, roundId: CURRENT_ENTRY, artifactVersionId: round.selected_current.blob, profile: round.document.profile }
+    : { briefingId, roundId: round.selected_round_id, artifactVersionId: round.document.artifact_version_id, profile: round.document.profile };
+}
+
+/** The route value, and selector entry, of the current text while no round holds it. */
+const CURRENT_ENTRY = 'current';
+
+/** Whether the projection shows what the route asks for: a round by id prefix, Current, or the server's default. */
+function showsRoute(round: BriefingProjection, roundId: string | null): boolean {
+  const shownCurrent = round.selected_round_id === null || round.selected_round_id === round.current?.round_id;
+  if (roundId === CURRENT_ENTRY) return shownCurrent;
+  if (roundId) return round.selected_round_id?.startsWith(roundId) === true;
+  return shownCurrent || round.selected_round_id === round.latest_round_id;
+}
+
+/** The text a projection shows, for keys that must change when the text does. */
+function shownTextKey(round: BriefingProjection): string {
+  return round.selected_round_id === null ? `${CURRENT_ENTRY}:${round.selected_current.blob}` : round.selected_round_id;
 }
 
 function draftScopeKey(scope: BriefingDraftScope | null, userId: string | null): string | null {
@@ -232,7 +247,7 @@ export function BriefingDocumentRenderer({
     queryKey: projectionKey,
     queryFn: async ({ signal }) => {
       const round = await getBriefing(briefingId, roundId, selectedOverlayId, signal, displayContext, comparisonCommit);
-      if (round.briefing_id !== briefingId || (roundId && !round.selected_round_id.startsWith(roundId))) {
+      if (round.briefing_id !== briefingId || !showsRoute(round, roundId)) {
         throw new Error('The Briefing service returned a mismatched immutable round.');
       }
       return round;
@@ -345,8 +360,8 @@ export function BriefingDocumentRenderer({
     && round?.valid
     && !round.selected_submission_overlay
     && round.briefing_id === briefingId
-    && round.selected_round_id === round.round_id
-    && (roundId ? round.selected_round_id.startsWith(roundId) : round.selected_round_id === round.latest_round_id)
+    && (round.selected_round_id === null || round.selected_round_id === round.round_id)
+    && showsRoute(round, roundId)
     && userId
     && userKind === 'human'
     && draftScope !== null && draftScope === draftScopeKey(draftStorageScope(briefingId, round), userId)
@@ -383,10 +398,15 @@ export function BriefingDocumentRenderer({
         : emptyNoChange || (!draftDiffers && frozenMatches) ? 'Nothing to send' : null;
   const submitDisabled = sendRestriction !== null;
 
+  /** The round that holds the shown text; the first write on an unrecorded current text records it. */
+  const writableRoundId = async (shown: BriefingProjection): Promise<string> => {
+    if (shown.selected_round_id !== null) return shown.selected_round_id;
+    return (await postBriefingCurrentRound(briefingId, shown.selected_current)).round_id;
+  };
+
   const submit = async () => {
     if (!round || !canMutate || busy || clearBusy || pendingSuggestion || contentGate !== '') return;
     const mutation = ++mutationSequence.current;
-    const submittedRoundId = round.selected_round_id;
     const mutationIsCurrent = () => mutationSequence.current === mutation
       && currentSelection.current === selectionKey(null);
     const invalid: Record<string, string> = {};
@@ -412,6 +432,7 @@ export function BriefingDocumentRenderer({
     setStatus(null);
     setMutationError(null);
     try {
+      const submittedRoundId = await writableRoundId(round);
       const answerItems = round.items.filter((item) => item.item_kind === 'item');
       const operations: BriefingAnswerOperation[] = [];
       const changedItems: BriefingDirectiveItem[] = [];
@@ -494,7 +515,7 @@ export function BriefingDocumentRenderer({
 
   const selectSubmissionOverlay = (submission: BriefingSubmissionOverlaySummary | null) => {
     if (round && submission && submission.round_id !== round.selected_round_id) {
-      onRoundChange?.(submission.round_id === round.latest_round_id ? null : submission.round_id, submission.id);
+      onRoundChange?.(submission.round_id, submission.id);
       return;
     }
     const overlayId = submission?.id ?? null;
@@ -529,7 +550,7 @@ export function BriefingDocumentRenderer({
   };
 
   const confirmClear = async () => {
-    if (!round || !canMutate || clearBusy || pendingAnnotations.length === 0) return;
+    if (!round || round.selected_round_id === null || !canMutate || clearBusy || pendingAnnotations.length === 0) return;
     const annotationIds = pendingAnnotations.map((annotation) => annotation.annotation_event_id);
     setClearBusy(true);
     setStatus(null);
@@ -592,7 +613,7 @@ export function BriefingDocumentRenderer({
 
   const exportReviewedMarkdown = async () => {
     const submissionId = round?.latest_submission_for_actor?.id;
-    if (!round || !submissionId || exportBusy) return;
+    if (!round || round.selected_round_id === null || !submissionId || exportBusy) return;
     setActionsOpen(false);
     setExportBusy(true);
     setExportError(null);
@@ -684,7 +705,7 @@ export function BriefingDocumentRenderer({
   const metadata = metadataItems(projects, artifactLink, published);
   const menuMetadata = [
     ...description ? [{ label: 'Description', value: description }] : [],
-    ...round ? [{
+    ...round?.selected_round_id ? [{
       label: 'Round ID',
       value: <DetailHeaderIdentity shortId={typedRef({ kind: 'briefing-round', id: round.selected_round_id })} copyValue={typedRef({ kind: 'briefing-round', id: round.selected_round_id })} />,
     }] : [],
@@ -709,8 +730,9 @@ export function BriefingDocumentRenderer({
                 </DetailPaneNotice>
               ) : null}
               {round.document ? (
-                <BriefingDocumentPanel key={`${round.selected_round_id}:${selectedOverlayId ?? ''}`}
-                  briefingId={briefingId} roundId={round.selected_round_id} round={round} title={title}
+                <BriefingDocumentPanel key={`${shownTextKey(round)}:${selectedOverlayId ?? ''}`}
+                  briefingId={briefingId} textKey={shownTextKey(round)} round={round} title={title}
+                  postAnnotations={async operations => postBriefingAnnotations(briefingId, await writableRoundId(round), operations)}
                   canMutate={canEditRound && !busy && !clearBusy} draftIdentity={draftScope}
                   documentRef={documentRef} comments={comments} showChanges={showChanges} showSource={showSource}
                   suggesting={suggesting} onSuggest={() => setSuggesting(true)} onChangePosition={setChangePosition}
@@ -755,7 +777,9 @@ export function BriefingDocumentRenderer({
           menu={{ tags: { ref: `briefing:${briefingId}` }, metadata: menuMetadata }}
           versions={round ? {
             label: round.publication_mode === 'published-report' ? 'Report history' : 'Round occurrence',
-            selected: round.selected_round_id,
+            selected: round.selected_round_id ?? CURRENT_ENTRY,
+            current: !round.current ? undefined
+              : round.current.round_id ? { item: round.current.round_id } : { id: CURRENT_ENTRY },
             items: roundOptions.map(({ round: summary, label }, index) => ({
               id: summary.id, number: roundOptions.length - index, label, ref: { kind: 'briefing-round', id: summary.id },
               state: summary.unsent_annotations ? STATES.briefingAnnotations.unsent : undefined,
