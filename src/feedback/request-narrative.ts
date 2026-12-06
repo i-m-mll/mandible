@@ -59,12 +59,40 @@ export function narrativeHunks(before: string, after: string): NarrativeHunk[] |
   return hunks;
 }
 
-export function resolveNarrativeChange(source: string, quote: string, hunks: readonly NarrativeHunk[]) {
+/** How a `:::change` quote maps onto a file's hunks: every hunk it overlaps, or why it overlaps none. */
+export type NarrativeResolution =
+  | { kind: "hunks"; hunks: readonly NarrativeHunk[]; section: NarrativeHunk }
+  | { kind: "unmatched_quote" }
+  | { kind: "unchanged" };
+
+export function resolveNarrativeChange(source: string, quote: string, hunks: readonly NarrativeHunk[]): NarrativeResolution {
   const start = quote.length ? source.indexOf(quote) : -1;
-  if (start === -1 || source.indexOf(quote, start + 1) !== -1) return null;
+  if (start === -1 || source.indexOf(quote, start + 1) !== -1) return { kind: "unmatched_quote" };
   const end = start + quote.length;
   const matches = hunks.filter(({ after }) => after.start < end && start < after.end);
-  return matches.length === 1 ? matches[0] : null;
+  if (!matches.length) return { kind: "unchanged" };
+  const first = matches[0]!;
+  const last = matches[matches.length - 1]!;
+  return { kind: "hunks", hunks: matches, section: {
+    before: { start: first.before.start, end: last.before.end }, after: { start: first.after.start, end: last.after.end },
+  } };
+}
+
+/** The `:::change` directives of a narrative that show no change, each named by its line and path. */
+export function narrativeChangeProblems(source: string, files: readonly Pick<GitChangeFile, "old_path" | "new_path">[],
+  pair: (index: number) => DiffFilePair | null): string[] {
+  return requestNarrativeChanges(source, files).flatMap(reference => {
+    const file = pair(reference.index);
+    const line = source.slice(0, reference.start).split("\n").length;
+    const directive = `Narrative line ${line}, :::change{path="${reference.path}"}`;
+    if (file?.kind !== "text") return [`${directive}: the file is not a text change.`];
+    const hunks = narrativeHunks(file.before.contents, file.after.contents);
+    if (!hunks) return [`${directive}: the file's changes could not be computed.`];
+    const resolution = resolveNarrativeChange(file.after.contents, reference.quote, hunks);
+    if (resolution.kind === "unmatched_quote") return [`${directive}: its quote does not occur exactly once in the proposed file.`];
+    if (resolution.kind === "unchanged") return [`${directive}: its quote covers no changed line.`];
+    return [];
+  });
 }
 
 export function narrativeHunkPair(pair: TextPair, hunk: NarrativeHunk): TextPair {

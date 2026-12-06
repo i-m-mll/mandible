@@ -54,18 +54,29 @@ function ChangeFileMenu({ name, onOpenInEditor }: { name: string; onOpenInEditor
   </>;
 }
 
-function ChangeFileDisclosure({ file, titleRef, ...panel }: Pick<CollapsiblePanelProps, 'children' | 'expanded' | 'onExpandedChange' | 'actions'> & {
+/**
+ * A changed file's disclosure. Its body places controls in the header through `ChangeFileHeaderActions`, between
+ * `actions` and `trailingActions`.
+ */
+export function ChangeFilePanel({ file, titleRef, actions, trailingActions, children, ...panel }: Pick<CollapsiblePanelProps, 'children' | 'expanded' | 'onExpandedChange' | 'className'> & {
   file: Pick<ChangeListFile, 'old_path' | 'new_path' | 'change_kind'>;
   titleRef?: (node: HTMLSpanElement | null) => void;
+  actions?: ReactNode;
+  trailingActions?: ReactNode;
 }) {
+  const [slot, setSlot] = useState<HTMLSpanElement | null>(null);
   const name = file.new_path ?? file.old_path ?? 'Changes';
-  return <CollapsiblePanel {...panel} className="change-list__file" toggleClassName="change-list__file-toggle"
+  return <CollapsiblePanel {...panel} className={`change-list__file${panel.className ? ` ${panel.className}` : ''}`}
+    toggleClassName="change-list__file-toggle"
     title={<span className="change-list__title">
       <ChangeStatusLetter kind={file.change_kind} />
       <span className="change-list__path" {...appTip(name)} ref={titleRef}>
         {file.old_path && file.new_path && file.old_path !== file.new_path ? `${file.old_path} → ${file.new_path}` : name}
       </span>
-    </span>} />;
+    </span>}
+    actions={<>{actions}<span className="change-list__header-controls" ref={setSlot} />{trailingActions}</>}>
+    <FileHeaderSlot.Provider value={slot}>{children}</FileHeaderSlot.Provider>
+  </CollapsiblePanel>;
 }
 
 export type ChangeTextFileView = {
@@ -221,16 +232,6 @@ export function ChangeInventoryList({
   files = emptyFiles, scope, revision, ariaLabel, emptyLabel = 'No changes', loadFile, target, contentReady = true, onTargetReady, onLineSelection, lineTarget, renderTextFile, renderFileStatus, expandFirst, openInEditor,
 }: ChangeListProps) {
   const [editorError, setEditorError] = useState<{ key: string; message: string }>();
-  const [headerSlots, setHeaderSlots] = useState<Record<string, HTMLElement | null>>({});
-  const slotRefs = useRef(new Map<string, (node: HTMLElement | null) => void>());
-  const headerSlot = (key: string) => {
-    let ref = slotRefs.current.get(key);
-    if (!ref) {
-      ref = node => setHeaderSlots(current => current[key] === node ? current : { ...current, [key]: node });
-      slotRefs.current.set(key, ref);
-    }
-    return ref;
-  };
   const [view, setView] = usePersistedViewState(`mandible:changes:${scope}`, viewState, defaultView);
   const headings = useRef(new Map<string, HTMLElement>());
   const handled = useRef<{ token: string; kind: DiffTargetReady['kind'] }>(undefined);
@@ -275,7 +276,7 @@ export function ChangeInventoryList({
         const modeOnly = modeChanged && file.old_object?.oid === file.new_object?.oid;
         const targeted = index === targetIndex && (target?.navigationToken !== handled.current?.token || handled.current?.kind !== 'file');
         const expanded = targeted || (view.expanded[key] ?? (index === 0 && Boolean(expandFirst)));
-        return <ChangeFileDisclosure key={key} file={file}
+        return <ChangeFilePanel key={key} file={file}
           expanded={expanded}
           onExpandedChange={next => setView(current => ({
             ...current, expanded: { ...current.expanded, [key]: next },
@@ -289,7 +290,8 @@ export function ChangeInventoryList({
               : binary ? <span className="change-list__badge">Binary</span>
               : !modeOnly && counts(file)}
             {viewed !== undefined && viewed !== fileRevision && <span className="change-list__badge">Changed since viewed</span>}
-            <span className="change-list__header-controls" ref={headerSlot(key)} />
+          </>}
+          trailingActions={<>
             <button type="button" className="change-list__control" {...appTip("Mark viewed")}
               aria-label={`Viewed ${name}`} aria-pressed={viewed === fileRevision}
               onClick={() => toggleViewed(key, fileRevision)}>
@@ -301,7 +303,6 @@ export function ChangeInventoryList({
             }} />}
           </>}
         >
-          <FileHeaderSlot.Provider value={headerSlots[key] ?? null}>
           {editorError?.key === key && <DetailPaneNotice severity="error" density="compact">{editorError.message}</DetailPaneNotice>}
           {gitlink && <p aria-label="Gitlink revisions">
             {file.old_object?.mode === '160000' && <code>{file.old_object.oid}</code>}
@@ -319,8 +320,7 @@ export function ChangeInventoryList({
               : loadFile!(file, index, signal)}
             lineTarget={index === targetIndex ? lineTarget : undefined}
             onLineSelection={onLineSelection ? (range, quote) => onLineSelection(file, index, range, quote) : undefined} />}
-          </FileHeaderSlot.Provider>
-        </ChangeFileDisclosure>;
+        </ChangeFilePanel>;
       })}
       {!files.length && contentReady && <div className="change-list__empty">{emptyLabel}</div>}
     </section>

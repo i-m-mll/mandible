@@ -97,6 +97,7 @@ function listenForRequest(
   },
   /** Ref -> project key; "/" keys the cwd checkout (default: its directory name). */
   projects: Record<string, string> = {},
+  checkExtra: Record<string, unknown> = {},
 ): Promise<{
   port: number;
   close: () => Promise<void>;
@@ -132,7 +133,8 @@ function listenForRequest(
             head_branch: "feature/demo",
             checked_requests: 0,
             conflicts: [],
-          }
+          },
+          ...checkExtra,
         }));
       });
       return;
@@ -197,6 +199,24 @@ afterEach(() => {
 function useGitRepo(): void {
   beforeEach(() => requestCliRepo.copyInto(tempDir));
 }
+
+describe("request check --narrative", () => {
+  useGitRepo();
+
+  it("sends the narrative and fails while a change directive shows no change", async () => {
+    const problem = 'Narrative line 3, :::change{path="a.md"}: its quote covers no changed line.';
+    const server = await listenForRequest(undefined, {}, { narrative_problems: [problem] });
+    const narrativePath = path.join(homeDir, "reasons.md");
+    fs.writeFileSync(narrativePath, 'Why.\n\n:::change{path="a.md"}\nKept.\n:::\n');
+    try {
+      const result = await runAsync(["request", "check", "--narrative", narrativePath], tempDir,
+        { MANDIBLE_BASE: `http://127.0.0.1:${server.port}` });
+      expect(server.checkBodies[0]?.narrative).toBe(fs.readFileSync(narrativePath, "utf8"));
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(problem);
+    } finally { await server.close(); }
+  });
+});
 
 describe("action-specific request preparation", () => {
   it("omits an unspecified prerequisite set on supersession so the daemon inherits it", async () => {
