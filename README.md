@@ -118,7 +118,7 @@ mandible artifact show artifact:<id>
 
 ### Briefings
 
-A briefing presents one artifact version for review. The operator selects text, comments or proposes a replacement in the document, and submits the round for the agent to read. Standing notes on the same version appear alongside the round. An ordered bundle can mix custody briefings and tracked paths from different projects. A custody proposal becomes Base through `--promote-briefing` after merge and convergence, or through the operator's guarded accept. A tracked member follows its project's protected branch, with pending merge requests shown on the group. Recurring reports publish through authenticated routes.
+A briefing presents one artifact version for review. The operator selects text, comments or proposes a replacement in the document, and submits the round for the agent to read. Standing notes on the same version appear alongside the round. An ordered bundle can hold briefings from different projects. A briefing on a repository file shows the file at the head of its project's protected branch; a change to that file is proposed and reviewed on its merge request, which the group lists. A proposal of Mandible-held documents becomes Base through `--promote-briefing` after merge and convergence, or through the operator's guarded accept. Recurring reports publish through authenticated routes.
 
 ### Conversations and sessions
 

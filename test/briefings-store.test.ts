@@ -244,7 +244,7 @@ describe("review document bindings", () => {
     setSetting(db, "user.operator_id", humanId);
     git("switch", "-q", "main");
     commit("Later protected content.\n");
-    const viewer = { actorUserId: humanId, operator: true };
+    const viewer = { actorUserId: humanId, operator: true, roundId };
     const pinned = readBriefing(db, briefing.briefing_id, viewer)!.selected_round!.document;
     expect(pinned.comparison_base).toMatchObject({ source: "Published base.\n", target: { commit: base, path: "review.md", project_id: project.id } });
     const display = readBriefing(db, briefing.briefing_id, { ...viewer, comparisonCommit: proposed })!.selected_round!.document;

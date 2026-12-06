@@ -68,7 +68,7 @@ export function registerRequestRoutes(
   app: RouteRegistrar,
   requestQueue: RequestQueue,
   reader: LedgerReader,
-  allowTrackedReviewRetention = true,
+  allowGroupContextRetention = true,
 ): RequestQueue {
   const db = requestQueue.db;
   const outcomeReport = createOutcomeReporter(db);
@@ -489,10 +489,10 @@ export function registerRequestRoutes(
         expected_custody_generation: requestQueue.requestResponsibility(request).custody_generation };
       const viewer = requireAttribution(db, req);
       const proof_digest = requestQueue.reviewApprovalProof(request);
-      const retainTrackedReviews = allowTrackedReviewRetention && requestQueue.externalEffectsAllowed
+      const retainGroupContext = allowGroupContextRetention && requestQueue.externalEffectsAllowed
         && req.client_identity?.effect_ceiling.includes("files:production");
       const [review, review_candidate_blocker] = await Promise.all([
-        readRequestReview(db, request, isUserRequest(db, req) ? viewer.user_id : null, Boolean(retainTrackedReviews)),
+        readRequestReview(db, request, isUserRequest(db, req) ? viewer.user_id : null, Boolean(retainGroupContext)),
         requestQueue.reviewCandidateBlocker(request),
       ]);
       res.json({ ...review, precondition, status: request.status, proof_digest, review_candidate_blocker });

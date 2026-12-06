@@ -309,8 +309,7 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
       members: bundle.members.map((member) => ({ ...member, briefing: updateCollection(member.briefing) })),
       layout: bundle.layout.map((entry) => entry.kind === 'briefing'
         ? { ...entry, briefing: updateCollection(entry.briefing) }
-        : entry.kind === 'subgroup' ? { ...entry, briefings: entry.briefings.map(updateCollection), members: entry.members?.map(member =>
-          member.kind === 'briefing' ? { ...member, briefing: updateCollection(member.briefing) } : member) } : entry),
+        : { ...entry, members: entry.members.map(member => ({ ...member, briefing: updateCollection(member.briefing) })) }),
     });
     setSidebar((current) => ({
       ...current,
@@ -332,7 +331,7 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
     setViewState((current) => {
       const selectedId = current.selectedGroupUpdateIds[nextGroup.id];
       if (!selectedId || nextGroup.updates.some(update => update.id === selectedId)
-        || nextGroup.trackedProposals?.some(proposal => proposal.request_id === selectedId)) return current;
+        || nextGroup.requestProposals?.some(proposal => proposal.request_id === selectedId)) return current;
       const selectedGroupUpdateIds = { ...current.selectedGroupUpdateIds };
       delete selectedGroupUpdateIds[nextGroup.id];
       return { ...current, selectedGroupUpdateIds };

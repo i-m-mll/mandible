@@ -14,7 +14,7 @@ import { useQuery } from "@tanstack/react-query";
 import { queryClient } from "../query/client";
 import { detailKeys } from "../query/detailKeys";
 import { artifactListOptions, artifactResolutionOptions, artifactVersionsOptions, artifactRecordOptions, artifactContentOptions, artifactTextOptions, artifactBackrefsOptions, queryErrorMessage } from "../query/details";
-import { useArtifactDetail } from "../hooks/useArtifactDetail";
+import { logicalArtifactId, useArtifactDetail } from "../hooks/useArtifactDetail";
 import { useProjectionQuery } from "../query/useProjectionQuery";
 import type { EntityRef } from '../identity-refs';
 import { entityHref, navigateTo, routeWithParams, shortRouteId, viewHref } from '../routing';
@@ -45,6 +45,7 @@ import {
   type ArtifactSeriesRecord,
   type ArtifactSeriesSummary,
   type ArtifactVersionRecord,
+  type ArtifactHistoryCurrent,
   type KnowledgeBackrefRecord,
 } from '../api';
 import { ChangeList } from '../components/ChangeList';
@@ -449,6 +450,8 @@ export function ArtifactsView({
             versions={coherentVersionHistory?.versions ?? []}
             selectedVersion={selectedVersion}
             selectedVersionNo={selectedVersionNo}
+            current={coherentVersionHistory?.current ?? null}
+            selectedCurrent={detail.selectedCurrent}
             versionHistoryOpen={versionHistoryOpen}
             onVersionChange={selectVersion}
             onToggleVersionHistory={() => setVersionHistoryOpen((open) => !open)}
@@ -470,6 +473,8 @@ export function ArtifactsView({
 }
 
 
+const CURRENT_ENTRY = 'current';
+
 export type ArtifactDetailProps = {
   presentation?: DetailPanePresentation;
   /** 'frame' puts the entity header in the window's top bar; for the view's own detail pane. */
@@ -481,6 +486,10 @@ export type ArtifactDetailProps = {
   versions: ArtifactVersionRecord[];
   selectedVersion: ArtifactVersionRecord | null;
   selectedVersionNo: number | null;
+  /** The artifact's current text; Current is an unnumbered selector entry while no version holds it. */
+  current?: ArtifactHistoryCurrent | null;
+  /** The unrecorded current text while it is shown; `id` is the logical artifact that presents it. */
+  selectedCurrent?: (ArtifactHistoryCurrent & { id: string }) | null;
   versionHistoryOpen: boolean;
   onVersionChange: (versionNo: number | null) => void;
   onToggleVersionHistory: () => void;
@@ -505,6 +514,8 @@ export function ArtifactDetail({
   versions,
   selectedVersion,
   selectedVersionNo,
+  current = null,
+  selectedCurrent = null,
   versionHistoryOpen,
   onVersionChange,
   onToggleVersionHistory,
@@ -552,7 +563,7 @@ export function ArtifactDetail({
   const createdUpdated = artifactCreatedUpdated(artifact, series, versions);
   const identityRows: MetadataRow[] = [
     ['Series', seriesRefValue, true, canonicalSeriesRef],
-    ['Selected version', selectedVersion ? `v${selectedVersion.version_no}` : 'Latest'],
+    ['Selected version', selectedVersion ? `v${selectedVersion.version_no}` : selectedCurrent ? 'Current' : 'Latest'],
     ['URI', artifact.uri, true],
     ['Content hash', artifact.content_hash, true],
     ['Short ID', shortArtifactId(artifact.id), true, immutableArtifactRef],
@@ -593,12 +604,13 @@ export function ArtifactDetail({
   const lineArtifact = content?.status === 'available'
     && (content.kind === 'text' || content.kind === 'json' || content.kind === 'html');
   const showLineSource = lineArtifact && (content.kind === 'text' || content.kind === 'json' && jsonView === 'raw'
-    || lineSourceOpen) && Boolean(selectedVersion);
-  const reviewVersionRef = editing ? draft.base_version_id : selectedVersion?.id ?? null;
+    || lineSourceOpen) && Boolean(selectedVersion ?? selectedCurrent);
+  const reviewVersionRef = editing ? draft.base_version_id : selectedVersion?.id ?? selectedCurrent?.id ?? null;
   const sourceRef = editing ? draft.base_version_id : selectedArtifactRef;
-  const sourceQuery = useProjectionQuery(artifactTextOptions(sourceRef), active && (markdownArtifact || showLineSource || editing));
+  const sourceQuery = useProjectionQuery(artifactTextOptions(sourceRef, editing ? null : selectedCurrent?.blob ?? null),
+    active && (markdownArtifact || showLineSource || editing));
   const readReviewSource = sourceQuery.data;
-  const editableState = artifactEditableState(artifact, content, readReviewSource);
+  const editableState = artifactEditableState(artifact, content, readReviewSource, current !== null);
   const visibleReviewSource = editing ? draftValue : readReviewSource ?? '';
   const noteQuery = useArtifactStandingNotes(active && (markdownArtifact || showLineSource || editing) ? reviewVersionRef : null);
   const visibleNotes = useMemo(() => {
@@ -908,8 +920,10 @@ export function ArtifactDetail({
         if (!saved || saved.content !== captured) throw new Error('The draft changed before the note could be saved.');
         setDraft(await postArtifactDraftStandingNote(canonicalSeriesRef, { kind: 'add', range, body }, captured));
       } else {
-        await postArtifactStandingNote(reviewVersionRef, { kind: 'add', range, body });
+        await postArtifactStandingNote(reviewVersionRef, { kind: 'add', range, body },
+          selectedCurrent ? { commit: selectedCurrent.commit, blob: selectedCurrent.blob } : undefined);
         await invalidateArtifactStandingNotes();
+        if (selectedCurrent) await queryClient.invalidateQueries({ queryKey: detailKeys.artifacts });
       }
     } : undefined,
     onMutate: canWriteNotes && reviewVersionRef ? async (id, mutation) => {
@@ -1073,14 +1087,18 @@ export function ArtifactDetail({
             tags: { ref: artifactTagRef(series?.id ?? artifact.id) },
             metadata: [{ label: 'Created', value: formatTime(createdUpdated.created) }],
           }}
-          versions={latestVersionNo === null ? undefined : {
+          versions={latestVersionNo === null && !current ? undefined : {
             label: 'Artifact version',
-            selected: String(selectedVersionNo ?? latestVersionNo),
+            selected: selectedVersion ? String(selectedVersion.version_no)
+              : selectedCurrent ? CURRENT_ENTRY : String(selectedVersionNo ?? latestVersionNo),
             items: versions.map(version => ({
               id: String(version.version_no), number: version.version_no, label: version.label || undefined,
               ref: { kind: 'artifact-version', id: version.id },
             })),
-            onSelect: value => onVersionChange(Number(value)),
+            current: !current ? undefined : current.version_id
+              ? { item: String(versions.find(version => version.id === current.version_id)?.version_no) }
+              : { id: CURRENT_ENTRY },
+            onSelect: value => onVersionChange(value === CURRENT_ENTRY ? null : Number(value)),
             follow: { following: selectedVersionNo === null, onFollow: () => onVersionChange(null) },
           }}
           actions={(
@@ -1284,8 +1302,18 @@ function artifactEditableState(
   artifact: ArtifactRecord,
   content: ArtifactContentResult | null,
   markdownText: string | undefined,
+  hasCurrentText: boolean,
 ): ArtifactEditableState {
   const mediaType = content?.media_type ?? artifact.media_type ?? null;
+  if (hasCurrentText) {
+    return {
+      editable: false,
+      reason: 'This repository file changes through a merge request.',
+      showBodyHint: false,
+      sourceText: '',
+      mediaType,
+    };
+  }
   if (!content || content.status !== 'available' || !content.preview) {
     return {
       editable: false,
@@ -2072,12 +2100,13 @@ function linkedEntityHref(type: string, id: string, repoId: string | null): stri
   return viewHref('graph', { focus: id });
 }
 
-async function warmArtifactDetail(artifactId: string, versionId: string): Promise<void> {
+/** `textRef` and `revision` name the text the detail shows: a version's id, or a logical artifact and its current blob. */
+async function warmArtifactDetail(artifactId: string, textRef: string, revision: string | null = null): Promise<void> {
   await Promise.all([
     queryClient.fetchQuery(artifactRecordOptions(artifactId)),
     queryClient.fetchQuery(artifactContentOptions(artifactId)).then(content => {
       if (content.preview?.truncated === false && (content.kind === 'markdown' || content.kind === 'text')) {
-        return queryClient.fetchQuery(artifactTextOptions(versionId));
+        return queryClient.fetchQuery(artifactTextOptions(textRef, revision));
       }
     }),
     queryClient.fetchQuery(artifactBackrefsOptions(artifactId)),
@@ -2103,9 +2132,16 @@ export async function warmInitialData(params: Record<string, string>): Promise<v
   const selectedVersionNo = viewState.selectedSeriesRef ? viewState.selectedVersionNo : null;
   if (selectedSeriesRef) {
     const loadedHistory = await queryClient.fetchQuery(artifactVersionsOptions(selectedSeriesRef));
-    const selectedVersion = selectedVersionNo === null
-      ? loadedHistory.versions[0] ?? null
-      : loadedHistory.versions.find((version) => version.version_no === selectedVersionNo) ?? null;
+    const current = loadedHistory.current;
+    if (selectedVersionNo === null && current && !current.version_id) {
+      const logicalId = logicalArtifactId(loadedHistory.series.id);
+      await warmArtifactDetail(logicalId, logicalId, current.blob);
+      return;
+    }
+    const selectedVersion = selectedVersionNo !== null
+      ? loadedHistory.versions.find((version) => version.version_no === selectedVersionNo) ?? null
+      : current ? loadedHistory.versions.find((version) => version.id === current.version_id) ?? null
+        : loadedHistory.versions[0] ?? null;
     if (selectedVersion) await warmArtifactDetail(selectedVersion.artifact_id, selectedVersion.id);
   }
 }

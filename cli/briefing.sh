@@ -40,10 +40,15 @@ cmd_archive_state() {
 
 show_view() {
   jq '
-    .selected_round as $round
+    .rounds as $rounds
+    | (.current | if . == null then null
+        else . + {round_ordinal: (.round_id as $id | [$rounds[] | select(.id == $id) | .ordinal][0])} end) as $current
+    | .selected_round as $round
     | ($round.selected_submission_overlay // {}) as $frozen
     | {
         briefing: (.briefing | {id, title, description, latest_round_id, round_count}),
+        current: $current
+      } + if $round == null then {round: null} else {
         round: ($round | {id, ordinal, artifact_version_id, created_at}),
         submission: $round.selected_submission_overlay,
         unsubmitted: {
@@ -52,7 +57,7 @@ show_view() {
           annotations: [$round.annotations[]
             | select(.annotation_event_id as $id | [$frozen.annotations[]?.annotation_event_id] | index($id) | not)]
         }
-      }'
+      } end'
 }
 
 cmd_show() {
@@ -65,7 +70,7 @@ cmd_show() {
   encoded="$(urlencode "$briefing_ref")"
   [[ -z "$round" ]] || query="?round=$(urlencode "$round")"
   response="$(api_get "/api/briefings/$encoded$query")" || die "Failed to read Briefing." 1
-  printf '%s\n' "$response" | jq -e '.selected_round.binding.status == "valid"' >/dev/null \
+  printf '%s\n' "$response" | jq -e '.selected_current != null or .selected_round.binding.status == "valid"' >/dev/null \
     || die "Briefing round is unreadable: $(printf '%s\n' "$response" | jq -r '.selected_round.binding.reason // "no round"')" 1
   submission="$(printf '%s\n' "$response" | jq -r '.selected_round.latest_submission.id // empty')"
   if [[ -n "$submission" ]]; then
@@ -88,6 +93,8 @@ cmd_show() {
         elif .state == "unattested" then "  attestation: unattested (\(.reason))"
         else "  attestation: invalid: \(.reason)" end;
       "\(.briefing.id | mandible_briefing_ref)  \(.briefing.title)",
+      (.current // empty | "current \(.commit[0:12])  \(if .round_id == null then "unrecorded" else "round \(.round_ordinal)" end)"),
+      if .round == null then empty else
       "round \(.round.ordinal) of \(.briefing.round_count)  \(.round.id | mandible_short_id)  \(.round.artifact_version_id | mandible_typed_short_ref)",
       (if .submission == null then "submission: none" else
         (.submission | "submission \(.ordinal)  \(.id | mandible_short_id)  \(.actor.slug)  \(.created_at / 1000 | floor | todate)  annotations=\(.annotations | length)  answers=\(.answers | length)",
@@ -96,7 +103,8 @@ cmd_show() {
       (if (.unsubmitted.answers + .unsubmitted.annotations | length) == 0 then empty else
         "unsubmitted  annotations=\(.unsubmitted.annotations | length)  answers=\(.unsubmitted.answers | length)",
         (.unsubmitted | response_lines)
-      end)'
+      end)
+      end'
   fi
 }
 
@@ -148,13 +156,14 @@ emit_bundle() {
     printf '%s\n' "$response" | jq .
   else
     printf '%s\n' "$response" | api_jq_human \
-      '.bundle | "briefing-bundle:\(.id | mandible_short_id)  \(.name)\n\(
+      'def member_source: if .source then "  \(.source.project_key)/\(.source.path)" else "" end;
+      .bundle | "briefing-bundle:\(.id | mandible_short_id)  \(.name)\n\(
         if (.layout? | type) == "array" then
           [.layout[]? | if .kind == "briefing" then
-            "  \(.position + 1). \(.briefing.id | mandible_briefing_ref)  \(.briefing.title)"
+            "  \(.position + 1). \(.briefing.id | mandible_briefing_ref)  \(.briefing.title)\(member_source)"
           else
             "  \(.position + 1). \(.name)\n\([.briefings[]? |
-              "    \(.position + 1). \(.briefing.id | mandible_briefing_ref)  \(.briefing.title)"] | join("\n"))"
+              "    \(.position + 1). \(.briefing.id | mandible_briefing_ref)  \(.briefing.title)\(member_source)"] | join("\n"))"
           end] | join("\n")
         else
           [.members[]? | "  \(.position + 1). \(.briefing.id | mandible_briefing_ref)  \(.briefing.title)"] | join("\n")
@@ -258,9 +267,9 @@ emit_group() {
     printf '%s\n' "$response" | api_jq_human \
       '.group | "briefing-group:\(.id | mandible_short_id)  key=\(.key)  \(.name)\n  Base: \(
         if .current == null then "none" else "\(.current.id | mandible_short_id)  \(if .current.name == "Original" then "Base" else .current.name end)" end
-      )\n\([.updates[]? | "  proposal: \(.id | mandible_short_id)  \(.name)"] | join("\n"))\n  history: \((.history // []) | length)" , (.current.layout[]? | if .kind == "subgroup" then .members[]? else . end
-        | select(.kind == "tracked") | "  tracked \(.tracked.project_key)/\(.tracked.path)"),
-        (.tracked_proposals[]? | "  pending request:\(.request_ref)  \(.project_key)  \(.title)")'
+      )\n\([.updates[]? | "  proposal: \(.id | mandible_short_id)  \(.name)"] | join("\n"))\n  history: \((.history // []) | length)" , (.current.layout[]? | if .kind == "subgroup" then .briefings[]? else . end
+        | select(.source != null) | "  \(.briefing.id | mandible_briefing_ref)  \(.source.project_key)/\(.source.path)"),
+        (.request_proposals[]? | "  pending request:\(.request_ref)  \(.project_key)  \(.title)")'
   fi
 }
 
@@ -298,38 +307,6 @@ cmd_group_configure() {
   response="$(api_send PUT "/api/briefing-groups/$(urlencode "$group_ref")/configuration" "$payload")" \
     || die "Failed to configure Briefing group." 1
   emit_group "$response" "$json"
-}
-
-cmd_group_convert() {
-  local group_ref="" base_ref="" digest="" submit=0 json=0 response payload endpoint tags_json='[]'
-  local binding
-  binding=$(mandible_bind_arguments "briefing.group.convert" '{"tags_json":{"option":"tag","array":true,"json":true},"group_ref":{"position":0},"submit":{"option":"request","constant":"1"},"base_ref":{"option":"expected-base"},"digest":{"option":"plan-digest"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
-  eval "$binding"
-  endpoint="/api/briefing-groups/$(urlencode "$group_ref")/tracking-conversion"
-  if (( submit )); then
-    [[ -n "$base_ref" && -n "$digest" ]] || die "Request submission requires --expected-base and --plan-digest from the dry run." 2
-    payload="$(jq -n --arg base "$base_ref" --arg digest "$digest" --argjson tags "$tags_json" \
-      '{expected_base_bundle_ref:$base,plan_digest:$digest} + (if ($tags | length) == 0 then {} else {tags:$tags} end)')"
-    response="$(api_send POST "$endpoint/requests" "$payload")" || die "Failed to submit Briefing group conversion for approval." 1
-  else
-    [[ -z "$base_ref" && -z "$digest" ]] || die "--expected-base and --plan-digest require --request." 2
-    response="$(api_get "$endpoint")" || die "Failed to plan Briefing group conversion." 1
-  fi
-  if (( json )); then
-    printf '%s\n' "$response" | jq .
-  elif (( submit )); then
-    printf '%s\n' "$response" | api_jq_human '
-      "Requested approval request:\(.request_id | mandible_short_id)"'
-  else
-    printf '%s\n' "$response" | api_jq_human '
-      .plan | "Base \(.base_bundle_id | mandible_short_id)", "Plan digest \(.plan_digest)",
-      "Recorded decisions \(.decision_count)",
-      (.pending_proposal_ids[] | "Pending custody proposal \(. | mandible_short_id)"),
-      (.members[] | if .kind == "track" then
-        "Track \(.project_key)/\(.path)\(if .evidence == "recorded_rename" then " from \(.old_path)" else "" end)"
-      else "Keep custody \(.old_path // .title) (\(.reason))" end)'
-  fi
-  (( ! submit )) || mandible_report_created_tags "$response" "$json"
 }
 
 cmd_group_add() {
@@ -525,7 +502,6 @@ cmd_group() {
   case "$subcommand" in
     create) cmd_group_create "$@" ;; add) cmd_group_add "$@" ;; configure) cmd_group_configure "$@" ;;
     archive|restore) cmd_group_archive_state "$subcommand" "$@" ;;
-    convert) cmd_group_convert "$@" ;;
     promote) cmd_group_promote "$@" ;;
     review) cmd_group_review "$@" ;;
     accept|reject) cmd_group_review_disposition "$subcommand" "$@" ;;

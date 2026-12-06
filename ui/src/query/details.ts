@@ -65,8 +65,9 @@ export const artifactRecordOptions = (id: string | null) =>
   snapshotOptions(detailKeys.record(id), (signal) => getArtifact(id!, { signal }), (data) => data.id === id);
 export const artifactContentOptions = (id: string | null) =>
   snapshotOptions(detailKeys.content(id), (signal) => getArtifactContent(id!, { signal }), (data) => data.artifact_id === id);
-export const artifactTextOptions = (id: string | null) => queryOptions({
-  queryKey: detailKeys.text(id),
+/** `revision` names the text a logical reference presents, such as its current text's blob; versions need none. */
+export const artifactTextOptions = (id: string | null, revision: string | null = null) => queryOptions({
+  queryKey: [...detailKeys.text(id), revision] as const,
   queryFn: ({ signal }) => getArtifactText(id!, { signal }),
   staleTime: Infinity,
 });
