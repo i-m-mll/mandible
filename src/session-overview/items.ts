@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AmbientProviderIdentity } from "../ambient-provider-identity.js";
+import { exactAgentRef, parseExactAgentRef, type AmbientProviderIdentity } from "../ambient-provider-identity.js";
 import type {
   OverviewItem, OverviewItemAddRequest, OverviewItemCloser, OverviewItemEditRequest, OverviewItemError, OverviewItemKind,
   OverviewItemSubmission,
@@ -23,6 +23,12 @@ export function overviewSessionOf(agent: AmbientProviderIdentity): OverviewSessi
   if (!provider) return null;
   const id = provider === "claude" ? agent.session_id : agent.agent_id ?? agent.session_id;
   return id ? { provider, provider_session_id: id } : null;
+}
+
+/** The exact ref of a session's main agent, which resolves to the session itself. */
+export function overviewSessionRef(session: OverviewSession): string {
+  const { provider, provider_session_id: id } = session;
+  return exactAgentRef({ provider, agent_id: id, session_id: provider === "codex" ? null : id })!;
 }
 
 type ItemRow = {
@@ -143,5 +149,52 @@ export function reopenOverviewItem(db: Db, session: OverviewSession, ordinal: nu
     db.prepare(`UPDATE session_overview_items SET closed_at = NULL, outcome = NULL, closed_by_kind = NULL, closed_by_agent_ref = NULL,
       updated_at = ? WHERE id = ?`).run(now, row.id);
     return overviewItem(db, session, ordinal);
+  }).immediate();
+}
+
+/** One item a move carried: the source item, closed, and the target item it opened as. */
+export type MovedOverviewItem = { source: OverviewItem; target: OverviewItem };
+
+/** A move's result: the target overview session, its main agent's ref, and the items carried. */
+export type OverviewMove = { target: OverviewSession; to: string; moved: MovedOverviewItem[] };
+
+/**
+ * Hands every open item of `source` to the overview session of the agent
+ * `to`, in one transaction. Each is opened there as a new item, numbered after
+ * the target's items in source order, with its kind, text, author and times;
+ * here it is closed by `mover` with the outcome "handed to <target session>".
+ * Review rounds are keyed on the item, so they and their submissions stay with
+ * the closed source item and the new item starts with none.
+ */
+export function moveOverviewItems(db: Db, source: OverviewSession, to: string, moverAgentRef: string,
+  now: number): Result<OverviewMove, OverviewItemError> {
+  const agent = parseExactAgentRef(to);
+  const target = agent && overviewSessionOf(agent);
+  if (!target) return { ok: false, error: { code: "invalid_target", error: `${to} is not an exact agent ref of ${OVERVIEW_PROVIDERS.join(", ")}.` } };
+  if (target.provider === source.provider && target.provider_session_id === source.provider_session_id) {
+    return { ok: false, error: { code: "invalid_target", error: `${to} writes to this session's own overview.` } };
+  }
+  const targetRef = overviewSessionRef(target);
+  const outcome = `handed to ${targetRef}`;
+  return db.transaction((): Result<OverviewMove, OverviewItemError> => {
+    const open = db.prepare(`SELECT ${ITEM_COLUMNS} FROM session_overview_items
+      WHERE provider = ? AND provider_session_id = ? AND closed_at IS NULL ORDER BY ordinal`)
+      .all(source.provider, source.provider_session_id) as ItemRow[];
+    const { last } = db.prepare(`SELECT COALESCE(MAX(ordinal), 0) AS last FROM session_overview_items
+      WHERE provider = ? AND provider_session_id = ?`).get(target.provider, target.provider_session_id) as { last: number };
+    const insert = db.prepare(`INSERT INTO session_overview_items
+      (id, provider, provider_session_id, ordinal, kind, title, body, author_agent_ref, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    const close = db.prepare(`UPDATE session_overview_items SET closed_at = ?, outcome = ?, closed_by_kind = 'agent',
+      closed_by_agent_ref = ?, updated_at = ? WHERE id = ?`);
+    const moved = open.map((row, index) => {
+      const ordinal = last + 1 + index;
+      insert.run(randomUUID(), target.provider, target.provider_session_id, ordinal, row.kind, row.title, row.body,
+        row.author_agent_ref, row.created_at, row.updated_at);
+      close.run(now, outcome, moverAgentRef, now, row.id);
+      return { source: row.ordinal, target: ordinal };
+    });
+    const item = (session: OverviewSession, ordinal: number) => (overviewItem(db, session, ordinal) as { ok: true; value: OverviewItem }).value;
+    return { ok: true, value: { target, to: targetRef, moved: moved.map((pair) => ({ source: item(source, pair.source), target: item(target, pair.target) })) } };
   }).immediate();
 }
