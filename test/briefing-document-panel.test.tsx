@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { establishTestClientAccess } from './helpers/local-client-access';
 import { __resetBrowserSessionForTests } from '../ui/src/client-auth-token';
-import type { BriefingResponseValue, BriefingRoundProjection } from '../ui/src/api';
+import { postBriefingAnnotations, type BriefingResponseValue, type BriefingRoundProjection } from '../ui/src/api';
 
 import { BriefingDocumentPanel as DocumentPanel } from '../ui/src/views/feedback/BriefingDocumentPanel';
 import type { MarkdownDocumentHandle } from '../ui/src/components/MarkdownDocument';
@@ -17,7 +17,8 @@ import { installReadingBrowserFixture } from './helpers/reading-browser-fixture'
 import { selectBriefingEditorText, stubBriefingEditorBounds } from './helpers/briefing-editor';
 
 function BriefingDocumentPanel(props: Pick<Parameters<typeof DocumentPanel>[0],
-  'briefingId' | 'roundId' | 'round' | 'canMutate' | 'onRefresh' | 'draft' | 'onDirectiveValue'> & { deferProjection?: boolean }) {
+  'briefingId' | 'canMutate' | 'draft' | 'onDirectiveValue'> & { roundId: string; round: BriefingRoundProjection;
+    onRefresh(): Promise<BriefingRoundProjection | null>; deferProjection?: boolean }) {
   const [suggesting, setSuggesting] = useState(false);
   const [refreshed, setRefreshed] = useState<BriefingRoundProjection | null>(null);
   const controller = useDocumentComments(props.roundId);
@@ -25,7 +26,8 @@ function BriefingDocumentPanel(props: Pick<Parameters<typeof DocumentPanel>[0],
   const projection = refreshed ?? props.round;
   return <>
     <DocumentCommentsButton controller={controller} count={projection.annotations?.length ?? 0} />
-    <DocumentPanel {...props} round={projection} comments={controller} documentRef={documentRef}
+    <DocumentPanel {...props} textKey={props.roundId} round={projection}
+      postAnnotations={operations => postBriefingAnnotations(props.briefingId, props.roundId, operations)} comments={controller} documentRef={documentRef}
       title="Briefing" draftIdentity={null} showChanges showSource={false} suggesting={suggesting} onSuggest={() => setSuggesting(true)}
       onRefresh={async () => {
         const updated = await props.onRefresh();

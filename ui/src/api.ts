@@ -3438,7 +3438,22 @@ export type BriefingRoundSummary = {
   unsent_annotations: boolean;
 };
 
-export type BriefingProjection = BriefingRoundProjection & {
+/** Where the briefing artifact's text at the protected head stands: `round_id` is the newest round holding it, if any. */
+export type BriefingCurrent = { commit: string; blob: string; round_id: string | null };
+
+/** The current text while no round holds it: a document with nothing written against it yet. */
+export type BriefingCurrentProjection = Omit<BriefingRoundProjection, 'round_id' | 'briefing_key' | 'binding_digest' | 'created_at' | 'document'> & {
+  document: Omit<NonNullable<BriefingRoundProjection['document']>, 'artifact_version_id' | 'previous_round_id'>
+    & { artifact_version_id: null; previous_round_id: null };
+};
+
+/** The text a briefing detail shows and its annotations. */
+export type BriefingDocumentProjection = BriefingRoundProjection | BriefingCurrentProjection;
+
+export type BriefingProjection = (
+  | ({ selected_round_id: string; selected_current: null } & BriefingRoundProjection)
+  | ({ selected_round_id: null; selected_current: { commit: string; blob: string } } & BriefingCurrentProjection)
+) & {
   briefing_id: string;
   /** The Artifact whose versions the rounds pin. */
   logical_artifact_id: string | null;
@@ -3446,7 +3461,7 @@ export type BriefingProjection = BriefingRoundProjection & {
   description: string | null;
   publication_mode: 'reviewed-document' | 'published-report' | null;
   latest_round_id: string;
-  selected_round_id: string;
+  current: BriefingCurrent | null;
   rounds: BriefingRoundSummary[];
   submission_overlays: BriefingSubmissionOverlaySummary[];
   selected_submission_overlay: BriefingSubmissionOverlaySummary | null;
@@ -4370,9 +4385,87 @@ function submissionAttestationView(value: unknown): SubmissionAttestationView | 
   }
 }
 
+function briefingRoundSummaries(value: unknown): BriefingRoundSummary[] {
+  return (Array.isArray(value) ? value : []).map((entry): BriefingRoundSummary => {
+    const row = briefingRecord(entry);
+    const origin = briefingRecord(row.origin);
+    return {
+      id: briefingString(row.id),
+      ordinal: briefingOptionalNumber(row.ordinal) ?? 0,
+      artifact_version_id: briefingString(row.artifact_version_id),
+      created_at: briefingOptionalNumber(row.created_at) ?? 0,
+      unsent_annotations: row.unsent_annotations === true,
+      origin: row.origin == null ? null : {
+        source: briefingOptionalString(origin.source),
+        run_id: briefingOptionalString(origin.run_id),
+        task_identity: briefingOptionalString(origin.task_identity),
+      },
+    };
+  }).filter((round) => Boolean(round.id && round.ordinal > 0 && round.artifact_version_id));
+}
+
 export function normalizeBriefingProjection(payload: unknown): BriefingProjection {
   const root = briefingRecord(payload);
   const briefing = briefingRecord(root.briefing);
+  const rawCurrent = briefingRecord(root.current);
+  const current: BriefingCurrent | null = root.current == null ? null : {
+    commit: briefingString(rawCurrent.commit),
+    blob: briefingString(rawCurrent.blob),
+    round_id: briefingOptionalString(rawCurrent.round_id),
+  };
+  const currentValid = current === null || (briefingObjectId.test(current.commit) && briefingObjectId.test(current.blob));
+  const rounds = briefingRoundSummaries(root.rounds);
+  const latestRoundId = briefingString(briefing.latest_round_id);
+  const shared: Pick<BriefingProjection, 'briefing_id' | 'logical_artifact_id' | 'title' | 'description' | 'publication_mode'
+    | 'latest_round_id' | 'current' | 'rounds' | 'tags' | 'inherited_tags'> = {
+    briefing_id: briefingString(briefing.id),
+    logical_artifact_id: briefingOptionalString(briefing.logical_artifact_id),
+    title: briefingString(briefing.title),
+    description: briefingOptionalString(briefing.description),
+    publication_mode: briefing.publication_mode === 'reviewed-document' || briefing.publication_mode === 'published-report'
+      ? briefing.publication_mode : null,
+    latest_round_id: latestRoundId,
+    current,
+    rounds,
+    tags: briefingStringArray(briefing.tags) as Tag[],
+    inherited_tags: inheritedTags(briefing.inherited_tags),
+  };
+  if (root.selected_current != null) {
+    const shown = briefingRecord(root.selected_current);
+    const rawDocument = briefingRecord(shown.document);
+    const comparisonBase = briefingComparisonDocument(rawDocument.comparison_base);
+    const valid = currentValid && current !== null && current.round_id === null && root.selected_round == null
+      && shown.commit === current.commit && shown.blob === current.blob
+      && typeof rawDocument.source === 'string' && /^[0-9a-f]{64}$/.test(briefingString(rawDocument.content_hash))
+      && (rawDocument.utf8_bom === undefined || typeof rawDocument.utf8_bom === 'boolean')
+      && comparisonBase !== undefined;
+    return {
+      ...shared,
+      selected_round_id: null,
+      selected_current: { commit: briefingString(shown.commit), blob: briefingString(shown.blob) },
+      state: 'open',
+      latest_submission_for_actor: null,
+      document: {
+        artifact_version_id: null,
+        previous_round_id: null,
+        content_hash: briefingString(rawDocument.content_hash),
+        profile: 'mandible-briefing.v3',
+        source: typeof rawDocument.source === 'string' ? rawDocument.source : '',
+        utf8_bom: rawDocument.utf8_bom === true,
+        comparison_branches: [],
+        comparison_base: comparisonBase ?? null,
+        original_comparison_base: null,
+      },
+      directive_binding: { status: 'valid' },
+      latest_frozen_membership: null,
+      annotations: [],
+      standing_notes: [],
+      submission_overlays: [],
+      selected_submission_overlay: null,
+      items: [],
+      valid,
+    };
+  }
   const selected = briefingRecord(root.selected_round);
   const rawSelectedOverlay = selected.selected_submission_overlay;
   const selectedOverlayRecord = briefingRecord(rawSelectedOverlay);
@@ -4503,28 +4596,13 @@ export function normalizeBriefingProjection(payload: unknown): BriefingProjectio
     && submissionOverlays.length === rawOverlays.length
     && (rawSelectedOverlay == null || Boolean(selectedSubmissionOverlay
       && submissionOverlays.some((overlay) => overlay.id === selectedSubmissionOverlay.id)));
-  const rounds = (Array.isArray(root.rounds) ? root.rounds : []).map((entry): BriefingRoundSummary => {
-    const row = briefingRecord(entry);
-    const origin = briefingRecord(row.origin);
-    return {
-      id: briefingString(row.id),
-      ordinal: briefingOptionalNumber(row.ordinal) ?? 0,
-      artifact_version_id: briefingString(row.artifact_version_id),
-      created_at: briefingOptionalNumber(row.created_at) ?? 0,
-      unsent_annotations: row.unsent_annotations === true,
-      origin: row.origin == null ? null : {
-        source: briefingOptionalString(origin.source),
-        run_id: briefingOptionalString(origin.run_id),
-        task_identity: briefingOptionalString(origin.task_identity),
-      },
-    };
-  }).filter((round) => Boolean(round.id && round.ordinal > 0 && round.artifact_version_id));
-  const briefingId = briefingString(briefing.id);
-  const latestRoundId = briefingString(briefing.latest_round_id);
+  const briefingId = shared.briefing_id;
   const selectedRoundId = briefingString(selected.id, projection.round_id);
   const selectedSummary = rounds.find((round) => round.id === selectedRoundId);
   const identityValid = Boolean(
-    briefingId
+    currentValid
+    && root.selected_current == null
+    && briefingId
     && latestRoundId
     && selectedRoundId
     && selectedRoundId === projection.round_id
@@ -4534,20 +4612,12 @@ export function normalizeBriefingProjection(payload: unknown): BriefingProjectio
   );
   return {
     ...projection,
-    valid: projection.valid && identityValid && overlaysValid,
-    briefing_id: briefingId,
-    logical_artifact_id: briefingOptionalString(briefing.logical_artifact_id),
-    title: briefingString(briefing.title),
-    description: briefingOptionalString(briefing.description),
-    publication_mode: briefing.publication_mode === 'reviewed-document' || briefing.publication_mode === 'published-report'
-      ? briefing.publication_mode : null,
-    latest_round_id: latestRoundId,
+    ...shared,
     selected_round_id: selectedRoundId,
-    rounds,
+    selected_current: null,
+    valid: projection.valid && identityValid && overlaysValid,
     submission_overlays: submissionOverlays,
     selected_submission_overlay: selectedSubmissionOverlay,
-    tags: briefingStringArray(briefing.tags) as Tag[],
-    inherited_tags: inheritedTags(briefing.inherited_tags),
   };
 }
 
@@ -4673,6 +4743,20 @@ export async function postBriefingAnnotations(
   const root = briefingRecord(await parseMaybeJson(response));
   markBriefingReadsStale(briefingId);
   return { annotation_event_ids: briefingStringArray(root.annotation_event_ids) };
+}
+
+/** Bind the current text the reader was shown to a round of the briefing, the newest that holds it or a new one. */
+export async function postBriefingCurrentRound(
+  briefingId: string,
+  shown: { commit: string; blob: string },
+): Promise<{ round_id: string }> {
+  const response = await apiPost(`/api/briefings/${encodeURIComponent(briefingId)}/current/round`,
+    { commit: shown.commit, blob: shown.blob });
+  const root = briefingRecord(await parseMaybeJson(response));
+  markBriefingReadsStale(briefingId);
+  const roundId = briefingString(root.round_id);
+  if (!roundId || root.briefing_id !== briefingId) throw new Error('The current-text round response is invalid.');
+  return { round_id: roundId };
 }
 
 export async function postBriefingSubmission(

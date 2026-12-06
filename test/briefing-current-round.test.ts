@@ -134,6 +134,15 @@ describe("briefing rounds from the current text", () => {
     expect(counts().rounds).toBe(before.rounds + 1);
   });
 
+  it("selects Current by default, as its round once recorded", async () => {
+    const viewed = await read();
+    expect(viewed).toMatchObject({ current: { round_id: null }, selected_round: null,
+      selected_current: { document: { source: "Two.\n" } } });
+    const recorded = await recordCurrent({ commit: viewed.current!.commit, blob: viewed.current!.blob });
+    const roundN = (recorded.body as { round_id: string }).round_id;
+    expect(await read()).toMatchObject({ current: { round_id: roundN }, selected_current: null, selected_round: { id: roundN } });
+  });
+
   it("makes a proposal round the Current round once its text is merged", async () => {
     runGit(repo, "switch", "-q", "-c", "feature");
     const proposalCommit = commitFile(repo, "Four.\n", "four");
