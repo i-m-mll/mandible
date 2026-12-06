@@ -969,7 +969,7 @@ function insertBriefingRound(db: Db, input: {
 }): void {
   const { id, briefing, versionId, explicitComparisonVersionId, profile, bindingDigest, now } = input;
   const comparison = defaultBriefingComparison(db, {
-    versionId, explicitVersionId: explicitComparisonVersionId, previousRoundId: briefing.latest_round_id,
+    briefingId: briefing.id, text: getCanonicalArtifactVersion(db, versionId)!, explicitVersionId: explicitComparisonVersionId,
   });
   db.prepare(`INSERT INTO briefing_rounds
     (request_origin_json, id, briefing_id, ordinal, artifact_version_id, comparison_base_artifact_version_id,

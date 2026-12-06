@@ -1,0 +1,137 @@
+/**
+ * The current text of an artifact: the bytes of its registered repository file
+ * at the head of its project's protected branch. Reading it writes nothing;
+ * recording it binds exactly the (commit, blob) a viewer was shown.
+ */
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { getArtifactCurrentSource } from "./artifact-source.js";
+import { readCommittedReviewFiles, readCommittedReviewPath } from "./artifact-commit-source.js";
+import type { CanonicalArtifactVersionRecord } from "./contracts.js";
+import type { Db } from "./db.js";
+import { isGitObjectId } from "./git-change-review.js";
+import { getCanonicalArtifactVersion, recordArtifactVersion } from "./provider-artifacts.js";
+import { requestGitEnv } from "./request-context.js";
+
+/** The protected branch of a project is its default branch; `commit` is that branch's head. */
+export type ProtectedHead = { project_id: string; project_key: string; root: string; branch: string; commit: string };
+
+export type ArtifactCurrentText = { artifact_id: string; path: string; blob: string; head: ProtectedHead };
+
+export type ShownText = { commit: string; blob: string };
+
+export type RecordCurrentVersionError =
+  | { code: "no_current_text"; message: string }
+  | { code: "not_on_protected_branch"; message: string }
+  | { code: "blob_mismatch"; message: string };
+
+export type RecordCurrentVersionResult =
+  | { ok: true; value: CanonicalArtifactVersionRecord }
+  | { ok: false; error: RecordCurrentVersionError };
+
+function git(root: string, args: string[]): { status: number | null; stdout: string } {
+  const result = spawnSync("git", ["--no-optional-locks", "--no-replace-objects", "-C", root, ...args], {
+    env: requestGitEnv(), timeout: 15_000, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
+  });
+  if (result.error) throw result.error;
+  return { status: result.status, stdout: result.stdout.trim() };
+}
+
+/** Resolve the project's protected branch head, or null when no registered checkout can name it. */
+export function protectedHead(db: Db, projectId: string): ProtectedHead | null {
+  const project = db.prepare("SELECT project_key FROM ledger_projects WHERE id = ?").get(projectId) as { project_key: string } | undefined;
+  if (!project) return null;
+  const checkouts = db.prepare(`SELECT root, default_branch FROM ledger_project_checkouts
+    WHERE project_id = ? AND default_branch != '' ORDER BY work_repo_id IS NOT ?, root`)
+    .all(projectId, project.project_key) as Array<{ root: string; default_branch: string }>;
+  for (const { root, default_branch: branch } of checkouts) {
+    if (!fs.existsSync(root)) continue;
+    const head = git(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `refs/heads/${branch}^{commit}`]);
+    if (head.status === 0 && isGitObjectId(head.stdout)) {
+      return { project_id: projectId, project_key: project.project_key, root, branch, commit: head.stdout };
+    }
+  }
+  return null;
+}
+
+function regularBlob(root: string, commit: string, path: string): string | null {
+  const entry = git(root, ["--literal-pathspecs", "ls-tree", "-z", commit, "--", path]);
+  if (entry.status !== 0) throw new Error(`git ls-tree failed at ${commit}`);
+  const match = /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(entry.stdout);
+  return match ? match[1] : null;
+}
+
+function repoSource(db: Db, artifactId: string): { project_id: string; path: string } | null {
+  const state = getArtifactCurrentSource(db, artifactId);
+  return state?.source?.kind === "repo" && !state.reconciliation_reason
+    ? { project_id: state.source.project_id, path: state.source.path } : null;
+}
+
+/** The artifact's current text, or null when its registered source is not a regular file at the protected head. */
+export function artifactCurrentText(db: Db, artifactId: string): ArtifactCurrentText | null {
+  const source = repoSource(db, artifactId);
+  const head = source && protectedHead(db, source.project_id);
+  if (!source || !head) return null;
+  const blob = regularBlob(head.root, head.commit, source.path);
+  return blob ? { artifact_id: artifactId, path: source.path, blob, head } : null;
+}
+
+/** The bytes of a repository file at a named commit, or null when the path is not a regular file there. */
+export function readArtifactTextAt(db: Db, at: { project_id: string; commit: string; path: string }): Buffer | null {
+  return readCommittedReviewPath(db, { project: at.project_id, commit: at.commit, path: at.path }).bytes;
+}
+
+/** The bytes of several current texts of one project at one head, keyed by artifact id. */
+export function readArtifactCurrentTexts(db: Db, texts: readonly ArtifactCurrentText[]): Map<string, Buffer> {
+  if (texts.length === 0) return new Map();
+  const [{ head: { project_id, commit } }] = texts;
+  if (texts.some(text => text.head.project_id !== project_id || text.head.commit !== commit)) {
+    throw new Error("A batch of current texts must share one project and one head");
+  }
+  const files = readCommittedReviewFiles(db, { project: project_id, commit, paths: [...new Set(texts.map(text => text.path))],
+    maxFileBytes: Number.MAX_SAFE_INTEGER });
+  const bytes = new Map(files.map(file => [file.path, file.bytes]));
+  return new Map(texts.flatMap(text => bytes.has(text.path) ? [[text.artifact_id, bytes.get(text.path)!] as const] : []));
+}
+
+function isAncestor(root: string, ancestor: string, descendant: string): boolean {
+  const result = git(root, ["merge-base", "--is-ancestor", ancestor, descendant]);
+  if (result.status === 0) return true;
+  if (result.status === 1) return false;
+  throw new Error(`git merge-base failed for ${ancestor}`);
+}
+
+/**
+ * Bind the shown text to a version: the newest version with its bytes, or a
+ * new Git-custody version pinned to the commit that last changed the path as
+ * of the shown commit.
+ */
+export function recordArtifactCurrentVersion(db: Db, artifactId: string, shown: ShownText): RecordCurrentVersionResult {
+  const source = repoSource(db, artifactId);
+  const head = source && protectedHead(db, source.project_id);
+  if (!source || !head) return { ok: false, error: { code: "no_current_text", message: "Artifact has no protected repository source" } };
+  if (!isGitObjectId(shown.commit) || git(head.root, ["cat-file", "-e", `${shown.commit}^{commit}`]).status !== 0
+      || !isAncestor(head.root, shown.commit, head.commit)) {
+    return { ok: false, error: { code: "not_on_protected_branch", message: "Shown commit is not on the protected branch" } };
+  }
+  if (regularBlob(head.root, shown.commit, source.path) !== shown.blob) {
+    return { ok: false, error: { code: "blob_mismatch", message: "Shown blob is not the artifact's file at the shown commit" } };
+  }
+  const bytes = readArtifactTextAt(db, { ...source, commit: shown.commit })!;
+  const contentHash = createHash("sha256").update(bytes).digest("hex");
+  const existing = db.prepare(`SELECT id FROM artifact_version WHERE artifact_id = ? AND content_hash = ?
+    ORDER BY version_no DESC LIMIT 1`).get(artifactId, contentHash) as { id: string } | undefined;
+  if (existing) return { ok: true, value: getCanonicalArtifactVersion(db, existing.id)! };
+  const changed = git(head.root, ["log", "-1", "--format=%H", shown.commit, "--", source.path]);
+  if (changed.status !== 0 || !isGitObjectId(changed.stdout)) throw new Error(`git log found no commit for ${source.path}`);
+  return { ok: true, value: recordArtifactVersion(db, { source_kind: "tracked_repo", custody_mode: "git", artifact_id: artifactId,
+    project: source.project_id, commit: changed.stdout, path: source.path }).artifact_version };
+}
+
+/** A version in Git custody at a commit that is not an ancestor of the protected head never was the branch's text. */
+export function unmergedProposal(head: ProtectedHead, version: CanonicalArtifactVersionRecord): boolean {
+  if (version.custody_mode !== "git" || !version.commit_sha) return false;
+  if (version.source_project_id !== head.project_id) return true;
+  return !isAncestor(head.root, version.commit_sha, head.commit);
+}
