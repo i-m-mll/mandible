@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { admitWorkers } from "./admit-workers.mjs";
 import { ProcessGroupSupervisor } from "./process-group-supervisor.mjs";
 import { createTestRuntime } from "./test-runtime-isolation.mjs";
 import { checkoutState, checkoutViolation, completeTimingPacket } from "./test-run-contract.mjs";
@@ -12,6 +13,7 @@ if (!process.versions.bun) {
   process.exit(2);
 }
 
+const maxWorkers = admitWorkers();
 const commandStartedAt = performance.now();
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..");
@@ -55,7 +57,7 @@ try {
   fixturePreparationMs = performance.now() - fixturesStartedAt;
   preparationMs = performance.now() - preparationStartedAt;
   childStartedAt = performance.now();
-  child = spawn(runtime.env.MANDIBLE_RUNTIME, [vitestPath, ...process.argv.slice(2)], {
+  child = spawn(runtime.env.MANDIBLE_RUNTIME, [vitestPath, ...process.argv.slice(2), ...(maxWorkers ? [`--maxWorkers=${maxWorkers}`] : [])], {
     cwd: repoRoot, detached: true, env: runtime.env, stdio: "inherit",
   });
   capturedChildPid = child.pid;

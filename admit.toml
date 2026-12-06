@@ -1,0 +1,6 @@
+# Cost of one Vitest worker for the host's `admit` (scripts/admit-workers.mjs).
+# want: Vitest's own count on an idle 14-core host (availableParallelism - 1).
+# mem_per_worker: issue ffca05f records the measurement.
+want = 13
+min = 2
+mem_per_worker = "512MiB"
