@@ -1317,6 +1317,9 @@ export type ArtifactVersionRecord = {
   created_at: number;
 };
 
+/** An artifact's current text at its protected head; `version_id` is the newest version with its content, if any. */
+export type ArtifactHistoryCurrent = { commit: string; blob: string; version_id: string | null };
+
 export type CanonicalArtifactTargetType = "artifact" | "artifact_version" | "artifact_blob";
 export type ArtifactIdentityKind = "logical" | "pinned-version" | "blob";
 export type ArtifactRequestedKind = ArtifactIdentityKind | "alias" | "series" | "unknown";

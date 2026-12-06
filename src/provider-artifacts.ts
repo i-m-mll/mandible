@@ -1,4 +1,5 @@
 import { artifactReviewRangeKind } from "./artifact-content.js";
+import { artifactCurrentMaterial, recordLogicalCurrentVersion, unpinnedLogicalArtifact } from "./artifact-current-surface.js";
 import { artifactReviewSource, carryArtifactDraftNotes, reviewRangeMatches } from "./feedback/review-ranges.js";
 import { appendStandingNote, mutateStandingNote, type StandingNoteMutation } from "./feedback/standing-notes.js";
 import type { ArtifactDraftStandingNote, ReviewRange } from "./feedback/review-types.js";
@@ -2230,6 +2231,20 @@ function livingSeriesCandidates(db: Db, resolution: ArtifactIdentityResolution):
   return [];
 }
 
+/** A citation of a logical artifact pins its current text at cite time, recording it if needed. */
+function pinLogicalCurrentText(db: Db, resolution: ArtifactIdentityResolution): ArtifactIdentityResolution {
+  const logical = unpinnedLogicalArtifact(resolution);
+  if (!logical || resolution.status !== "resolved") return resolution;
+  const recorded = recordLogicalCurrentVersion(db, logical);
+  if (!recorded) return resolution;
+  if (!recorded.ok) throw new Error(`could not record the current text of ${logical.id}: ${recorded.error.message}`);
+  const blob = getArtifactBlob(db, recorded.value.blob_id);
+  if (!blob) throw new Error(`artifact version ${recorded.value.id} has no blob`);
+  return resolution.kind === "logical" ? { ...resolution, artifact_version: recorded.value, artifact_blob: blob }
+    : { ...resolution, target_id: recorded.value.id, normalized_ref: recorded.value.id, artifact_version: recorded.value,
+      artifact_blob: blob } as ArtifactIdentityResolution;
+}
+
 export function resolveAndLinkArtifact(
   db: Db,
   input: ArtifactResolveAndLinkInput,
@@ -2240,7 +2255,7 @@ export function resolveAndLinkArtifact(
   const entity = destination.value;
   const ref = asString(input.ref) ?? asString(input.artifact_ref) ?? asString(input.artifact_id);
   if (!ref) throw new Error("artifact ref is required");
-  const resolution = resolveArtifactIdentity(db, ref, "link", now);
+  const resolution = pinLogicalCurrentText(db, resolveArtifactIdentity(db, ref, "link", now));
   if (resolution.status === "ambiguous") {
     throw new Error(`ambiguous artifact ref: ${ref}`);
   }
@@ -5773,7 +5788,9 @@ function canonicalArtifactVersionHistory(
       ORDER BY entity_type, entity_id, link_type, role`,
   ).all(...targetIds, ...blobIds) as Array<Record<string, unknown>>)
     .map((row) => artifactLinkFromRow(db, row));
-  return { series, versions, links };
+  const current = artifactCurrentMaterial(db, logical);
+  return { series, versions, links,
+    current: current && { commit: current.commit, blob: current.blob, version_id: current.version?.id ?? null } };
 }
 
 // Non-mutating ref resolution for read-only surfaces (history/diff GETs). Unlike

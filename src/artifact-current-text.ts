@@ -102,6 +102,13 @@ function isAncestor(root: string, ancestor: string, descendant: string): boolean
   throw new Error(`git merge-base failed for ${ancestor}`);
 }
 
+/** The newest version of the artifact whose bytes are `contentHash`: text identity is content. */
+export function newestVersionWithContent(db: Db, artifactId: string, contentHash: string): CanonicalArtifactVersionRecord | null {
+  const row = db.prepare(`SELECT id FROM artifact_version WHERE artifact_id = ? AND content_hash = ?
+    ORDER BY version_no DESC LIMIT 1`).get(artifactId, contentHash) as { id: string } | undefined;
+  return row ? getCanonicalArtifactVersion(db, row.id) : null;
+}
+
 /**
  * Bind the shown text to a version: the newest version with its bytes, or a
  * new Git-custody version pinned to the commit that last changed the path as
@@ -120,9 +127,8 @@ export function recordArtifactCurrentVersion(db: Db, artifactId: string, shown: 
   }
   const bytes = readArtifactTextAt(db, { ...source, commit: shown.commit })!;
   const contentHash = createHash("sha256").update(bytes).digest("hex");
-  const existing = db.prepare(`SELECT id FROM artifact_version WHERE artifact_id = ? AND content_hash = ?
-    ORDER BY version_no DESC LIMIT 1`).get(artifactId, contentHash) as { id: string } | undefined;
-  if (existing) return { ok: true, value: getCanonicalArtifactVersion(db, existing.id)! };
+  const existing = newestVersionWithContent(db, artifactId, contentHash);
+  if (existing) return { ok: true, value: existing };
   const changed = git(head.root, ["log", "-1", "--format=%H", shown.commit, "--", source.path]);
   if (changed.status !== 0 || !isGitObjectId(changed.stdout)) throw new Error(`git log found no commit for ${source.path}`);
   return { ok: true, value: recordArtifactVersion(db, { source_kind: "tracked_repo", custody_mode: "git", artifact_id: artifactId,

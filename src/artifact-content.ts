@@ -15,7 +15,8 @@ import {
 import {
   readArtifactMaterial, readArtifactMaterialAsync
 } from "./artifact-materialization.js";
-import type { ArtifactMaterializationTarget, ArtifactMaterializationResult, DiffFilePair } from "./contracts.js";
+import { referencedCurrentMaterial } from "./artifact-current-surface.js";
+import type { ArtifactIdentityResolution, ArtifactMaterializationTarget, ArtifactMaterializationResult, DiffFilePair } from "./contracts.js";
 import type { ArtifactMaterializationCheck, ArtifactRecord } from "./types.js";
 
 const DEFAULT_PREVIEW_BYTES = 128 * 1024;
@@ -70,8 +71,14 @@ export type ArtifactByteRead =
   | { ok: true; bytes: Buffer; source: string }
   | { ok: false; reason: string; code: import("./contracts.js").ArtifactMaterializationError["code"] };
 
+/** The material a reference presents: a logical reference's current text when it has one, else what it resolves to. */
 export function resolveArtifactMaterial(db: Db, ref: string): ArtifactMaterializationResult<ArtifactMaterializationTarget> {
-  return artifactMaterializationTarget(resolveArtifactIdentity(db, ref, "surface"));
+  return presentedMaterial(db, resolveArtifactIdentity(db, ref, "surface"));
+}
+
+function presentedMaterial(db: Db, resolution: ArtifactIdentityResolution): ArtifactMaterializationResult<ArtifactMaterializationTarget> {
+  const presented = referencedCurrentMaterial(db, resolution);
+  return presented ? { ok: true, value: presented.current.target } : artifactMaterializationTarget(resolution);
 }
 
 export function readArtifactBytesFull(db: Db, target: ArtifactMaterializationTarget | string, maxBytes = MAX_DIFF_BYTES): ArtifactByteRead {
@@ -98,7 +105,7 @@ function materialDescriptor(target: ArtifactMaterializationTarget): ArtifactPres
 function contentInput(db: Db, input: string | ArtifactMaterializationTarget) {
   if (typeof input !== "string") return { pinned: { ok: true as const, value: input }, artifact: materialDescriptor(input) };
   const resolution = resolveArtifactIdentity(db,input,"surface");
-  const pinned = artifactMaterializationTarget(resolution);
+  const pinned = presentedMaterial(db,resolution);
   return { pinned, artifact: pinned.ok ? materialDescriptor(pinned.value) : resolvedArtifactRecord(resolution) };
 }
 
