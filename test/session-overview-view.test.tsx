@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor } from './helpers/dom.js';
 import { render } from './helpers/notice-test-render';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ApiError, getSessionOverview, type SessionOverview } from '../ui/src/api';
+import { answerOverviewItem, ApiError, getSessionOverview, submitOverviewReview, type SessionOverview } from '../ui/src/api';
 import { SessionOverviewView } from '../ui/src/views/session-overview';
 import { SessionAgentList } from '../ui/src/session/SessionAgentList';
 import { SessionOverviewList } from '../ui/src/session/SessionOverviewList';
@@ -14,6 +14,8 @@ vi.mock('../ui/src/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../ui/src/api')>(),
   getSessionOverview: vi.fn(),
   getSessions: vi.fn(async () => []),
+  answerOverviewItem: vi.fn(async () => undefined),
+  submitOverviewReview: vi.fn(async () => undefined),
 }));
 
 function overview(id: string): SessionOverview {
@@ -36,6 +38,7 @@ function item(ordinal: number, kind: OverviewItem['kind'], body = '', closed = f
   return {
     id: `item-${ordinal}`, ordinal, kind, title: `Item ${ordinal}`, body, directives: [], author_agent_ref: 'agent:claude:s',
     created_at: 1, updated_at: 1, round_id: 'r', latest_submission: null,
+    review: { binding_id: 'r:0', annotations: [], answers: [], pending: [] },
     state: closed ? { status: 'closed', outcome: 'Settled', closed_at: 1, closed_by: { kind: 'user' } } : { status: 'open' },
   };
 }
@@ -163,13 +166,29 @@ it('recognizes a link to the session\'s own overview, in its short or full form,
   expect(own('http://localhost/issue/01234567')).toBe(false);
 });
 
-it('draws an ask item\'s answer fields in its unfolded body, read-only', async () => {
+it('answers an open ask item\'s field against its current round, and sends what is pending across items', async () => {
   const body = 'Which way?\n\n:::spec-item{key="way" type="single_choice" required="true"}\nPick one.\n::option[Left]{key="left"}\n::option[Right]{key="right"}\n:::\n';
-  const ask = { ...item(1, 'ask', body), directives: [] as OverviewItem['directives'] };
+  const ask = { ...item(1, 'ask', body), round_id: 'round-1', directives: [] as OverviewItem['directives'] };
   ask.directives = overviewItemDirectives(ask);
-  render(<SessionOverviewList overview={{ ...overview('root'), items: [ask] }} />);
+  const noted = { ...item(2, 'note', 'Keep in mind') };
+  noted.review = { ...noted.review, pending: [{ round_id: 'round-2', members: ['comment-1'] }] };
+  render(<SessionOverviewList overview={{ ...overview('root'), items: [ask, noted] }} />);
   fireEvent.click(screen.getByRole('button', { name: /Item 1/ }));
   const choices = await screen.findAllByRole('radio');
   expect(choices.map((choice) => (choice as HTMLInputElement).value)).toEqual(['left', 'right']);
-  expect(choices.every((choice) => (choice as HTMLInputElement).disabled)).toBe(true);
+  fireEvent.click(choices[1]);
+  await waitFor(() => expect(answerOverviewItem).toHaveBeenCalledWith('root', 1, { round_id: 'round-1', key: 'way',
+    mutation: { operation: 'set', expected_response_event_id: null, value: { option_key: 'right' } } }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send (1)' }));
+  await waitFor(() => expect(submitOverviewReview).toHaveBeenCalledWith('root', [{ round_id: 'round-2', members: ['comment-1'] }]));
+});
+
+it('draws a closed item\'s answer fields read-only', async () => {
+  const body = ':::spec-item{key="go" type="verdict" required="true"}\nGo?\n:::\n';
+  const ask = { ...item(1, 'ask', body, true), directives: [] as OverviewItem['directives'] };
+  ask.directives = overviewItemDirectives(ask);
+  render(<SessionOverviewList overview={{ ...overview('root'), items: [ask] }} />);
+  fireEvent.click(screen.getByRole('button', { name: /Closed/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Item 1/ }));
+  expect((await screen.findByRole('button', { name: 'Keep' }) as HTMLButtonElement).disabled).toBe(true);
 });

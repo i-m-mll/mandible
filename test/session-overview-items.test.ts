@@ -42,7 +42,7 @@ beforeEach(() => {
   router = new Router();
   registerSessionRoutes(router, new SessionRegistry(db), ORIGIN);
   const turns = new OverviewTurns();
-  registerOverviewRoutes(router, db, ORIGIN, turns);
+  registerOverviewRoutes(router, db, ORIGIN, turns, async () => undefined);
   const noRoute = async () => ({ ok: false as const, error: { code: "no_route" as const } });
   registerNoticeRoutes(router, new NoticeLog(db, () => null, () => null), db, { reconciler: new WakeReconciler({ db,
     routes: new WakeRouteStore(), executors: { claude: noRoute, codex: noRoute, antigravity: noRoute },

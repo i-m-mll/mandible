@@ -54,6 +54,17 @@ ITEM_JQ="$AGE_JQ"'
   (if .body == "" then empty else "", .body end)
 '
 
+# One submission of the user's review on an item, after the item in `show`.
+SUBMISSION_JQ="$AGE_JQ"'
+  def value: if has("verdict") then .verdict elif has("option_key") then .option_key
+    elif has("option_keys") then (.option_keys | join(", ")) elif has("rating") then "\(.rating) of 5" else .text end;
+  "",
+  "submission \(.ordinal), \(.created_at | age) ago\(if .current_version then "" else ", on an earlier version" end):",
+  (.answers[] | "  answered \(.key): \(.value | value)"),
+  (.annotations[] | if .kind == "comment" then "  commented on \"\(.quote)\": \(.body)"
+    else "  suggested replacing \"\(.quote)\" with \"\(.replacement_text)\"\(if .body then ": \(.body)" else "" end)" end)
+'
+
 cmd_overview() {
   local json=0 binding response
   binding=$(mandible_bind_arguments "overview" '{"json":{"option":"json","constant":"1"}}' "$@") || return $?
@@ -101,7 +112,8 @@ cmd_show() {
   binding=$(mandible_bind_arguments "overview.show" '{"n":{"position":0},"json":{"option":"json","constant":"1"}}' "$@") || return $?
   eval "$binding"
   response="$(call GET "/api/overview/items/$(urlencode "$n")")"
-  if (( json )); then printf '%s\n' "$response" | jq .; else printf '%s\n' "$response" | jq -r ".item | $ITEM_JQ"; fi
+  if (( json )); then printf '%s\n' "$response" | jq .; return; fi
+  printf '%s\n' "$response" | jq -r "(.item | $ITEM_JQ), (.submissions[]? | $SUBMISSION_JQ)"
 }
 
 cmd_edit() {

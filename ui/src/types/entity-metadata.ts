@@ -514,6 +514,7 @@ export const BRANCH_DECLARATION: ProjectEntityDeclaration<BranchRow> = {
 const NOTIFICATION_KIND_LABELS = {
   request: 'Request', reminder: 'Reminder', credential_leak: 'Credential leak',
   convergence_failure: 'Convergence failure', message: 'Message',
+  overview_submission: 'Overview review', overview_close: 'Overview item closed',
 } as const;
 
 /** Whether a row is a notification for the user that the user has not read. */

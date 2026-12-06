@@ -151,7 +151,9 @@ export interface NoticeCaller extends NoticeRecipient {
   agent_id?: string;
 }
 
-export const NOTIFICATION_SUBJECT_KINDS = ["request", "reminder", "credential_leak", "convergence_failure", "message"] as const;
+export const NOTIFICATION_SUBJECT_KINDS = [
+  "request", "reminder", "credential_leak", "convergence_failure", "message", "overview_submission", "overview_close",
+] as const;
 export type NotificationSubjectKind = (typeof NOTIFICATION_SUBJECT_KINDS)[number];
 
 /** One row of the notification log. */

@@ -7,6 +7,8 @@ import type {
 import type { Db } from "../db.js";
 import { BriefingDirectiveError } from "../feedback/briefing-directives.js";
 import type { Result } from "../tags/tag.js";
+import { getOperatorId } from "../users/store.js";
+import { overviewItemReview } from "./item-review.js";
 import { overviewItemDirectives, overviewItemReviewRound } from "./review.js";
 
 export const OVERVIEW_PROVIDERS = ["claude", "codex", "antigravity"] as const;
@@ -31,7 +33,7 @@ export function overviewSessionRef(session: OverviewSession): string {
   return exactAgentRef({ provider, agent_id: id, session_id: provider === "codex" ? null : id })!;
 }
 
-type ItemRow = {
+export type ItemRow = {
   id: string; ordinal: number; kind: OverviewItemKind; title: string; body: string; author_agent_ref: string;
   created_at: number; updated_at: number; closed_at: number | null; outcome: string | null;
   closed_by_kind: "agent" | "user" | null; closed_by_agent_ref: string | null;
@@ -51,6 +53,7 @@ function latestSubmissions(db: Db, itemIds: readonly string[]): Map<string, Over
 
 function toItems(db: Db, rows: readonly ItemRow[]): OverviewItem[] {
   const submissions = latestSubmissions(db, rows.map((row) => row.id));
+  const reviewer = getOperatorId(db);
   return rows.map((row) => ({
     id: row.id, ordinal: row.ordinal, kind: row.kind, title: row.title, body: row.body, directives: overviewItemDirectives(row),
     author_agent_ref: row.author_agent_ref, created_at: row.created_at, updated_at: row.updated_at,
@@ -60,17 +63,23 @@ function toItems(db: Db, rows: readonly ItemRow[]): OverviewItem[] {
     },
     round_id: overviewItemReviewRound(row).id,
     latest_submission: submissions.get(row.id) ?? null,
+    review: overviewItemReview(db, row, reviewer),
   }));
+}
+
+/** Every item row of the session: open items first, each group by ordinal. */
+export function overviewItemRows(db: Db, session: OverviewSession): ItemRow[] {
+  return db.prepare(`SELECT ${ITEM_COLUMNS} FROM session_overview_items
+    WHERE provider = ? AND provider_session_id = ? ORDER BY closed_at IS NOT NULL, ordinal`)
+    .all(session.provider, session.provider_session_id) as ItemRow[];
 }
 
 /** Every item of the session: open items first, each group by ordinal. */
 export function overviewItems(db: Db, session: OverviewSession): OverviewItem[] {
-  return toItems(db, db.prepare(`SELECT ${ITEM_COLUMNS} FROM session_overview_items
-    WHERE provider = ? AND provider_session_id = ? ORDER BY closed_at IS NOT NULL, ordinal`)
-    .all(session.provider, session.provider_session_id) as ItemRow[]);
+  return toItems(db, overviewItemRows(db, session));
 }
 
-function itemRow(db: Db, session: OverviewSession, ordinal: number): ItemRow | undefined {
+export function itemRow(db: Db, session: OverviewSession, ordinal: number): ItemRow | undefined {
   return db.prepare(`SELECT ${ITEM_COLUMNS} FROM session_overview_items WHERE provider = ? AND provider_session_id = ? AND ordinal = ?`)
     .get(session.provider, session.provider_session_id, ordinal) as ItemRow | undefined;
 }

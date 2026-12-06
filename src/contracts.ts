@@ -11,6 +11,7 @@ import type { BlockType, ConversationSource, Role } from "./parsers/types.js";
 import type { LedgerIssueResolution, LedgerIssueStatus } from "./ledger/types.js";
 import type { TaggedRow } from "./tags/tag.js";
 import type { BriefingDirective } from "./feedback/briefing-directives.js";
+import type { CarriedReviewRange } from "./feedback/review-types.js";
 
 export type { BlockType, ConversationSource, Role };
 
@@ -905,6 +906,83 @@ export type OverviewItem = {
   round_id: string;
   /** The latest submission on any of the item's rounds. */
   latest_submission: OverviewItemSubmission | null;
+  /** The user's review of the item across its versions. */
+  review: OverviewItemReview;
+};
+
+/** A comment or suggested replacement the user made on a version of an item, placed in its current text. */
+export type OverviewItemAnnotation = {
+  annotation_event_id: string;
+  round_id: string;
+  kind: "comment" | "suggest_replacement";
+  /** The text it was made on, in the version it was made on. */
+  quote: string;
+  body: string | null;
+  replacement_text: string | null;
+  created_at: number;
+  /** Its range in the current reviewed text; `detached` when the quoted text is gone. */
+  anchor: CarriedReviewRange;
+  /** Whether a submission holds it. */
+  sent: boolean;
+};
+
+/** The user's current answer to one answer field of the item's current version. */
+export type OverviewItemAnswer = { key: string; response_event_id: string; value: FeedbackResponseValue; sent: boolean };
+
+/** A round whose effective annotations and answers differ from its latest submission: what a submit would send for it. */
+export type OverviewReviewPending = { round_id: string; members: string[] };
+
+export type OverviewItemReview = {
+  /** The document binding of the current version's round. */
+  binding_id: string;
+  /** Annotations on every version of the item that are still in effect, oldest first. */
+  annotations: OverviewItemAnnotation[];
+  answers: OverviewItemAnswer[];
+  pending: OverviewReviewPending[];
+};
+
+/** One frozen submission on an item, with what it held. */
+export type OverviewItemSubmissionDetail = OverviewItemSubmission & {
+  /** Whether the round is the item's current version. */
+  current_version: boolean;
+  answers: Array<{ key: string; value: FeedbackResponseValue }>;
+  annotations: Array<Pick<OverviewItemAnnotation, "annotation_event_id" | "kind" | "quote" | "body" | "replacement_text">>;
+};
+
+const REVIEW_RANGE = { start_offset: z.number().int().nonnegative(), end_offset: z.number().int().positive(), quote: z.string().min(1) };
+
+/** `POST /api/sessions/:id/overview/items/:ordinal/annotations`: the user annotates a version of an item. */
+export const OVERVIEW_ITEM_ANNOTATION_REQUEST = z.object({
+  round_id: z.string().min(1),
+  mutation: z.union([
+    z.object({ operation: z.literal("retract"), annotation_event_id: z.string().min(1) }).strict(),
+    z.object({ operation: z.literal("set"), kind: z.literal("comment"), ...REVIEW_RANGE, body: z.string().trim().min(1) }).strict(),
+    z.object({ operation: z.literal("set"), kind: z.literal("suggest_replacement"), ...REVIEW_RANGE,
+      body: z.string().trim().min(1).nullable(), replacement_text: z.string() }).strict(),
+  ]),
+}).strict();
+
+export type OverviewItemAnnotationRequest = z.infer<typeof OVERVIEW_ITEM_ANNOTATION_REQUEST>;
+
+/** `POST /api/sessions/:id/overview/items/:ordinal/answers`: the user answers a field of the item's current version. */
+export const OVERVIEW_ITEM_ANSWER_REQUEST = z.object({
+  round_id: z.string().min(1),
+  key: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/),
+  mutation: z.discriminatedUnion("operation", [
+    z.object({ operation: z.literal("set"), expected_response_event_id: z.string().min(1).nullable(), value: z.unknown() }).strict(),
+    z.object({ operation: z.literal("retract"), expected_response_event_id: z.string().min(1) }).strict(),
+  ]),
+}).strict();
+
+export type OverviewItemAnswerRequest = z.infer<typeof OVERVIEW_ITEM_ANSWER_REQUEST>;
+
+/** `POST /api/sessions/:id/overview/submit`: send every pending round, as the overview showed them. */
+export const OVERVIEW_SUBMIT_REQUEST = z.object({
+  pending: z.array(z.object({ round_id: z.string().min(1), members: z.array(z.string().min(1)) }).strict()).min(1),
+}).strict();
+
+export type OverviewSubmitResponse = {
+  submissions: Array<{ item_ordinal: number; round_id: string; submission_id: string; ordinal: number }>;
 };
 
 export const OVERVIEW_ITEM_TITLE_MAX = 200;
@@ -943,10 +1021,13 @@ export type OverviewItemError =
   | { code: "invalid_target"; error: string }
   | { code: "item_not_found"; error: string }
   | { code: "invalid_directives"; error: string }
-  | { code: "item_state_conflict"; error: string };
+  | { code: "item_state_conflict"; error: string }
+  | { code: "user_required"; error: string }
+  | { code: "invalid_answer"; error: string }
+  | { code: "review_conflict"; error: string };
 
-/** `{ item }` for every item route. */
-export type OverviewItemResponse = { item: OverviewItem };
+/** `{ item }` for every item route; `GET` of one item adds its submissions, oldest first. */
+export type OverviewItemResponse = { item: OverviewItem; submissions?: OverviewItemSubmissionDetail[] };
 
 /**
  * A move's result: the successor session, by its main agent's ref, and per

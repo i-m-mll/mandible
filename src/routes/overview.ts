@@ -1,17 +1,21 @@
 import { exactAgentRef } from "../ambient-provider-identity.js";
+import { isUserRequest } from "../client-auth/authz.js";
 import {
-  DOMAIN_EVENTS, OVERVIEW_ITEM_ADD_REQUEST, OVERVIEW_ITEM_CLOSE_REQUEST, OVERVIEW_ITEM_EDIT_REQUEST, OVERVIEW_MOVE_REQUEST,
+  DOMAIN_EVENTS, OVERVIEW_ITEM_ADD_REQUEST, OVERVIEW_ITEM_ANNOTATION_REQUEST, OVERVIEW_ITEM_ANSWER_REQUEST, OVERVIEW_ITEM_CLOSE_REQUEST,
+  OVERVIEW_ITEM_EDIT_REQUEST, OVERVIEW_MOVE_REQUEST, OVERVIEW_SUBMIT_REQUEST,
   type OverviewItem, type OverviewItemError, type OverviewMoveResponse,
 } from "../contracts.js";
 import type { Db } from "../db.js";
 import { resolveSessionRef } from "../entity-refs.js";
 import { currentRequestOrigin } from "../request-origin.js";
 import type { RequestLike, ResponseLike, RouteRegistrar } from "../server.js";
+import { overviewItemSubmissions } from "../session-overview/item-review.js";
 import {
-  addOverviewItem, closeOverviewItem, editOverviewItem, moveOverviewItems, overviewItem, overviewSessionOf, overviewSessionRef,
+  addOverviewItem, closeOverviewItem, editOverviewItem, itemRow, moveOverviewItems, overviewItem, overviewSessionOf, overviewSessionRef,
   reopenOverviewItem, type OverviewSession,
 } from "../session-overview/items.js";
-import { sessionOverview } from "../session-overview/overview.js";
+import { overviewSessionOfResolution, sessionOverview } from "../session-overview/overview.js";
+import { annotateOverviewItem, answerOverviewItem, submitOverviewReview, userCloseOverviewItem } from "../session-overview/review-actions.js";
 import type { OverviewTurns } from "../session-overview/turn-check.js";
 import { broadcast } from "../sse.js";
 import type { Result } from "../tags/tag.js";
@@ -19,7 +23,11 @@ import { readBody, sendJson } from "./http.js";
 
 const ERROR_STATUS: Record<OverviewItemError["code"], number> = {
   agent_identity_required: 409, invalid_target: 400, item_not_found: 404, invalid_directives: 400, item_state_conflict: 409,
+  user_required: 403, invalid_answer: 400, review_conflict: 409,
 };
+
+/** Wakes a session that holds an owed notice of a waking kind. */
+export type OverviewWake = (session: OverviewSession) => Promise<void>;
 
 type Caller = { agent_ref: string; session: OverviewSession };
 
@@ -71,7 +79,9 @@ function itemWrite(apply: ItemWrite) {
 }
 
 /** The caller's own overview and the items its agents author in it. */
-export function registerOverviewRoutes(server: RouteRegistrar, db: Db, publicOrigin: string, turns: OverviewTurns): void {
+export function registerOverviewRoutes(
+  server: RouteRegistrar, db: Db, publicOrigin: string, turns: OverviewTurns, wake: OverviewWake,
+): void {
   /** Sends the caller's overview; true when it was sent. */
   const sendOverview = (res: ResponseLike): boolean => {
     const self = caller();
@@ -108,7 +118,9 @@ export function registerOverviewRoutes(server: RouteRegistrar, db: Db, publicOri
     if (!self.ok) { sendJson(res, ERROR_STATUS[self.error.code], self.error); return; }
     const ordinal = ordinalParam(req);
     if (ordinal === null) { sendJson(res, 400, { code: "invalid_request", error: "An item number is a positive integer." }); return; }
-    sendItem(res, overviewItem(db, self.value.session, ordinal));
+    const result = overviewItem(db, self.value.session, ordinal);
+    if (!result.ok) { sendItem(res, result); return; }
+    sendJson(res, 200, { item: result.value, submissions: overviewItemSubmissions(db, result.value) });
   }, { operation: { id: "get:/api/overview/items/:ordinal", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   server.patch("/api/overview/items/:ordinal", itemWrite((self, ordinal, raw) => {
@@ -142,4 +154,69 @@ export function registerOverviewRoutes(server: RouteRegistrar, db: Db, publicOri
     };
     sendJson(res, 200, response);
   }, { operation: { id: "post:/api/overview/move", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
+
+  registerOverviewUserRoutes(server, db, wake);
+}
+
+type UserCall = { reviewer: string; session: OverviewSession };
+
+/** The user's own call on a session's overview, named by any session ref in `:id`. */
+function userCall(db: Db, req: RequestLike): Result<UserCall, OverviewItemError> {
+  if (!isUserRequest(db, req)) return { ok: false, error: { code: "user_required", error: "Only the user reviews an overview." } };
+  const resolved = resolveSessionRef(db, req.params.id ?? "");
+  const session = resolved.status === "resolved" ? overviewSessionOfResolution(resolved.resolution) : null;
+  if (!session) return { ok: false, error: { code: "item_not_found", error: "No single session with overview items matches that ref." } };
+  return { ok: true, value: { reviewer: req.client_identity!.user_id, session } };
+}
+
+/** The user's review of a session's items: annotations, answers, the one submit across items, and closing an item. */
+function registerOverviewUserRoutes(server: RouteRegistrar, db: Db, wake: OverviewWake): void {
+  const reviewWrite = (apply: (call: UserCall, ordinal: number, body: unknown) => Result<string, OverviewItemError> | { invalid: string }) =>
+    (req: RequestLike, res: ResponseLike) => {
+      const call = userCall(db, req);
+      if (!call.ok) { sendJson(res, ERROR_STATUS[call.error.code], call.error); return; }
+      const ordinal = ordinalParam(req);
+      if (ordinal === null) { sendJson(res, 400, { code: "invalid_request", error: "An item number is a positive integer." }); return; }
+      const result = apply(call.value, ordinal, readBody(req));
+      if ("invalid" in result) { sendJson(res, 400, { code: "invalid_request", error: result.invalid }); return; }
+      if (!result.ok) { sendJson(res, ERROR_STATUS[result.error.code], result.error); return; }
+      const row = itemRow(db, call.value.session, ordinal)!;
+      broadcast(DOMAIN_EVENTS.SESSION_OVERVIEW_CHANGED, { ...call.value.session, item_id: row.id, ordinal });
+      sendJson(res, 201, { event_id: result.value });
+    };
+
+  server.post("/api/sessions/:id/overview/items/:ordinal/annotations", reviewWrite(({ reviewer, session }, ordinal, raw) => {
+    const body = OVERVIEW_ITEM_ANNOTATION_REQUEST.safeParse(raw);
+    return body.success ? annotateOverviewItem(db, session, ordinal, reviewer, body.data, Date.now()) : invalid(body.error);
+  }), { operation: { id: "post:/api/sessions/:id/overview/items/:ordinal/annotations", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "deny" });
+
+  server.post("/api/sessions/:id/overview/items/:ordinal/answers", reviewWrite(({ reviewer, session }, ordinal, raw) => {
+    const body = OVERVIEW_ITEM_ANSWER_REQUEST.safeParse(raw);
+    return body.success ? answerOverviewItem(db, session, ordinal, reviewer, body.data, Date.now()) : invalid(body.error);
+  }), { operation: { id: "post:/api/sessions/:id/overview/items/:ordinal/answers", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "deny" });
+
+  server.post("/api/sessions/:id/overview/submit", (req, res) => {
+    const call = userCall(db, req);
+    if (!call.ok) { sendJson(res, ERROR_STATUS[call.error.code], call.error); return; }
+    const body = OVERVIEW_SUBMIT_REQUEST.safeParse(readBody(req));
+    if (!body.success) { sendJson(res, 400, { code: "invalid_request", error: invalid(body.error).invalid }); return; }
+    const result = submitOverviewReview(db, call.value.session, call.value.reviewer, body.data.pending, Date.now());
+    if (!result.ok) { sendJson(res, ERROR_STATUS[result.error.code], result.error); return; }
+    for (const ordinal of new Set(result.value.submissions.map((submission) => submission.item_ordinal))) {
+      const row = itemRow(db, call.value.session, ordinal)!;
+      broadcast(DOMAIN_EVENTS.SESSION_OVERVIEW_CHANGED, { ...call.value.session, item_id: row.id, ordinal });
+    }
+    void wake(call.value.session);
+    sendJson(res, 201, result.value);
+  }, { operation: { id: "post:/api/sessions/:id/overview/submit", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "deny" });
+
+  server.post("/api/sessions/:id/overview/items/:ordinal/close", (req, res) => {
+    const call = userCall(db, req);
+    if (!call.ok) { sendJson(res, ERROR_STATUS[call.error.code], call.error); return; }
+    const ordinal = ordinalParam(req);
+    if (ordinal === null) { sendJson(res, 400, { code: "invalid_request", error: "An item number is a positive integer." }); return; }
+    const result = userCloseOverviewItem(db, call.value.session, ordinal, Date.now());
+    changed(call.value.session, result);
+    sendItem(res, result);
+  }, { operation: { id: "post:/api/sessions/:id/overview/items/:ordinal/close", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "deny" });
 }

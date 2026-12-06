@@ -14,9 +14,14 @@ export type OverviewItemReviewRound = {
 };
 
 
+/** The answer directives of a reviewed text; throws `BriefingDirectiveError` when one is malformed. */
+export function reviewTextDirectives(text: string): BriefingDirective[] {
+  return parseBriefingDirectives(text, BRIEFING_PROFILE, { allowEmpty: true, ignoreUnsupported: true });
+}
+
 /** The answer directives of an item's reviewed text; throws `BriefingDirectiveError` when one is malformed. */
 export function overviewItemDirectives(item: Pick<ItemVersion, "title" | "body">): BriefingDirective[] {
-  return parseBriefingDirectives(overviewItemReviewText(item), BRIEFING_PROFILE, { allowEmpty: true, ignoreUnsupported: true });
+  return reviewTextDirectives(overviewItemReviewText(item));
 }
 
 /**

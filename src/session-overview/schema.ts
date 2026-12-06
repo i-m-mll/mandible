@@ -37,6 +37,18 @@ export const OVERVIEW_ITEM_SCHEMA = {
       OR (owner_kind = 'overview_item' AND briefing_round_id IS NULL AND request_id IS NULL AND standing_document_key IS NULL
         AND overview_item_id IS NOT NULL))
   )`,
+  /** An answer without a briefing belongs to a request narrative's or an overview item's text binding. */
+  responseBindingOwner: `CREATE TRIGGER review_response_binding_owner
+    BEFORE INSERT ON briefing_response_events
+    WHEN NEW.briefing_id IS NULL AND NOT EXISTS (
+      SELECT 1 FROM review_document_bindings b JOIN review_rounds r ON r.id = b.round_id
+        WHERE b.id = NEW.document_binding_id AND r.id = NEW.round_id
+          AND ((r.owner_kind = 'request_revision' AND json_extract(b.source_json, '$.kind') = 'request_narrative')
+            OR (r.owner_kind = 'overview_item' AND json_extract(b.source_json, '$.kind') = 'overview_item_text'))
+          AND substr(NEW.directive_instance_id, 1, length(b.id) + 1) = b.id || ':'
+    ) BEGIN
+      SELECT RAISE(ABORT, 'Response requires a request narrative or overview item binding');
+    END`,
   reviewRoundObjects: [
     "CREATE TRIGGER review_rounds_immutable_update\n      BEFORE UPDATE ON review_rounds BEGIN\n        SELECT RAISE(ABORT, 'Review round bindings are immutable');\n      END",
     "CREATE TRIGGER review_rounds_immutable_delete\n      BEFORE DELETE ON review_rounds BEGIN\n        SELECT RAISE(ABORT, 'Review round bindings are immutable');\n      END",
