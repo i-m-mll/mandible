@@ -6,7 +6,8 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { getArtifactCurrentSource } from "./artifact-source.js";
+import { commitArtifactSourceMove, getArtifactCurrentSource, planArtifactSourceMove, sourceKey,
+  type ArtifactLifecycleErrorCode } from "./artifact-source.js";
 import { readCommittedReviewFiles, readCommittedReviewPath } from "./artifact-commit-source.js";
 import type { CanonicalArtifactVersionRecord } from "./contracts.js";
 import type { Db } from "./db.js";
@@ -134,4 +135,35 @@ export function unmergedProposal(head: ProtectedHead, version: CanonicalArtifact
   if (version.custody_mode !== "git" || !version.commit_sha) return false;
   if (version.source_project_id !== head.project_id) return true;
   return !isAncestor(head.root, version.commit_sha, head.commit);
+}
+
+export type ReviewedRename = { old_path: string; new_path: string };
+
+export type ReviewedRenameMove = { artifact_id: string; from: string; to: string }
+  & ({ moved: true } | { moved: false; code: ArtifactLifecycleErrorCode });
+
+/**
+ * Carry each reviewed rename of a registered path onto its artifact, after
+ * the rename landed on the project's protected branch as `merge.commit`. A
+ * destination another artifact claims leaves the source where it was.
+ */
+export function moveReviewedRenames(db: Db, merge: { project_id: string; branch: string; commit: string; actor: string },
+  renames: readonly ReviewedRename[]): ReviewedRenameMove[] {
+  const head = protectedHead(db, merge.project_id);
+  if (!head || head.branch !== merge.branch) return [];
+  return renames.flatMap(rename => {
+    const from = sourceKey({ kind: "repo", project_id: merge.project_id, path: rename.old_path });
+    const owner = db.prepare("SELECT artifact_id, revision FROM artifact_source WHERE source_json = ? AND reconciliation_reason IS NULL")
+      .all(from) as Array<{ artifact_id: string; revision: number }>;
+    if (owner.length !== 1) return [];
+    const absent = git(head.root, ["--literal-pathspecs", "ls-tree", "-z", merge.commit, "--", rename.old_path]);
+    if (absent.status !== 0) throw new Error(`git ls-tree failed at ${merge.commit}`);
+    if (absent.stdout) return [];
+    const [{ artifact_id, revision }] = owner;
+    const plan = planArtifactSourceMove(db, { artifact_id, expected_revision: revision, actor: merge.actor,
+      source: { kind: "repo", project_id: merge.project_id, path: rename.new_path } });
+    const moved = plan.ok ? commitArtifactSourceMove(db, plan.value) : plan;
+    const outcome = { artifact_id, from: rename.old_path, to: rename.new_path };
+    return [moved.ok ? { ...outcome, moved: true as const } : { ...outcome, moved: false as const, code: moved.error.code }];
+  });
 }

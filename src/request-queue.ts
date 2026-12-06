@@ -1,5 +1,6 @@
 import { briefingConversionArguments, convertTrackedBriefingGroup } from "./feedback/convert-tracked-briefing-group.js";
 import { canonicalJson } from "./canonical-json.js";
+import { moveReviewedRenames, type ReviewedRenameMove } from "./artifact-current-text.js";
 import { changeEditRef, readChangeEditFile } from "./feedback/change-edit-git.js";
 import { collectRequestMergeReview } from "./request-change-report.js";
 import {
@@ -273,6 +274,7 @@ export const FINALIZER_STEP_NAMES = [
   "revalidate_pending",
   "auto_dismiss_duplicates",
   "resolve_ancestry_work_units",
+  "move_reviewed_renames",
   "archive_worker_threads",
   REMOVE_MERGED_BRANCHES_STEP,
 ] as const;
@@ -285,6 +287,7 @@ type FinalizerStepName = (typeof FINALIZER_STEP_NAMES)[number];
 type FinalizerStepOutput = {
   resolved_work_unit_ids?: string[];
   archived_thread_count?: number;
+  renamed_artifacts?: ReviewedRenameMove[];
   /** `BRANCH_REMOVAL_OUTPUT`, written as each branch resolves. */
   branches?: BranchRemoval[];
 };
@@ -7923,6 +7926,21 @@ export class RequestQueue {
     return true;
   }
 
+  /** Decision (a) of cfc66a6: a merge into the protected branch moves the artifacts of the paths it renamed. */
+  private moveReviewedRenames(request: MandibleRequest): ReviewedRenameMove[] {
+    const mergeSha = extractSuccessfulMergeCommitSha(request.output);
+    const project = request.repo ? resolveProjectRef(this.db, request.repo) : null;
+    const renames = (request.change_report?.files ?? []).flatMap(file =>
+      file.change_kind === "renamed" && file.old_path && file.new_path ? [{ old_path: file.old_path, new_path: file.new_path }] : []);
+    if (request.type !== "merge" || !mergeSha || !project?.ok || !request.base_branch || renames.length === 0) return [];
+    const moves = withRequestOrigin(requestInitiatingOrigin(this.db, request.id), () => moveReviewedRenames(this.db,
+      { project_id: project.project.id, branch: request.base_branch!, commit: mergeSha, actor: `request:${request.id}` }, renames));
+    for (const move of moves) {
+      if (!move.moved) requestLog("info", "request_rename_artifact_unmoved", { subsystem: "request", request_id: request.id, ...move });
+    }
+    return moves;
+  }
+
   private finalizerDecisionSnapshot(requestId: string): string {
     const snapshot = JSON.parse(requestSnapshot(this.db, requestId));
     delete snapshot.request.updated_at;
@@ -7999,6 +8017,10 @@ export class RequestQueue {
           }
           return { resolved_work_unit_ids: [] };
         },
+      },
+      {
+        name: "move_reviewed_renames",
+        run: async () => ({ renamed_artifacts: this.moveReviewedRenames(finalized) }),
       },
       {
         name: "archive_worker_threads",
