@@ -53,5 +53,5 @@ export function briefingGroupOwnsPendingChange(
   group: BriefingGroup, id: string, owners: BriefingGroupBundleOwners,
 ): boolean {
   return briefingGroupOwnsUpdate(group, id, owners)
-    || group.trackedProposals?.some(proposal => proposal.request_id === id) === true;
+    || group.requestProposals?.some(proposal => proposal.request_id === id) === true;
 }

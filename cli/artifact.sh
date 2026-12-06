@@ -942,6 +942,8 @@ cmd_versions() {
       .history.series as $s
       | ($s.ref // ($s.id | sub("^artifact-series:"; "artifact:"))) as $artifact_ref
       | "artifact \($artifact_ref) [\($s.source_kind)] \($s.version_count) version(s)\(if $s.title then " — \($s.title)" else "" end)",
+      (.history.current // empty
+        | "  current @\(.commit[0:12]) \(if .version_id then (.version_id | mandible_typed_short_ref) else "unrecorded" end)"),
       (.history.versions[]
         | "  v\(.version_no) \(.source_kind) \((.ref // .id // .artifact_id) | mandible_typed_short_ref)\(if .commit_sha then " @\(.commit_sha[0:12])" else "" end)\(if .label then " (\(.label))" else "" end)")'
   fi

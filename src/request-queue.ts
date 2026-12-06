@@ -1,5 +1,5 @@
-import { briefingConversionArguments, convertTrackedBriefingGroup } from "./feedback/convert-tracked-briefing-group.js";
 import { canonicalJson } from "./canonical-json.js";
+import { moveReviewedRenames, type ReviewedRenameMove } from "./artifact-current-text.js";
 import { changeEditRef, readChangeEditFile } from "./feedback/change-edit-git.js";
 import { collectRequestMergeReview } from "./request-change-report.js";
 import {
@@ -30,7 +30,7 @@ import { reviewedMergeMessage, reviewStatementDigest, withReviewTrailer } from "
 import { SignedActionRefused } from "./operator-signing/http.js";
 import { buildCommit, commitTime, defaultMergeMessage, signedCommitObject, writeCommitObject } from "./commit-object.js";
 import type { EvidenceMethod } from "./users/types.js";
-import { BRIEFING_EVENTS, DOMAIN_EVENTS, OPERATOR_PROOF_WINDOW_MS, type RequestChangeReport, type RequestResolvedPayload } from "./contracts.js";
+import { DOMAIN_EVENTS, OPERATOR_PROOF_WINDOW_MS, type RequestChangeReport, type RequestResolvedPayload } from "./contracts.js";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { childOutput, observeChild } from "./child-observation.js";
@@ -273,6 +273,7 @@ export const FINALIZER_STEP_NAMES = [
   "revalidate_pending",
   "auto_dismiss_duplicates",
   "resolve_ancestry_work_units",
+  "move_reviewed_renames",
   "archive_worker_threads",
   REMOVE_MERGED_BRANCHES_STEP,
 ] as const;
@@ -285,6 +286,7 @@ type FinalizerStepName = (typeof FINALIZER_STEP_NAMES)[number];
 type FinalizerStepOutput = {
   resolved_work_unit_ids?: string[];
   archived_thread_count?: number;
+  renamed_artifacts?: ReviewedRenameMove[];
   /** `BRANCH_REMOVAL_OUTPUT`, written as each branch resolves. */
   branches?: BranchRemoval[];
 };
@@ -4417,7 +4419,6 @@ export class RequestQueue {
   }
 
   private async planApprovalHooks(request: MandibleRequest): Promise<void> {
-    if (briefingConversionArguments(request.command)) return;
     const observed = this.observationToken(request.id, request);
     const nativeHooks: RequestHook[] = [];
     if (request.type === "merge") {
@@ -6744,22 +6745,6 @@ export class RequestQueue {
     }
   }
 
-  private applyBriefingConversion(request: MandibleRequest): RequestExecutionResult | null {
-    const conversion = briefingConversionArguments(request.command);
-    if (conversion === null) return null;
-    this.requireExternalEffects("Briefing group conversion");
-    if (request.type !== "config-change") {
-      throw new RequestQueueError("invalid_command", "Briefing group conversion requires a courtesy configuration request.");
-    }
-    const started_at = this.now();
-    const result = convertTrackedBriefingGroup(this.db, conversion, started_at);
-    if (result.changed) this.broadcast({ event: BRIEFING_EVENTS.groupConfigurationUpdated,
-      data: { group_id: result.plan.group_id, current_bundle_id: result.bundle_id } });
-    const output = JSON.stringify(result, null, 2);
-    this.handleOutput({ request_id: request.id, stream: "stdout", text: output, timestamp: this.now() });
-    return { exit_code: 0, signal: null, stdout: output, stderr: "", output, started_at, finished_at: this.now() };
-  }
-
   private async executeInBackground(request: MandibleRequest, fromRestartQueue = false): Promise<void> {
     if (!fromRestartQueue && this.restartQueueDispatch) await this.restartQueueDispatch;
     return withLedgerMutationActor({ actor_type: "system", attribution: systemAction() },
@@ -6876,8 +6861,7 @@ export class RequestQueue {
                 this.broadcast({ event: DOMAIN_EVENTS.REQUEST_LIFECYCLE, data: { request_id: request.id, lifecycle: "executing", approved_by_user_id: current.approved_by_user_id } });
                 this.broadcast({ event: DOMAIN_EVENTS.REQUEST_UPDATED, data: { request: this.requireRequest(request.id) } });
               }
-              const nativeResult = this.applyBriefingConversion(request);
-              const result = nativeResult ?? await withRepoKeyMaintenancePaused(chainKey, () => this.executor({
+              const result = await withRepoKeyMaintenancePaused(chainKey, () => this.executor({
                 request_id: request.id,
                 command: request.command,
                 cwd: request.cwd,
@@ -6911,7 +6895,7 @@ export class RequestQueue {
               // Bug: 4afab83 — run post-request hooks after successful execution,
               // BEFORE reporting completion. Hook failures don't change the
               // request result (the merge already succeeded).
-              if (!nativeResult && result.exit_code === 0 && (await this.successfulMergeEvidenceFailure(this.requireRequest(request.id))) === null) await this.runPostSuccessHooks(request);
+              if (result.exit_code === 0 && (await this.successfulMergeEvidenceFailure(this.requireRequest(request.id))) === null) await this.runPostSuccessHooks(request);
               // Store result and broadcast request:resolved BEFORE scheduling
               // any self-rebuild exit, while the daemon is still alive.
               (await this.storeExecutionResult(request.id, result, null, execution));
@@ -7923,6 +7907,21 @@ export class RequestQueue {
     return true;
   }
 
+  /** Decision (a) of cfc66a6: a merge into the protected branch moves the artifacts of the paths it renamed. */
+  private moveReviewedRenames(request: MandibleRequest): ReviewedRenameMove[] {
+    const mergeSha = extractSuccessfulMergeCommitSha(request.output);
+    const project = request.repo ? resolveProjectRef(this.db, request.repo) : null;
+    const renames = (request.change_report?.files ?? []).flatMap(file =>
+      file.change_kind === "renamed" && file.old_path && file.new_path ? [{ old_path: file.old_path, new_path: file.new_path }] : []);
+    if (request.type !== "merge" || !mergeSha || !project?.ok || !request.base_branch || renames.length === 0) return [];
+    const moves = withRequestOrigin(requestInitiatingOrigin(this.db, request.id), () => moveReviewedRenames(this.db,
+      { project_id: project.project.id, branch: request.base_branch!, commit: mergeSha, actor: `request:${request.id}` }, renames));
+    for (const move of moves) {
+      if (!move.moved) requestLog("info", "request_rename_artifact_unmoved", { subsystem: "request", request_id: request.id, ...move });
+    }
+    return moves;
+  }
+
   private finalizerDecisionSnapshot(requestId: string): string {
     const snapshot = JSON.parse(requestSnapshot(this.db, requestId));
     delete snapshot.request.updated_at;
@@ -7999,6 +7998,10 @@ export class RequestQueue {
           }
           return { resolved_work_unit_ids: [] };
         },
+      },
+      {
+        name: "move_reviewed_renames",
+        run: async () => ({ renamed_artifacts: this.moveReviewedRenames(finalized) }),
       },
       {
         name: "archive_worker_threads",

@@ -80,8 +80,8 @@ const groupedUpdates: BriefingGroup = {
     name: 'Accepted layout',
     createdAt: 1,
     updatedAt: 1,
-    members: [{ position: 0, briefing: collections[0] }],
-    layout: [{ kind: 'briefing', briefing: collections[0] }],
+    members: [{ position: 0, briefing: collections[0], source: null }],
+    layout: [{ kind: 'briefing', briefing: collections[0], source: null }],
   },
   updates: [
     {
@@ -89,8 +89,8 @@ const groupedUpdates: BriefingGroup = {
       name: 'First proposal',
       createdAt: 1,
       updatedAt: 1,
-      members: [{ position: 0, briefing: collections[0] }],
-      layout: [{ kind: 'briefing', briefing: collections[0] }],
+      members: [{ position: 0, briefing: collections[0], source: null }],
+      layout: [{ kind: 'briefing', briefing: collections[0], source: null }],
     },
     {
       id: '22222222-1234-4123-8123-123456789abc',
@@ -98,10 +98,10 @@ const groupedUpdates: BriefingGroup = {
       createdAt: 1,
       updatedAt: 2,
       members: [
-        { position: 0, briefing: collections[1] },
-        { position: 1, briefing: collections[2] },
+        { position: 0, briefing: collections[1], source: null },
+        { position: 1, briefing: collections[2], source: null },
       ],
-      layout: [{ kind: 'subgroup', name: 'Research', briefings: [collections[1], collections[2]] }],
+      layout: [{ kind: 'subgroup', name: 'Research', members: [{ kind: 'briefing', briefing: collections[1], source: null }, { kind: 'briefing', briefing: collections[2], source: null }] }],
     },
   ],
 };
@@ -291,8 +291,8 @@ describe('Briefing sidebar row actions', () => {
         name: 'Sara current layout',
         createdAt: 1,
         updatedAt: 1,
-        members: [{ position: 0, briefing: collections[2] }],
-        layout: [{ kind: 'briefing', briefing: collections[2] }],
+        members: [{ position: 0, briefing: collections[2], source: null }],
+        layout: [{ kind: 'briefing', briefing: collections[2], source: null }],
       },
       updates: [],
       destinations: [],

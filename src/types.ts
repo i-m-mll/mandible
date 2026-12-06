@@ -1321,6 +1321,7 @@ export interface ArtifactVersionHistory {
   series: ArtifactSeriesRecord;
   versions: ArtifactVersionRecord[];
   links: ArtifactLinkRecord[];
+  current: import("./contracts.js").ArtifactHistoryCurrent | null;
 }
 
 export type KnowledgeBackrefSourceType = "artifact" | "document";

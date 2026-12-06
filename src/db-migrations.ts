@@ -39,6 +39,8 @@ export const MINIMUM_SUPPORTED_SCHEMA_VERSION = 276;
 
 const ISSUES_V280_COLUMNS = ["id","short_id","project_id","title","body","work_notes","status","resolution","kind","priority","author_actor_id","author_actor_type","author_display","source","created_at","updated_at","closed_at","deleted_at","worker_status","author_user_id","evidence_method","evidence_id","remainder","remainder_set_at"].join(", ");
 
+const BUNDLE_MEMBERS_V286_COLUMNS = "bundle_id, briefing_id, layout_position, entry_kind, subgroup_name, subgroup_position, created_at";
+
 const MAINTENANCE_ISSUE_SCHEMA = [
   "CREATE UNIQUE INDEX idx_ledger_issues_project_maintenance ON ledger_issues(project_id) WHERE kind = 'maintenance' AND deleted_at IS NULL",
   "CREATE TRIGGER ledger_issues_maintenance_insert BEFORE INSERT ON ledger_issues WHEN NEW.kind = 'maintenance' AND NEW.status != 'open' BEGIN SELECT RAISE(ABORT, 'a maintenance issue stays open'); END",
@@ -136,6 +138,37 @@ export const MIGRATIONS: readonly Migration[] = [
     statements: [
       "ALTER TABLE requests ADD COLUMN verification TEXT CHECK(verification IS NULL OR length(trim(verification)) > 0)",
       "ALTER TABLE requests ADD COLUMN caveats TEXT CHECK(caveats IS NULL OR (verification IS NOT NULL AND length(trim(caveats)) > 0))",
+    ],
+  },
+  {
+    version: 286,
+    name: "briefing_members_are_briefings",
+    backup: "briefing-members-are-briefings",
+    requires_foreign_keys_off: true,
+    // A member row without a Briefing exists only where a tracked conversion was tried; it is dropped.
+    statements: [
+      "PRAGMA legacy_alter_table = ON",
+      `CREATE TABLE briefing_bundle_members__v286 (
+      bundle_id TEXT NOT NULL REFERENCES briefing_bundles(id) ON DELETE RESTRICT,
+      briefing_id TEXT NOT NULL REFERENCES briefings(id) ON DELETE RESTRICT,
+      layout_position INTEGER NOT NULL CHECK(layout_position >= 0),
+      entry_kind TEXT NOT NULL CHECK(entry_kind IN ('briefing','subgroup')),
+      subgroup_name TEXT,
+      subgroup_position INTEGER NOT NULL CHECK(subgroup_position >= 0),
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY(bundle_id, layout_position, subgroup_position),
+      UNIQUE(bundle_id, briefing_id),
+      CHECK((entry_kind = 'briefing' AND subgroup_name IS NULL AND subgroup_position = 0)
+        OR (entry_kind = 'subgroup' AND subgroup_name IS NOT NULL AND trim(subgroup_name) != ''))
+    )`,
+      `INSERT INTO briefing_bundle_members__v286 (${BUNDLE_MEMBERS_V286_COLUMNS})
+        SELECT ${BUNDLE_MEMBERS_V286_COLUMNS} FROM briefing_bundle_members WHERE briefing_id IS NOT NULL`,
+      "DROP TABLE briefing_bundle_members",
+      "ALTER TABLE briefing_bundle_members__v286 RENAME TO briefing_bundle_members",
+      "CREATE INDEX idx_briefing_bundle_members_briefing ON briefing_bundle_members(briefing_id)",
+      "PRAGMA legacy_alter_table = OFF",
+      "ALTER TABLE briefing_group_dispositions DROP COLUMN tracked_snapshot_json",
+      "ALTER TABLE briefing_group_review_dispositions DROP COLUMN tracked_snapshot_json",
     ],
   },
   ...OVERVIEW_ITEM_MIGRATIONS,

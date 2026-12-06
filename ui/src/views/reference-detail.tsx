@@ -131,6 +131,7 @@ export function ArtifactReferenceDetail({
     artifact={detail.artifact} detailError={detail.error} resolution={detail.resolution}
     series={detail.history?.series ?? null} versions={detail.history?.versions ?? []}
     selectedVersion={detail.selectedVersion} selectedVersionNo={detail.selectedVersionNo}
+    current={detail.history?.current ?? null} selectedCurrent={detail.selectedCurrent}
     versionHistoryOpen={versionHistoryOpen}
     onVersionChange={(versionNo) => setSelection({ ref: artifactRef, versionNo })}
     onToggleVersionHistory={() => setVersionHistoryOpen((open) => !open)}

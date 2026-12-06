@@ -1,8 +1,8 @@
 import { createPortal } from 'react-dom';
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  postBriefingAnnotations, type BriefingAnnotation, type BriefingAnnotationOperation,
-  type BriefingDirectiveItem, type BriefingResponseValue, type BriefingRoundProjection,
+  type BriefingAnnotation, type BriefingAnnotationOperation,
+  type BriefingDirectiveItem, type BriefingDocumentProjection, type BriefingResponseValue,
 } from '../../api';
 import {
   isLargeMarkdownDocument, MarkdownDocument, type MarkdownChangePosition, type MarkdownDirectiveRenderer,
@@ -15,8 +15,11 @@ import { briefingSuggestionDocument, briefingSuggestionOperations, suggestionEdi
 
 type BriefingDocumentPanelProps = {
   briefingId: string;
-  roundId: string;
-  round: BriefingRoundProjection;
+  /** Names the shown text for document navigation state. */
+  textKey: string;
+  round: BriefingDocumentProjection;
+  /** Writes annotation operations to the round that holds the shown text. */
+  postAnnotations(operations: readonly BriefingAnnotationOperation[]): Promise<{ annotation_event_ids: string[] }>;
   title: string;
   canMutate: boolean;
   draftIdentity: string | null;
@@ -27,7 +30,7 @@ type BriefingDocumentPanelProps = {
   suggesting: boolean;
   onSuggest(): void;
   onChangePosition(position: MarkdownChangePosition): void;
-  onRefresh(): Promise<BriefingRoundProjection | null>;
+  onRefresh(): Promise<BriefingDocumentProjection | null>;
   draft?: Record<string, BriefingResponseValue | null>;
   validationErrors?: Record<string, string>;
   onDirectiveValue?(itemId: string, value: BriefingResponseValue | null): void;
@@ -68,7 +71,7 @@ async function verifyDirectives(source: string, items: readonly BriefingDirectiv
 }
 
 export function BriefingDocumentPanel({
-  briefingId, roundId, round, title, canMutate, draftIdentity, comments, documentRef, showChanges, showSource, suggesting,
+  briefingId, textKey, round, postAnnotations, title, canMutate, draftIdentity, comments, documentRef, showChanges, showSource, suggesting,
   onSuggest, onChangePosition, onRefresh, draft = EMPTY_VALUES, validationErrors = EMPTY_VALUES,
   onDirectiveValue, onContentGateChange, onDocumentFailureChange, onPendingSuggestionChange,
 }: BriefingDocumentPanelProps): JSX.Element | null {
@@ -180,7 +183,7 @@ export function BriefingDocumentPanel({
     inFlight.current = true;
     setBusy(true);
     try {
-      const result = await postBriefingAnnotations(briefingId, roundId, operations);
+      const result = await postAnnotations(operations);
       if (!await refresh.current()) throw new Error('Reopen this round to recover the saved edit.');
       if (result.annotation_event_ids.length !== operations.length) {
         throw new Error('The annotation service returned an incomplete event result.');
@@ -313,7 +316,7 @@ export function BriefingDocumentPanel({
     <section className="briefing-document__content" aria-label="Briefing document">
       {dirty && status && <DetailPaneNotice severity="error" density="compact">{status}</DetailPaneNotice>}
       {currentDocument && !currentDocument.documentError && <DocumentCommentSurface
-        controller={comments} documentRef={documentRef} readingMeasure="document" navigationKey={`${briefingId}:${roundId}`}
+        controller={comments} documentRef={documentRef} readingMeasure="document" navigationKey={`${briefingId}:${textKey}`}
         threads={threads}
         position={range => {
           for (const { view, start, end } of directiveRefs.values()) {

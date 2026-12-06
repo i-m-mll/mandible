@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
-import type { BriefingGroupDocumentChange, TrackedBriefingProposal } from '../../../../src/contracts';
+import type { BriefingGroupDocumentChange, BriefingGroupRequestProposal } from '../../../../src/contracts';
 import {
   dismissBriefingGroupProposal, dispositionBriefingGroupProposal, getArtifactDiff,
   type BriefingBundle, type BriefingBundleLayoutEntry, type BriefingBundleLeaf, type BriefingGroup,
@@ -21,7 +21,6 @@ import { queryClient } from '../../query/client';
 import { navigateTo } from '../../routing';
 import { requestReviewHref } from '../request-review-navigation';
 import type { FeedbackCollection } from './collection-model';
-import { TrackedBriefingDocumentContent } from './TrackedBriefingDocumentPanel';
 import { DiffStat } from '../../components/shared/DiffStat';
 
 type BriefingGroupDetailProps = {
@@ -37,7 +36,6 @@ const ACCEPT_BLOCKERS: Readonly<Record<string, string>> = {
   briefing_review_repository_authority_required: 'Accept after the protected merge',
   briefing_review_base_required: 'Set a current bundle first',
   briefing_review_provenance_drift: 'The proposal was made for a different revision',
-  briefing_review_tracked_layout_drift: 'Tracked files require a protected merge',
   briefing_review_proposal_incomplete: 'A proposed document is unavailable',
   briefing_review_base_incomplete: 'A current document is unavailable',
   briefing_review_base_ambiguous: 'The current group lists a document twice',
@@ -54,31 +52,27 @@ const HISTORY_DECISION: Record<NonNullable<BriefingGroup['history']>[number]['ki
   rejected: { icon: 'dismiss', label: 'Rejected' },
 };
 
-function subgroupMembers(entry: Extract<BriefingBundleLayoutEntry, { kind: 'subgroup' }>): BriefingBundleLeaf[] {
-  return entry.members ?? entry.briefings.map(briefing => ({ kind: 'briefing', briefing }));
-}
-
 function withRemovedMembers(
   proposed: readonly BriefingBundleLayoutEntry[], current: readonly BriefingBundleLayoutEntry[],
   changes: readonly BriefingGroupDocumentChange[],
 ): BriefingBundleLayoutEntry[] {
   const removed = new Set(changes.flatMap(change => change.kind === 'removed' ? [change.base_briefing_id] : []));
   const result = [...proposed];
-  const wasRemoved = (leaf: BriefingBundleLeaf) => leaf.kind === 'briefing' && removed.has(leaf.briefing.collectionId);
+  const wasRemoved = (leaf: BriefingBundleLeaf) => removed.has(leaf.briefing.collectionId);
   for (const entry of current) {
     if (entry.kind === 'subgroup') {
-      const members = subgroupMembers(entry).filter(wasRemoved);
+      const members = entry.members.filter(wasRemoved);
       if (!members.length) continue;
       const index = result.findIndex(candidate => candidate.kind === 'subgroup' && candidate.name === entry.name);
       const existing = result[index];
-      if (existing?.kind === 'subgroup') result[index] = { ...existing, members: [...subgroupMembers(existing), ...members] };
+      if (existing?.kind === 'subgroup') result[index] = { ...existing, members: [...existing.members, ...members] };
       else result.push({ ...entry, members });
     } else if (wasRemoved(entry)) result.push(entry);
   }
   return result;
 }
 
-function mergedCounts(files: TrackedBriefingProposal['files']) {
+function mergedCounts(files: BriefingGroupRequestProposal['files']) {
   const sum = (key: 'additions' | 'deletions') => {
     const counted = files.flatMap(file => file[key] ?? []);
     return counted.length === files.length && counted.length ? counted.reduce((total, count) => total + count, 0) : null;
@@ -105,10 +99,6 @@ function CustodyChangeCount({ change }: { change: BriefingGroupDocumentChange })
   return stats ? <DiffStat additions={stats.added} deletions={stats.removed} /> : null;
 }
 
-function groupLeafId(entry: BriefingBundleLeaf) {
-  return entry.kind === 'briefing' ? entry.briefing.collectionId : `${entry.tracked.project_id}:${entry.tracked.path}`;
-}
-
 function dateLabel(timestamp: number) {
   return new Date(timestamp).toLocaleDateString();
 }
@@ -120,7 +110,6 @@ export function BriefingGroupDetail({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  const [openTrackedId, setOpenTrackedId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyButton = useRef<HTMLButtonElement>(null);
   const historyPanel = useRef<HTMLDivElement>(null);
@@ -129,8 +118,8 @@ export function BriefingGroupDetail({
   });
 
   const selectedProposal = group.updates.find(update => update.id === selectedUpdateId);
-  const trackedProposals = group.trackedProposals ?? [];
-  const selectedRequest = trackedProposals.find(proposal => proposal.request_id === selectedUpdateId);
+  const requestProposals = group.requestProposals ?? [];
+  const selectedRequest = requestProposals.find(proposal => proposal.request_id === selectedUpdateId);
   const currentLayout = group.current?.layout ?? [];
   const changesByProposal = new Map(group.proposalChanges?.map(update => [update.proposal_bundle_id, update.members]));
   const selectedChanges = selectedProposal ? changesByProposal.get(selectedProposal.id) ?? [] : [];
@@ -141,7 +130,7 @@ export function BriefingGroupDetail({
     ? withRemovedMembers(selectedProposal.layout, currentLayout, selectedChanges)
     : currentLayout;
   const countLayout = group.current ? currentLayout : selectedProposal?.layout ?? [];
-  const documentCount = countLayout.reduce((count, entry) => count + (entry.kind === 'subgroup' ? subgroupMembers(entry).length : 1), 0);
+  const documentCount = countLayout.reduce((count, entry) => count + (entry.kind === 'subgroup' ? entry.members.length : 1), 0);
   const candidateByProposal = new Map(group.reviewCandidates?.map(candidate => [candidate.proposalBundleId, candidate]));
   const unsent = new Set(group.draftCommentBriefingIds);
   const history = group.history ?? [];
@@ -183,15 +172,14 @@ export function BriefingGroupDetail({
   };
 
   const renderLeaf = (entry: BriefingBundleLeaf) => {
-    const leafId = groupLeafId(entry);
+    const leafId = entry.briefing.collectionId;
     const change = changesByDocument.get(leafId);
-    const tracked = entry.kind === 'tracked' ? entry.tracked : null;
-    const match = tracked && selectedRequest?.members.find(member => member.project_id === tracked.project_id && member.path === tracked.path);
+    const { source } = entry;
+    const match = source && selectedRequest?.members.find(member => member.project_id === source.project_id && member.path === source.path);
     const files = match ? (selectedRequest?.files ?? []).filter(file => match.file_indexes.includes(file.index)) : [];
     const touched = Boolean(change || match);
     const dimmed = Boolean(selectedUpdateId && !touched);
-    const label = entry.kind === 'briefing' ? entry.briefing.label : entry.tracked.path;
-    const openTracked = openTrackedId === leafId;
+    const label = entry.briefing.label;
     const hasDraft = unsent.has(leafId);
     const firstFile = files[0];
     return (
@@ -200,16 +188,15 @@ export function BriefingGroupDetail({
           label={label}
           selectionLabel={`Open ${label}`}
           selectionDescription={hasDraft ? 'Unsent comments' : undefined}
-          selected={openTracked}
+          selected={false}
           onSelect={() => {
-            if (entry.kind === 'briefing') onSelectBriefing?.(entry.briefing);
-            else if (selectedRequest && firstFile) navigateTo(requestReviewHref(selectedRequest.request_ref, 'diff', {
+            if (selectedRequest && firstFile) navigateTo(requestReviewHref(selectedRequest.request_ref, 'diff', {
               oldPath: firstFile.old_path, newPath: firstFile.new_path,
             }));
-            else setOpenTrackedId(openTracked ? null : leafId);
+            else onSelectBriefing?.(entry.briefing);
           }}
           badges={<>
-            {tracked ? <SidebarItemBadge>{tracked.project_key}</SidebarItemBadge> : (
+            {source ? <SidebarItemBadge>{source.project_key}</SidebarItemBadge> : (
               <span {...appTip('Held by Mandible, not in a repository')}><Icon name="custodyPackage" size={14} /></span>
             )}
             {hasDraft ? <span className="briefing-group-detail__draft-dot" {...appTip('Unsent comments')} /> : null}
@@ -217,7 +204,6 @@ export function BriefingGroupDetail({
             {match ? <DiffStat {...mergedCounts(files)} /> : null}
           </>}
         />
-        {openTracked && tracked && !match ? <TrackedBriefingDocumentContent document={tracked} /> : null}
       </li>
     );
   };
@@ -278,9 +264,9 @@ export function BriefingGroupDetail({
       </>}
     >
       <div className="briefing-group-detail__sections app-list-chrome">
-        {trackedProposals.length || group.updates.length ? (
+        {requestProposals.length || group.updates.length ? (
           <ul className="feedback-collections-sidebar__list" aria-label="Pending changes">
-            {trackedProposals.map(proposal => {
+            {requestProposals.map(proposal => {
               const href = requestReviewHref(proposal.request_ref, 'diff');
               return (
                 <li key={proposal.request_id} className="feedback-collection-row">
@@ -327,7 +313,7 @@ export function BriefingGroupDetail({
           {displayedLayout.map(entry => entry.kind === 'subgroup' ? (
             <li key={`subgroup:${entry.name}`} className="feedback-collection-row">
               <SidebarGroupNode id={`${id}-${entry.name}`} presentation="folder" label={entry.name} bodyAs="ul"
-                bodyClassName="feedback-collections-sidebar__list" count={subgroupMembers(entry).length} countVisibility="interaction"
+                bodyClassName="feedback-collections-sidebar__list" count={entry.members.length} countVisibility="interaction"
                 leadingIcon={<SidebarBriefingBundleIcon expanded={!collapsed.has(entry.name)} />}
                 expanded={!collapsed.has(entry.name)}
                 onToggle={() => setCollapsed(current => {
@@ -335,7 +321,7 @@ export function BriefingGroupDetail({
                   if (!updated.delete(entry.name)) updated.add(entry.name);
                   return updated;
                 })}>
-                {subgroupMembers(entry).map(renderLeaf)}
+                {entry.members.map(renderLeaf)}
               </SidebarGroupNode>
             </li>
           ) : renderLeaf(entry))}

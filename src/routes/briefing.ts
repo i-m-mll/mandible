@@ -1,8 +1,5 @@
-import * as z from "zod";
-import { prepareBriefingConversionRequest, planTrackedBriefingGroupConversion } from "../feedback/convert-tracked-briefing-group.js";
-import type { RequestQueue } from "../request-queue.js";
 import type { LedgerReader } from "../ledger-reads/index.js";
-import { attributionForRequest, ClientAuthzError, isLocalHumanRequest, isOperator, requireAttribution, requireIdentity, requireOperator } from "../client-auth/authz.js";
+import { attributionForRequest, ClientAuthzError, isLocalHumanRequest, isOperator, requireIdentity, requireOperator } from "../client-auth/authz.js";
 import { createHash, randomUUID } from "node:crypto";
 import { canonicalJson } from "../canonical-json.js";
 import type { Db } from "../db.js";
@@ -16,6 +13,7 @@ import {
   publishBriefingRun,
   publishBriefingReportRound,
   readAttestedBriefing,
+  recordBriefingCurrentRound,
   resolveBriefingId,
   setBriefingArchived,
   submitBriefingRound,
@@ -69,7 +67,6 @@ import {
 } from "../feedback/briefing-composer.js";
 import { entityRefs } from "../entity-refs.js";
 import { creationTags, detailTags, tagCreated, tagFilter } from "../tags/entity-payload.js";
-import type { TagWrite } from "../tags/store.js";
 import { tagActor } from "./tags.js";
 
 function handleError(res: ResponseLike, error: unknown): void {
@@ -384,46 +381,7 @@ function placementOverride(req: RequestLike, requestBody: Record<string, unknown
 }
 
 /** Canonical plural Briefing API. Singular /api/briefing and /api/asks do not exist. */
-function requireBriefingConversionAccess(db: Db, req: RequestLike): void {
-  if (!briefingLayoutViewer(db, req).operator) {
-    throw new ClientAuthzError(403, "briefing_layout_operator_required", "Briefing conversion plans require an operator or active agent.");
-  }
-}
-
-export function registerBriefingConversionRequests(server: RouteRegistrar, db: Db, queue: Pick<RequestQueue, "submit" | "lifecycleRevision">): void {
-  server.post("/api/briefing-groups/:groupId/tracking-conversion/requests", async (req, res) => {
-    try {
-      requireBriefingConversionAccess(db, req);
-      const actor = requireAttribution(db, req);
-      const identity = requireIdentity(req);
-      const input = req.body as { expected_base_bundle_ref: string; plan_digest: string; tags?: string[] };
-      const tags = creationTags(db, input.tags);
-      if (!tags.ok) {
-        sendJson(res, 400, tags.error);
-        return;
-      }
-      const payload = prepareBriefingConversionRequest(db, { groupRef: req.params.groupId,
-        expectedBaseRef: input.expected_base_bundle_ref, planDigest: input.plan_digest });
-      let tag_writes: TagWrite[] = [];
-      const request = await queue.submit({ ...payload, requester_evidence_method: actor.evidence_method,
-        requester_credential_id: identity.credential_id }, actor.user_id, (id) => {
-        tag_writes = tagCreated(db, { kind: "request", id, project_id: null }, tags.value, "mandible", tagActor(db, req));
-      });
-      sendJson(res, 201, { request_id: request.id, lifecycle_revision: queue.lifecycleRevision(request.id), tag_writes });
-    } catch (error) { handleError(res, error); }
-  }, { operation: { id: "post:/api/briefing-groups/:groupId/tracking-conversion/requests",
-    effects: ["ledger:write", "process:external"],
-    requestSchema: z.object({
-      expected_base_bundle_ref: z.string().trim().min(1),
-      plan_digest: z.string().regex(/^[a-f0-9]{64}$/),
-      tags: z.array(z.string()).optional(),
-    }).strict(), reportingCategory: "briefing" }, fileRpc: "allow" });
-}
-
-export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: LedgerReader, operatorSigning: OperatorSigningAuthority | null,
-  allowTrackedReviewRetention = true): void {
-  const retentionAllowed = (req: RequestLike) => allowTrackedReviewRetention
-    && requireIdentity(req).effect_ceiling.includes("files:production");
+export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: LedgerReader, operatorSigning: OperatorSigningAuthority | null): void {
   server.get("/api/briefing-destination-routes", (req, res) => {
     try {
       destinationPrincipal(db, req);
@@ -645,7 +603,7 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
         bundleRefs: requestBody.bundle_refs,
         expectedBundleRefs: requestBody.expected_bundle_refs as string[] | undefined,
         placementOverride: placementOverride(req, requestBody, requireIdentity(req).user_id),
-      }, { ...viewer, retainTrackedReviewRefs: retentionAllowed(req) });
+      }, viewer);
       if (result.changed) broadcast(BRIEFING_EVENTS.groupConfigurationUpdated, { group_id: result.group.id });
       sendJson(res, 200, result);
     } catch (error) { handleError(res, error); }
@@ -682,7 +640,7 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
           ? requestBody.proposal_bundle_ref : "",
         requestRef: typeof requestBody.request_ref === "string" ? requestBody.request_ref : "",
         mergeHeadSha: typeof requestBody.merge_head_sha === "string" ? requestBody.merge_head_sha : "",
-      }, { ...viewer, retainTrackedReviewRefs: retentionAllowed(req) });
+      }, viewer);
       if (result.changed) broadcast(BRIEFING_EVENTS.groupProposalPromoted, {
         group_id: result.group.id,
         proposal_bundle_id: result.disposition.proposal.id,
@@ -712,7 +670,7 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
         decision: requestBody.decision,
         bindingDigest: typeof requestBody.binding_digest === "string" ? requestBody.binding_digest : "",
         destinationChanges: destinationChanges(requestBody.destination_changes),
-      }, principal.actor, { ...principal.viewer, retainTrackedReviewRefs: retentionAllowed(req) });
+      }, principal.actor, principal.viewer);
       if (result.changed) broadcast(result.disposition.kind === "accepted"
         ? BRIEFING_EVENTS.groupProposalAccepted : BRIEFING_EVENTS.groupProposalRejected, {
         group_id: result.group.id,
@@ -742,14 +700,6 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
       sendJson(res, 200, { candidate });
     } catch (error) { handleError(res, error); }
   }, { operation: { id: "post:/api/briefing-groups/:groupId/review-candidates", effects: ["ledger:write"], requestSchema: null, reportingCategory: "briefing" }, fileRpc: "allow" });
-
-  server.get("/api/briefing-groups/:groupId/tracking-conversion", (req, res) => {
-    try {
-      requireBriefingConversionAccess(db, req);
-      sendJson(res, 200, { plan: planTrackedBriefingGroupConversion(db, req.params.groupId) });
-    } catch (error) { handleError(res, error); }
-  }, { operation: { id: "get:/api/briefing-groups/:groupId/tracking-conversion", effects: ["ledger:read", "process:external"],
-    requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   server.post("/api/briefing-groups/:groupId/destinations", (req, res) => {
     try {
@@ -1230,6 +1180,27 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
       handleError(res, error);
     }
   }, { operation: { id: "post:/api/briefings/:briefingId/rounds/:roundId/annotations", effects: ["ledger:write"], requestSchema: null, reportingCategory: "briefing" }, fileRpc: "deny" });
+
+  server.post("/api/briefings/:briefingId/current/round", (req, res) => {
+    try {
+      const actor = activeHuman(db, req);
+      const requestBody = body(req);
+      const unexpected = Object.keys(requestBody).find((key) => key !== "commit" && key !== "blob");
+      if (unexpected) throw new BriefingStoreError(`request body contains unsupported field '${unexpected}'`);
+      const { commit, blob } = requestBody;
+      if (typeof commit !== "string" || typeof blob !== "string") {
+        throw new BriefingStoreError("commit and blob must be the shown current text's object ids");
+      }
+      const result = recordBriefingCurrentRound(db, req.params.briefingId, { commit, blob },
+        { userId: actor.user.id, operator: actor.operator });
+      if (result.outcome === "round_added") {
+        broadcast(BRIEFING_EVENTS.roundPublished, { briefing_id: result.briefing_id, round_id: result.round_id });
+      }
+      sendJson(res, result.outcome === "round_added" ? 201 : 200, result);
+    } catch (error) {
+      handleError(res, error);
+    }
+  }, { operation: { id: "post:/api/briefings/:briefingId/current/round", effects: ["ledger:write"], requestSchema: null, reportingCategory: "briefing" }, fileRpc: "deny" });
 
   server.post("/api/briefings/:briefingId/rounds/:roundId/submit", async (req, res) => {
     try {

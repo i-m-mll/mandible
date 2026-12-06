@@ -10,6 +10,7 @@ import {
   recordArtifactVersion,
   resolveArtifactIdentity,
 } from "../provider-artifacts.js";
+import { briefingPresentedText } from "./briefing-current-text.js";
 import { enforceActivePlacement } from "./briefing-placement.js";
 import { parseBriefingDirectives } from "./briefing-directives.js";
 import { BriefingStoreError, publishBriefingFromArtifactVersion, publishBriefingReportRound } from "./briefings.js";
@@ -333,29 +334,42 @@ function currentBaseDocument(db: Db, route: Pick<RouteRow, "group_id" | "logical
     throw new BriefingStoreError("destination route requires an active Briefing group with a Base bundle", 409,
       "briefing_destination_base_unavailable");
   }
-  const rows = db.prepare(`SELECT b.id AS briefing_id, b.briefing_key, b.title, b.latest_round_id,
-      r.artifact_version_id, a.logical_name
+  const rows = db.prepare(`SELECT b.id AS briefing_id, b.briefing_key, b.title, a.logical_name
     FROM briefing_bundle_members bm
     JOIN briefings b ON b.id = bm.briefing_id
-    JOIN briefing_rounds r ON r.id = b.latest_round_id
     JOIN artifact a ON a.id = b.logical_artifact_id
     WHERE bm.bundle_id = ? AND b.logical_artifact_id = ? AND b.archived_at IS NULL`)
     .all(group.current_bundle_id, route.logical_artifact_id) as Array<{
-      briefing_id: string; briefing_key: string; title: string; latest_round_id: string;
-      artifact_version_id: string; logical_name: string | null;
+      briefing_id: string; briefing_key: string; title: string; logical_name: string | null;
     }>;
   if (rows.length !== 1) {
     throw new BriefingStoreError("destination route must resolve to exactly one Base document", 409,
       "briefing_destination_document_drift");
   }
-  const bytes = readArtifactBytesFull(db, rows[0].artifact_version_id);
+  const [row] = rows;
+  const base = baseText(db, row.briefing_id);
+  return { groupId: group.id, groupName: group.name, baseBundleId: group.current_bundle_id,
+    briefingId: row.briefing_id, briefingKey: row.briefing_key, latestRoundId: base.roundId,
+    title: row.title, logicalArtifactId: route.logical_artifact_id,
+    artifactVersionId: base.artifactVersionId, source: base.source,
+    logicalName: row.logical_name ?? `${row.title}.md` };
+}
+
+/**
+ * The Base text of a destination is its briefing's latest round. A destination
+ * writes Mandible-held versions, so an artifact with a current text, whose
+ * text is its repository file, cannot be one.
+ */
+function baseText(db: Db, briefingId: string): { roundId: string; artifactVersionId: string; source: string } {
+  const presented = briefingPresentedText(db, briefingId);
+  if (presented?.kind === "current") throw new BriefingStoreError(
+    "destination document is a repository file on its protected branch; it changes through a merge request", 409,
+    "briefing_destination_has_current_text");
+  if (!presented) throw new BriefingStoreError("Base document has no round", 409, "briefing_destination_base_unavailable");
+  const bytes = readArtifactBytesFull(db, presented.artifact_version_id);
   if (!bytes.ok) throw new BriefingStoreError(`Base document bytes are unavailable: ${bytes.reason}`, 409,
     "briefing_destination_base_unavailable");
-  return { groupId: group.id, groupName: group.name, baseBundleId: group.current_bundle_id,
-    briefingId: rows[0].briefing_id, briefingKey: rows[0].briefing_key, latestRoundId: rows[0].latest_round_id,
-    title: rows[0].title, logicalArtifactId: route.logical_artifact_id,
-    artifactVersionId: rows[0].artifact_version_id, source: bytes.bytes.toString("utf8"),
-    logicalName: rows[0].logical_name ?? `${rows[0].title}.md` };
+  return { roundId: presented.round_id, artifactVersionId: presented.artifact_version_id, source: bytes.bytes.toString("utf8") };
 }
 
 function routeRow(db: Db, routeKey: string): RouteRow {

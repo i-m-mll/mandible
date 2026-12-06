@@ -86,7 +86,7 @@ import { registerTimelineRoutes } from "./routes/timeline.js";
 import { workerLedgerReaderPool } from "./ledger-reads/index.js";
 import { registerSpacesRoutes } from "./routes/spaces.js";
 // Umbrella 99b74d6 / issue ce22a3a — briefing review store, ingest, and sweep.
-import { registerBriefingConversionRequests, registerBriefingRoutes } from "./routes/briefing.js";
+import { registerBriefingRoutes } from "./routes/briefing.js";
 // Umbrella 99b74d6 / issue ce83a84 — human-initiated agent dispatch.
 import { registerAgentDispatchRoutes } from "./routes/agent-dispatch.js";
 // Issue 0bc2279 — executor task inventory receipts and read-only projection.
@@ -322,8 +322,8 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     candidateAcceptanceExecutor: instance.role === "main" && operationalMutationsAllowed ? runCandidateAcceptance : null,
     outcomeReporter: createOutcomeReporter(db),
   });
-  const allowTrackedReviewRetention = operationalMutationsAllowed && instance.allowed_effects.includes("files:production");
-  registerRequestRoutes(router, requestQueue, ledgerReader, allowTrackedReviewRetention);
+  const allowGroupContextRetention = operationalMutationsAllowed && instance.allowed_effects.includes("files:production");
+  registerRequestRoutes(router, requestQueue, ledgerReader, allowGroupContextRetention);
   const overviewTurns = new OverviewTurns();
   registerNoticeRoutes(router, requestQueue.notices!, db, { reconciler: wakeReconciler }, overviewTurns);
   const repoScanner = registerRepoRoutes(router, new RepoScanner({
@@ -424,8 +424,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   registerTimelineRoutes(router, ledgerReader);
   registerSpacesRoutes(router);
   // Issue: ce22a3a — briefing ingestion, review queue, and decision routes
-  registerBriefingRoutes(router, db, ledgerReader, operatorSigning, allowTrackedReviewRetention);
-  registerBriefingConversionRequests(router, db, requestQueue);
+  registerBriefingRoutes(router, db, ledgerReader, operatorSigning);
   // Issue: ce83a84 — human-only agent dispatch (preview, dispatch, events)
   registerAgentDispatchRoutes(router, db);
   // Issue: 0bc2279 — executor task inventory (registered-publisher POST, read projection)

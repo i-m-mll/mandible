@@ -27,7 +27,7 @@ const reviewFixtures = [
   { name: 'selected request review', method: 'GET' as const,
     path: `/api/requests/${id}/review`, respond: () => jsonFixture({
       round: { id: 'completed-round', owner: { kind: 'request_revision', request_id: id }, bindings: [] },
-      versions: [], annotations: [], drafts: [], editable_files: [], tracked_groups: [], tracked_group_history: [],
+      versions: [], annotations: [], drafts: [], editable_files: [], group_context: [], group_context_history: [],
       narrative: null, narrative_report: null, narrative_questions: [],
       active_answer_event_ids: [], active_annotation_event_ids: [], frozen_head: null, comparison_head: null,
       returned: null, status: 'completed', precondition: { expected_revision: 3, expected_custody_generation: 0 },

@@ -1517,6 +1517,9 @@ export type ArtifactVersionRecord = {
   created_at: number;
 };
 
+/** An artifact's current text at its protected head; `version_id` is the newest version with its content, if any. */
+export type ArtifactHistoryCurrent = { commit: string; blob: string; version_id: string | null };
+
 export type CanonicalArtifactTargetType = "artifact" | "artifact_version" | "artifact_blob";
 export type ArtifactIdentityKind = "logical" | "pinned-version" | "blob";
 export type ArtifactRequestedKind = ArtifactIdentityKind | "alias" | "series" | "unknown";
@@ -2030,46 +2033,45 @@ export type BriefingListEntry = {
   created_at: number;
   updated_at: number;
 } & TaggedRow;
+/** The repository file a member's artifact is registered to, when it has one. */
+export type BriefingMemberSource = { project_id: string; project_key: string; path: string };
 export type BriefingBundleMember = {
   position: number;
   briefing: BriefingListEntry;
+  source: BriefingMemberSource | null;
 };
-export type TrackedBriefingPath = { project_id: string; path: string };
-export type TrackedBriefingPin = { project_id: string; project_key: string; commit_sha: string | null };
-export type TrackedBriefingReference = TrackedBriefingPath & TrackedBriefingPin;
-export type TrackedBriefingDocument = TrackedBriefingReference & { content: string | null };
-export type BriefingBundleLeaf<Tracked extends TrackedBriefingReference = TrackedBriefingDocument> =
-  | { kind: "briefing"; position: number; briefing: BriefingListEntry }
-  | { kind: "tracked"; position: number; tracked: Tracked };
-export type BriefingBundleLayoutEntry<Tracked extends TrackedBriefingReference = TrackedBriefingDocument> = BriefingBundleLeaf<Tracked>
-  | { kind: "subgroup"; position: number; name: string; briefings: BriefingBundleMember[]; members: BriefingBundleLeaf<Tracked>[] };
-export type BriefingBundleLeafInput =
+export type BriefingBundleLayoutEntry =
+  | { kind: "briefing"; position: number; briefing: BriefingListEntry; source: BriefingMemberSource | null }
+  | { kind: "subgroup"; position: number; name: string; briefings: BriefingBundleMember[] };
+export type BriefingBundleLayoutInputEntry =
   | { kind: "briefing"; briefing_ref: string }
-  | { kind: "tracked"; project_ref: string; path: string };
-export type BriefingBundleLayoutInputEntry = BriefingBundleLeafInput
-  | { kind: "subgroup"; name: string; briefing_refs: string[] }
-  | { kind: "subgroup"; name: string; members: BriefingBundleLeafInput[] };
+  | { kind: "subgroup"; name: string; briefing_refs: string[] };
 
-export type TrackedBriefingMatch = TrackedBriefingPath & { file_indexes: number[] };
-export type TrackedBriefingProposal = {
+/** A group member whose source path a merge request changes; `file_indexes` index the request's change inventory. */
+export type BriefingGroupMemberMatch = { project_id: string; path: string; file_indexes: number[] };
+export type BriefingGroupRequestProposal = {
   request_id: string;
   request_ref: string;
   title: string;
   project_id: string;
   project_key: string;
-  members: TrackedBriefingMatch[];
+  members: BriefingGroupMemberMatch[];
   files: Array<Pick<RequestChangeFile, "old_path" | "new_path" | "additions" | "deletions"> & { index: number }>;
   depends_on: RequestDependencyProjection[];
 };
-export type TrackedBriefingReviewGroup<Tracked extends TrackedBriefingReference = TrackedBriefingDocument> = {
+/** A member document pinned at a protected commit, as a request review round stores it. */
+export type GroupContextReference = { project_id: string; project_key: string; commit_sha: string | null; path: string };
+export type GroupContextDocument = GroupContextReference & { content: string | null };
+/** The members of one group as a request review round shows them, matched against the request's changes. */
+export type GroupContext<Document extends GroupContextReference = GroupContextDocument> = {
   group_id: string;
   group_key: string;
   name: string;
-  members: TrackedBriefingMatch[];
-  documents: Tracked[];
+  members: BriefingGroupMemberMatch[];
+  documents: Document[];
 };
 
-export type BriefingBundle<Tracked extends TrackedBriefingReference = TrackedBriefingDocument> = {
+export type BriefingBundle = {
   request_origin_json?: string | null;
   request_origin?: import("./request-origin.js").RequestOrigin | null;
   id: string;
@@ -2078,7 +2080,7 @@ export type BriefingBundle<Tracked extends TrackedBriefingReference = TrackedBri
   updated_at: number;
   /** Flattened compatibility projection. `layout` is the canonical ordered representation. */
   members: BriefingBundleMember[];
-  layout: BriefingBundleLayoutEntry<Tracked>[];
+  layout: BriefingBundleLayoutEntry[];
 };
 export type BriefingGroup = {
   request_origin_json?: string | null;
@@ -2093,7 +2095,7 @@ export type BriefingGroup = {
   updates: BriefingBundle[];
   proposal_changes: BriefingGroupProposalChanges[];
   draft_comment_briefing_ids: string[];
-  tracked_proposals: TrackedBriefingProposal[];
+  request_proposals: BriefingGroupRequestProposal[];
   destinations: BriefingGroupDestination[];
   destination_history: Array<{ id: string; logical_artifact_id: string; prior_group_id: string | null;
     resulting_group_id: string; actor_user_id: string; created_at: number }>;
@@ -2162,7 +2164,6 @@ export type BriefingGroupReviewCandidate = {
   proposal_layout: BriefingGroupReviewLayoutEntry[];
   destination_changes: BriefingGroupDestinationChange[];
   items: BriefingGroupReviewItem[];
-  tracked_documents?: TrackedBriefingReference[];
 };
 export type BriefingGroupDisposition = {
   request_origin_json?: string | null;

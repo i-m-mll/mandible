@@ -5,20 +5,17 @@ import { requestOriginJson } from "../request-origin.js";
 import { randomUUID } from "node:crypto";
 
 import type {
-  BriefingBundle, BriefingBundleLayoutEntry, BriefingBundleLeaf,
-  BriefingBundleMember, BriefingListEntry, TrackedBriefingPath, TrackedBriefingReference,
+  BriefingBundle, BriefingBundleLayoutEntry, BriefingBundleMember, BriefingListEntry, BriefingMemberSource,
 } from "../contracts.js";
 import type { Db } from "../db.js";
 import { BRIEFING_HAS_ROUND_SQL, BriefingStoreError, resolveBriefingId } from "./briefings.js";
 import { enforceActivePlacement, placementTargetForBundle, type PlacementOverride } from "./briefing-placement.js";
 import { resolveId } from "../entity-refs.js";
 
-import { resolveProjectRef } from "../ledger/project-registry.js";
 import { withBriefingProjects } from "../ledger/resource-projects.js";
 import { readEntityTags } from "../tags/store.js";
-import { isTrackedBriefingPath, trackedBriefingReader, type TrackedBriefingReader } from "./tracked-briefing-files.js";
 
-export type BriefingBundleViewer = { userId: string; operator: boolean; humanReviewOperator?: boolean; hideTracked?: boolean; retainTrackedReviewRefs?: boolean };
+export type BriefingBundleViewer = { userId: string; operator: boolean; humanReviewOperator?: boolean };
 
 function untypedRef(value: string, prefix: string): string {
   const trimmed = value.trim();
@@ -35,16 +32,14 @@ export function resolveBundleId(db: Db, bundleRef: string): string {
 }
 
 export type BundleMemberRow = {
+  briefing_id: string;
   layout_position: number;
   entry_kind: "briefing" | "subgroup";
   subgroup_name: string | null;
   subgroup_position: number;
-} & (
-  | { briefing_id: string; tracked_project_id: null; tracked_path: null }
-  | { briefing_id: null; tracked_project_id: string; tracked_path: string }
-);
+};
 
-const MEMBER_COLUMNS = "briefing_id, tracked_project_id, tracked_path, layout_position, entry_kind, subgroup_name, subgroup_position";
+const MEMBER_COLUMNS = "briefing_id, layout_position, entry_kind, subgroup_name, subgroup_position";
 
 export function bundleMemberRows(db: Db, bundleId: string): BundleMemberRow[] {
   return db.prepare(`SELECT ${MEMBER_COLUMNS} FROM briefing_bundle_members
@@ -53,84 +48,79 @@ export function bundleMemberRows(db: Db, bundleId: string): BundleMemberRow[] {
 
 export function writeBundleMemberRows(db: Db, bundleId: string, rows: readonly BundleMemberRow[], now: number): void {
   const insert = db.prepare(`INSERT INTO briefing_bundle_members (bundle_id, ${MEMBER_COLUMNS}, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    VALUES (?, ?, ?, ?, ?, ?, ?)`);
   for (const row of rows) {
-    insert.run(bundleId, row.briefing_id, row.tracked_project_id, row.tracked_path,
-      row.layout_position, row.entry_kind, row.subgroup_name, row.subgroup_position, now);
+    insert.run(bundleId, row.briefing_id, row.layout_position, row.entry_kind, row.subgroup_name, row.subgroup_position, now);
   }
 }
 
-type LayoutRow = BundleMemberRow & { briefing: BriefingListEntry | null };
+/** The registered repository source of a member's artifact; a source awaiting reconciliation is none. */
+export const MEMBER_SOURCE_SQL = `LEFT JOIN artifact_source src ON src.artifact_id = b.logical_artifact_id
+      AND src.reconciliation_reason IS NULL AND json_extract(src.source_json, '$.kind') = 'repo'
+    LEFT JOIN ledger_projects src_project ON src_project.id = json_extract(src.source_json, '$.project_id')`;
+export const MEMBER_SOURCE_COLUMNS = `src_project.id AS source_project_id, src_project.project_key AS source_project_key,
+      json_extract(src.source_json, '$.path') AS source_path`;
+
+type SourceColumns = { source_project_id: string | null; source_project_key: string | null; source_path: string | null };
+
+function memberSource({ source_project_id, source_project_key, source_path }: SourceColumns): BriefingMemberSource | null {
+  return source_project_id && source_project_key && source_path
+    ? { project_id: source_project_id, project_key: source_project_key, path: source_path } : null;
+}
+
+type LayoutRow = BundleMemberRow & { briefing: BriefingListEntry; source: BriefingMemberSource | null };
 
 function visibleLayoutRows(db: Db, bundleId: string, viewer: BriefingBundleViewer): LayoutRow[] {
   const rows = db.prepare(
-    `SELECT bm.briefing_id, bm.tracked_project_id, bm.tracked_path,
-            bm.layout_position, bm.entry_kind, bm.subgroup_name, bm.subgroup_position,
+    `SELECT bm.briefing_id, bm.layout_position, bm.entry_kind, bm.subgroup_name, bm.subgroup_position,
             b.id, b.briefing_key, b.logical_artifact_id, b.title, b.description, b.latest_round_id, b.round_count,
-            b.archived_at, b.created_at, b.updated_at
-       FROM briefing_bundle_members bm LEFT JOIN briefings b ON b.id = bm.briefing_id
-      WHERE bm.bundle_id = ? AND ((bm.tracked_project_id IS NOT NULL AND ? = 1) OR
-        (b.id IS NOT NULL AND b.archived_at IS NULL AND ${BRIEFING_HAS_ROUND_SQL} AND (? = 1 OR EXISTS (
+            b.archived_at, b.created_at, b.updated_at, ${MEMBER_SOURCE_COLUMNS}
+       FROM briefing_bundle_members bm JOIN briefings b ON b.id = bm.briefing_id
+       ${MEMBER_SOURCE_SQL}
+      WHERE bm.bundle_id = ? AND b.archived_at IS NULL AND ${BRIEFING_HAS_ROUND_SQL} AND (? = 1 OR EXISTS (
           SELECT 1 FROM briefing_members m WHERE m.briefing_id = b.id AND m.user_id = ?
-        )))) ORDER BY bm.layout_position, bm.subgroup_position`,
-  ).all(bundleId, viewer.operator && !viewer.hideTracked ? 1 : 0, viewer.operator ? 1 : 0, viewer.userId) as Array<BundleMemberRow & Omit<BriefingListEntry, "project_ids" | "tags">>;
-  const tags = readEntityTags(db, "briefing", rows.flatMap((row) => row.briefing_id === null ? [] : [row.briefing_id]));
-  return withBriefingProjects(db, rows).map(({ briefing_id, tracked_project_id, tracked_path,
-    layout_position, entry_kind, subgroup_name, subgroup_position, ...briefing }) => ({
-    layout_position, entry_kind, subgroup_name, subgroup_position,
-    ...(briefing_id === null
-      ? { briefing_id, tracked_project_id: tracked_project_id!, tracked_path: tracked_path!, briefing: null }
-      : { briefing_id, tracked_project_id: null, tracked_path: null, briefing: { ...briefing, tags: tags.get(briefing_id)!.tags } }),
+        )) ORDER BY bm.layout_position, bm.subgroup_position`,
+  ).all(bundleId, viewer.operator ? 1 : 0, viewer.userId) as Array<BundleMemberRow & SourceColumns & Omit<BriefingListEntry, "project_ids" | "tags">>;
+  const tags = readEntityTags(db, "briefing", rows.map((row) => row.briefing_id));
+  return withBriefingProjects(db, rows).map(({ briefing_id, layout_position, entry_kind, subgroup_name, subgroup_position,
+    source_project_id, source_project_key, source_path, ...briefing }) => ({
+    briefing_id, layout_position, entry_kind, subgroup_name, subgroup_position,
+    briefing: { ...briefing, tags: tags.get(briefing_id)!.tags },
+    source: memberSource({ source_project_id, source_project_key, source_path }),
   }));
 }
 
-function projectLayout<Tracked extends TrackedBriefingReference>(rows: readonly LayoutRow[],
-  readTracked: (members: readonly TrackedBriefingPath[]) => Tracked[]): Pick<BriefingBundle<Tracked>, "layout" | "members"> {
-  const layout: BriefingBundleLayoutEntry<Tracked>[] = [];
+function projectLayout(rows: readonly LayoutRow[]): Pick<BriefingBundle, "layout" | "members"> {
+  const layout: BriefingBundleLayoutEntry[] = [];
   const members: BriefingBundleMember[] = [];
-  const tracked = readTracked(rows.flatMap(row => row.briefing === null
-    ? [{ project_id: row.tracked_project_id!, path: row.tracked_path! }] : []));
-  let trackedIndex = 0;
   for (const row of rows) {
-    const position = row.entry_kind === "subgroup" ? row.subgroup_position : row.layout_position;
-    const leaf: BriefingBundleLeaf<Tracked> = row.briefing === null
-      ? { kind: "tracked", position, tracked: tracked[trackedIndex++]! }
-      : { kind: "briefing", position, briefing: row.briefing };
-    if (leaf.kind === "briefing") members.push({ position: members.length, briefing: leaf.briefing });
+    const { briefing, source } = row;
+    members.push({ position: members.length, briefing, source });
     if (row.entry_kind === "briefing") {
-      layout.push(leaf);
+      layout.push({ kind: "briefing", position: row.layout_position, briefing, source });
       continue;
     }
     const prior = layout.at(-1);
     const subgroup = prior?.kind === "subgroup" && prior.position === row.layout_position ? prior
-      : { kind: "subgroup" as const, position: row.layout_position, name: row.subgroup_name!, members: [], briefings: [] };
+      : { kind: "subgroup" as const, position: row.layout_position, name: row.subgroup_name!, briefings: [] };
     if (subgroup !== prior) layout.push(subgroup);
-    subgroup.members.push(leaf);
-    if (leaf.kind === "briefing") subgroup.briefings.push({ position, briefing: leaf.briefing });
+    subgroup.briefings.push({ position: row.subgroup_position, briefing, source });
   }
   return { layout, members };
 }
 
-export function readBriefingBundle(db: Db, bundleRef: string, viewer: BriefingBundleViewer,
-  reader: TrackedBriefingReader = trackedBriefingReader(db)): BriefingBundle {
-  return readBriefingBundleWithTrackedMembers(db, bundleRef, viewer, reader.readAll);
-}
-
-export function readBriefingBundleWithTrackedMembers<Tracked extends TrackedBriefingReference>(
-  db: Db, bundleRef: string, viewer: BriefingBundleViewer, readTracked: (members: readonly TrackedBriefingPath[]) => Tracked[],
-): BriefingBundle<Tracked> {
+export function readBriefingBundle(db: Db, bundleRef: string, viewer: BriefingBundleViewer): BriefingBundle {
   const id = resolveBundleId(db, bundleRef);
   const bundle = db.prepare("SELECT id, name, created_at, updated_at, request_origin_json FROM briefing_bundles WHERE id = ?")
-    .get(id) as Omit<BriefingBundle<Tracked>, "layout" | "members">;
-  return { ...bundle, request_origin: requestOriginFromRow(bundle), ...projectLayout(visibleLayoutRows(db, id, viewer), readTracked) };
+    .get(id) as Omit<BriefingBundle, "layout" | "members">;
+  return { ...bundle, request_origin: requestOriginFromRow(bundle), ...projectLayout(visibleLayoutRows(db, id, viewer)) };
 }
 
 export function listBriefingBundles(db: Db, viewer: BriefingBundleViewer): BriefingBundle[] {
   const bundles = db.prepare("SELECT id, name, created_at, updated_at, request_origin_json FROM briefing_bundles ORDER BY created_at, id")
     .all() as Array<Omit<BriefingBundle, "layout" | "members">>;
-  const reader = trackedBriefingReader(db);
   return bundles.map((bundle) => ({
-    ...bundle, request_origin: requestOriginFromRow(bundle), ...projectLayout(visibleLayoutRows(db, bundle.id, viewer), reader.readAll),
+    ...bundle, request_origin: requestOriginFromRow(bundle), ...projectLayout(visibleLayoutRows(db, bundle.id, viewer)),
   }));
 }
 
@@ -183,8 +173,6 @@ export function deleteEmptyBriefingBundle(db: Db, bundleRef: string): DeletedBri
   });
 }
 
-type ResolvedLeaf = Pick<BundleMemberRow, "briefing_id" | "tracked_project_id" | "tracked_path">;
-
 function layoutInputObject(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new BriefingStoreError("Each layout entry must be an object");
@@ -197,26 +185,9 @@ function requireLayoutFields(entry: Record<string, unknown>, keys: string[]): vo
   if (unexpected) throw new BriefingStoreError(`Layout entry contains unsupported field '${unexpected}'`);
 }
 
-function resolveLeaf(db: Db, input: unknown, viewer: BriefingBundleViewer): ResolvedLeaf {
-  const leaf = layoutInputObject(input);
-  if (leaf.kind === "briefing") {
-    requireLayoutFields(leaf, ["kind", "briefing_ref"]);
-    if (typeof leaf.briefing_ref !== "string" || !leaf.briefing_ref.trim()) {
-      throw new BriefingStoreError("briefing_ref must be nonblank");
-    }
-    return { briefing_id: resolveBriefingId(db, leaf.briefing_ref, viewer), tracked_project_id: null, tracked_path: null };
-  }
-  if (leaf.kind === "tracked") {
-    requireLayoutFields(leaf, ["kind", "project_ref", "path"]);
-    if (!viewer.operator) throw new BriefingStoreError("Tracked layout changes require an operator", 403, "forbidden");
-    if (typeof leaf.project_ref !== "string" || !isTrackedBriefingPath(leaf.path)) {
-      throw new BriefingStoreError("Tracked layout entries require a project_ref and a Git-relative file path");
-    }
-    const project = resolveProjectRef(db, leaf.project_ref);
-    if (!project.ok) throw new BriefingStoreError("Tracked layout project must resolve uniquely");
-    return { briefing_id: null, tracked_project_id: project.project.id, tracked_path: leaf.path };
-  }
-  throw new BriefingStoreError("A bundle leaf must be a Briefing or a tracked path");
+function resolveBriefingRef(db: Db, ref: unknown, viewer: BriefingBundleViewer): string {
+  if (typeof ref !== "string" || !ref.trim()) throw new BriefingStoreError("briefing_ref must be nonblank");
+  return resolveBriefingId(db, ref, viewer);
 }
 
 function resolveLayout(db: Db, layout: unknown, viewer: BriefingBundleViewer): BundleMemberRow[] {
@@ -225,33 +196,32 @@ function resolveLayout(db: Db, layout: unknown, viewer: BriefingBundleViewer): B
   const seen = new Set<string>();
   return layout.flatMap((raw, layout_position) => {
     const entry = layoutInputObject(raw);
-    const subgroup = entry.kind === "subgroup";
     let subgroup_name: string | null = null;
-    let leaves: unknown[] = [entry];
-    if (subgroup) {
-      requireLayoutFields(entry, ["kind", "name", "briefing_refs", "members"]);
+    let refs: unknown[];
+    if (entry.kind === "subgroup") {
+      requireLayoutFields(entry, ["kind", "name", "briefing_refs"]);
       if (typeof entry.name !== "string" || !entry.name.trim()) {
         throw new BriefingStoreError("Layout subgroup name must be nonblank");
       }
       subgroup_name = entry.name.trim();
       if (subgroupNames.has(subgroup_name)) throw new BriefingStoreError("layout must not contain duplicate subgroup blocks");
       subgroupNames.add(subgroup_name);
-      if ((entry.briefing_refs === undefined) === (entry.members === undefined)) {
-        throw new BriefingStoreError("Layout subgroup requires either members or briefing_refs");
+      if (!Array.isArray(entry.briefing_refs) || entry.briefing_refs.length === 0) {
+        throw new BriefingStoreError("Layout subgroup must contain briefing_refs");
       }
-      const inputs = entry.members ?? entry.briefing_refs;
-      if (!Array.isArray(inputs) || inputs.length === 0) throw new BriefingStoreError("Layout subgroup must contain leaves");
-      leaves = entry.members === undefined
-        ? inputs.map(briefing_ref => ({ kind: "briefing", briefing_ref }))
-        : inputs;
+      refs = entry.briefing_refs;
+    } else if (entry.kind === "briefing") {
+      requireLayoutFields(entry, ["kind", "briefing_ref"]);
+      refs = [entry.briefing_ref];
+    } else {
+      throw new BriefingStoreError("A layout entry must be a Briefing or a subgroup");
     }
-    return leaves.map((input, subgroup_position) => {
-      const leaf = resolveLeaf(db, input, viewer);
-      const key = leaf.briefing_id ?? JSON.stringify([leaf.tracked_project_id, leaf.tracked_path]);
-      if (seen.has(key)) throw new BriefingStoreError("layout must not contain duplicate members");
-      seen.add(key);
-      return { ...leaf, layout_position, entry_kind: subgroup ? "subgroup" : "briefing",
-        subgroup_name, subgroup_position } as BundleMemberRow;
+    return refs.map((ref, subgroup_position): BundleMemberRow => {
+      const briefing_id = resolveBriefingRef(db, ref, viewer);
+      if (seen.has(briefing_id)) throw new BriefingStoreError("layout must not contain duplicate members");
+      seen.add(briefing_id);
+      return { briefing_id, layout_position, entry_kind: subgroup_name === null ? "briefing" : "subgroup",
+        subgroup_name, subgroup_position };
     });
   });
 }
@@ -270,16 +240,6 @@ function flatLayout(db: Db, refs: readonly string[], viewer: BriefingBundleViewe
   }
 }
 
-export function trackedBundleMembers(db: Db, bundleId: string): TrackedBriefingPath[] {
-  return bundleMemberRows(db, bundleId).flatMap(row => row.briefing_id === null
-    ? [{ project_id: row.tracked_project_id, path: row.tracked_path }] : []);
-}
-
-export function sameTrackedBundleLayout(db: Db, baseId: string, proposalId: string): boolean {
-  const tracked = (id: string) => bundleMemberRows(db, id).filter(row => row.briefing_id === null);
-  return JSON.stringify(tracked(baseId)) === JSON.stringify(tracked(proposalId));
-}
-
 export function createBriefingBundle(
   db: Db, input: { name: string; briefingRefs: readonly string[]; viewer: BriefingBundleViewer;
     placementOverride?: PlacementOverride }, now = Date.now(),
@@ -290,8 +250,7 @@ export function createBriefingBundle(
   const bundleId = randomUUID();
   db.transaction(() => {
     enforceActivePlacement(db, { operation: "bundle_create", target: { kind: "bundle", id: bundleId },
-      briefingIds: layout.flatMap(row => row.briefing_id === null ? [] : [row.briefing_id]),
-      override: input.placementOverride, now });
+      briefingIds: layout.map(row => row.briefing_id), override: input.placementOverride, now });
     db.prepare("INSERT INTO briefing_bundles (request_origin_json, id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
       .run(requestOriginJson(), bundleId, name, now, now);
     writeBundleMemberRows(db, bundleId, layout, now);
@@ -326,13 +285,9 @@ export function replaceBriefingBundleLayout(
   const changed = db.transaction(() => {
     const previous = bundleMemberRows(db, bundleId);
     if (canonicalJson(previous) === canonicalJson(layout)) return false;
-    if (!viewer.operator && previous.some(row => row.briefing_id === null)) {
-      throw new BriefingStoreError("Tracked layout changes require an operator", 403, "forbidden");
-    }
     const target = placementTargetForBundle(db, bundleId);
     if (target) enforceActivePlacement(db, { operation: "bundle_replace", target,
-      briefingIds: layout.flatMap(row => row.briefing_id === null ? [] : [row.briefing_id]),
-      override: placementOverride, now });
+      briefingIds: layout.map(row => row.briefing_id), override: placementOverride, now });
     db.prepare("DELETE FROM briefing_bundle_members WHERE bundle_id = ?").run(bundleId);
     writeBundleMemberRows(db, bundleId, layout, now);
     db.prepare("UPDATE briefing_bundles SET updated_at = ? WHERE id = ?").run(now, bundleId);

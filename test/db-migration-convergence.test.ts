@@ -417,9 +417,37 @@ describe("v284 conversation tags move to the tag store", () => {
     }
   });
 });
-describe("v286 review rounds gain the overview item owner", () => {
-  it("keeps every existing round and the rows that reference it", () => {
+describe("v286 bundle members are briefings", () => {
+  it("keeps every Briefing member in its place and drops the tracked rows", () => {
     const db = migrateFixtureThrough(285);
+    try {
+      db.prepare("INSERT INTO ledger_projects (id, display_name, created_at, updated_at, project_key) VALUES ('p', 'P', 0, 0, 'p')").run();
+      const briefing = db.prepare("INSERT INTO briefings (id, briefing_key, title, created_at, updated_at) VALUES (?, ?, ?, 0, 0)");
+      for (const id of ["b1", "b2", "b3"]) briefing.run(id, id, id);
+      db.prepare("INSERT INTO briefing_bundles (id, name, created_at, updated_at) VALUES ('bundle', 'Bundle', 0, 0)").run();
+      const member = db.prepare(`INSERT INTO briefing_bundle_members (bundle_id, briefing_id, tracked_project_id, tracked_path,
+        layout_position, entry_kind, subgroup_name, subgroup_position, created_at) VALUES ('bundle', ?, ?, ?, ?, ?, ?, ?, 0)`);
+      member.run("b2", null, null, 0, "briefing", null, 0);
+      member.run(null, "p", "docs/a.md", 1, "briefing", null, 0);
+      member.run("b1", null, null, 2, "subgroup", "S", 0);
+      member.run(null, "p", "docs/b.md", 2, "subgroup", "S", 1);
+      member.run("b3", null, null, 2, "subgroup", "S", 2);
+      migrate(db);
+      expect(db.prepare(`SELECT briefing_id, layout_position, entry_kind, subgroup_name, subgroup_position
+        FROM briefing_bundle_members ORDER BY layout_position, subgroup_position`).all()).toEqual([
+        { briefing_id: "b2", layout_position: 0, entry_kind: "briefing", subgroup_name: null, subgroup_position: 0 },
+        { briefing_id: "b1", layout_position: 2, entry_kind: "subgroup", subgroup_name: "S", subgroup_position: 0 },
+        { briefing_id: "b3", layout_position: 2, entry_kind: "subgroup", subgroup_name: "S", subgroup_position: 2 },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("v287 review rounds gain the overview item owner", () => {
+  it("keeps every existing round and the rows that reference it", () => {
+    const db = migrateFixtureThrough(286);
     try {
       db.prepare("INSERT INTO review_rounds (id, owner_kind, standing_document_key) VALUES ('round-1', 'standing_document', 'doc')").run();
       db.prepare(`INSERT INTO review_document_bindings (id, round_id, position, document_key, source_json)
