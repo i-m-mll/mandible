@@ -3,14 +3,10 @@
  * otherwise its latest round. Every reader of `briefings.latest_round_id` that
  * means "this briefing's text" goes through here.
  */
-import { createHash } from "node:crypto";
-import { artifactCurrentText, readArtifactCurrentTexts, type ArtifactCurrentText } from "../artifact-current-text.js";
+import { artifactCurrentContents, type ArtifactCurrentContent } from "../artifact-current-text.js";
 import type { Db } from "../db.js";
 
-export type BriefingCurrent = {
-  text: ArtifactCurrentText;
-  bytes: Buffer;
-  content_hash: string;
+export type BriefingCurrent = ArtifactCurrentContent & {
   /** The newest round whose version has this text, or null when no round has recorded it. */
   round_id: string | null;
 };
@@ -36,26 +32,13 @@ export function briefingPresentedTexts(db: Db, briefingIds: readonly string[]): 
       artifact_version_id: string | null } | undefined;
     return row ? [row] : [];
   });
-  const currents = new Map<string, ArtifactCurrentText>();
-  for (const row of rows) {
-    const current = row.logical_artifact_id && artifactCurrentText(db, row.logical_artifact_id);
-    if (current) currents.set(row.id, current);
-  }
-  const heads = new Map<string, ArtifactCurrentText[]>();
-  for (const text of currents.values()) {
-    const key = `${text.head.project_id}\0${text.head.commit}`;
-    heads.set(key, [...heads.get(key) ?? [], text]);
-  }
-  const bytes = new Map([...heads.values()].flatMap(texts => [...readArtifactCurrentTexts(db, texts)]));
+  const contents = artifactCurrentContents(db, rows.flatMap(row => row.logical_artifact_id ?? []));
   const presented = new Map<string, BriefingPresentedText>();
   for (const row of rows) {
-    const text = currents.get(row.id);
-    if (text) {
-      const textBytes = bytes.get(text.artifact_id);
-      if (!textBytes) throw new Error(`current text of artifact ${text.artifact_id} is unreadable at ${text.head.commit}`);
-      const content_hash = createHash("sha256").update(textBytes).digest("hex");
-      presented.set(row.id, { kind: "current", current: { text, bytes: textBytes, content_hash,
-        round_id: briefingRoundWithText(db, row.id, content_hash) } });
+    const content = row.logical_artifact_id ? contents.get(row.logical_artifact_id) : undefined;
+    if (content) {
+      presented.set(row.id, { kind: "current", current: { ...content,
+        round_id: briefingRoundWithText(db, row.id, content.content_hash) } });
     } else if (row.round_id && row.artifact_version_id) {
       presented.set(row.id, { kind: "round", round_id: row.round_id, artifact_version_id: row.artifact_version_id });
     }

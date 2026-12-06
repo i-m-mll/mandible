@@ -4,8 +4,7 @@
  * durable references (citations, standing notes) record through
  * `recordArtifactCurrentVersion`.
  */
-import { createHash } from "node:crypto";
-import { artifactCurrentText, newestVersionWithContent, readArtifactTextAt, recordArtifactCurrentVersion, type ShownText,
+import { artifactCurrentContents, artifactCurrentText, newestVersionWithContent, recordArtifactCurrentVersion, type ShownText,
   type RecordCurrentVersionResult } from "./artifact-current-text.js";
 import { projectCanonicalArtifactRecord } from "./artifact-identity.js";
 import { mediaTypeForPath } from "./artifact-media-type.js";
@@ -39,11 +38,9 @@ export function referencedCurrentMaterial(db: Db, resolution: ArtifactIdentityRe
 
 /** The current text of a logical artifact as material, or null when it has none. */
 export function artifactCurrentMaterial(db: Db, logical: ArtifactIdentityRecord): ArtifactCurrentMaterial | null {
-  const text = artifactCurrentText(db, logical.id);
-  if (!text) return null;
-  const bytes = readArtifactTextAt(db, { project_id: text.head.project_id, commit: text.head.commit, path: text.path });
-  if (!bytes) return null;
-  const contentHash = createHash("sha256").update(bytes).digest("hex");
+  const content = artifactCurrentContents(db, [logical.id]).get(logical.id);
+  if (!content) return null;
+  const { text, bytes, content_hash: contentHash } = content;
   const version = newestVersionWithContent(db, logical.id, contentHash);
   const recordedBlob = version ? getArtifactBlob(db, version.blob_id) : null;
   const latest = logical.latest_version_id ? getCanonicalArtifactVersion(db, logical.latest_version_id) : null;

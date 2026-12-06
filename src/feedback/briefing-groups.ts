@@ -2,7 +2,7 @@ import { requestOriginFromRow } from "../ledger/origin-read.js";
 import { mutateBriefing } from "./mutation-history.js";
 import { requestOriginJson } from "../request-origin.js";
 import { createHash, randomUUID } from "node:crypto";
-import { readCurrentTextBytes } from "../artifact-current-text.js";
+import { briefingPresentedText, briefingPresentedTexts } from "./briefing-current-text.js";
 
 import { canonicalJson } from "../canonical-json.js";
 import type {
@@ -25,7 +25,7 @@ import { readBriefingBundle, resolveBundleId, type BriefingBundleViewer } from "
 import { briefingIdsForBundles, enforceActivePlacement, type PlacementOverride } from "./briefing-placement.js";
 import { resolveId } from "../entity-refs.js";
 import { briefingGroupRequestProposals } from "./briefing-group-context.js";
-import { currentTextComparison } from "./briefing-review-document.js";
+import { gitFileComparison } from "./briefing-review-document.js";
 import type { ReviewDocumentReference } from "./review-types.js";
 import { reviewRoundsWithUnsentAnnotations } from "./review-store.js";
 
@@ -124,12 +124,14 @@ function briefingDocumentKey(row: ReviewSnapshotRow): string {
  * round stands for it only while the two agree.
  */
 function withCurrentTexts(db: Db, rows: readonly ReviewSnapshotRow[]): ReviewSnapshotRow[] {
-  const current = readCurrentTextBytes(db, rows.flatMap(row => row.artifact_id ?? []));
+  const presented = briefingPresentedTexts(db, rows.map(row => row.briefing_id));
+  const roundVersion = db.prepare("SELECT artifact_version_id FROM briefing_rounds WHERE id = ?");
   return rows.map(row => {
-    const bytes = row.artifact_id === null ? undefined : current.get(row.artifact_id);
-    if (!bytes) return row;
-    const content_hash = createHash("sha256").update(bytes).digest("hex");
-    return content_hash === row.content_hash ? row : { ...row, content_hash, artifact_version_id: null };
+    const text = presented.get(row.briefing_id);
+    if (text?.kind !== "current" || text.current.content_hash === row.content_hash) return row;
+    const { content_hash, round_id } = text.current;
+    const recorded = round_id ? roundVersion.get(round_id) as { artifact_version_id: string } : null;
+    return { ...row, content_hash, artifact_version_id: recorded?.artifact_version_id ?? null };
   });
 }
 
@@ -549,8 +551,7 @@ function readBriefingGroupHistory(
     }
     const manifest = parseJsonObject(row.manifest_json);
     if (manifest.schema !== "mandible-briefing-group-human-review@1"
-        && manifest.schema !== "mandible-briefing-group-human-review@2"
-        && manifest.schema !== "mandible-briefing-group-human-review@3") {
+        && manifest.schema !== "mandible-briefing-group-human-review@2") {
       throw new BriefingStoreError("Stored human-review manifest has an unsupported schema", 500,
         "briefing_review_receipt_corrupt");
     }
@@ -1037,17 +1038,16 @@ export function resolveGroupDisplayComparisonBase(
     .get(input.artifactVersionId) as { artifact_id: string } | undefined;
   if (!artifact) throw new BriefingStoreError("Selected Briefing artifact version is missing", 409,
     "briefing_display_artifact_missing");
-  const base = db.prepare(`SELECT r.artifact_version_id
-    FROM briefing_bundle_members bm
+  const base = db.prepare(`SELECT bm.briefing_id FROM briefing_bundle_members bm
     JOIN briefings b ON b.id = bm.briefing_id
-    JOIN briefing_rounds r ON r.id = b.latest_round_id
-    JOIN artifact_version av ON av.id = r.artifact_version_id
-    WHERE bm.bundle_id = ? AND av.artifact_id = ?
+    WHERE bm.bundle_id = ? AND b.logical_artifact_id = ?
     ORDER BY bm.layout_position, bm.subgroup_position LIMIT 1`)
-    .get(group.current_bundle_id, artifact.artifact_id) as { artifact_version_id: string } | undefined;
-  if (!base) return null;
-  return currentTextComparison(db, artifact.artifact_id)
-    ?? { kind: "artifact_version", artifact_version_id: base.artifact_version_id };
+    .get(group.current_bundle_id, artifact.artifact_id) as { briefing_id: string } | undefined;
+  const presented = base && briefingPresentedText(db, base.briefing_id);
+  if (!presented) return null;
+  if (presented.kind === "round") return { kind: "artifact_version", artifact_version_id: presented.artifact_version_id };
+  const { text } = presented.current;
+  return gitFileComparison(db, { project_id: text.head.project_id, path: text.path }, text.head.commit);
 }
 
 export function listBriefingGroups(db: Db, viewer: BriefingBundleViewer): BriefingGroup[] {

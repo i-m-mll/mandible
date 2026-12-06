@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { commitArtifactSourceMove, getArtifactCurrentSource, planArtifactSourceMove, sourceKey,
   type ArtifactLifecycleErrorCode } from "./artifact-source.js";
-import { CommittedSourceUnavailableError, readCommittedReviewFiles, readCommittedReviewPath, retainReviewCommit } from "./artifact-commit-source.js";
+import { CommittedSourceUnavailableError, readCommittedReviewFiles, readCommittedReviewPath } from "./artifact-commit-source.js";
 import { decodeArtifactUtf8 } from "./artifact-content.js";
 import type { CanonicalArtifactVersionRecord } from "./contracts.js";
 import type { Db } from "./db.js";
@@ -70,13 +70,16 @@ function repoSource(db: Db, artifactId: string): { project_id: string; path: str
     ? { project_id: state.source.project_id, path: state.source.path } : null;
 }
 
+function currentTextAt(head: ProtectedHead, artifactId: string, path: string): ArtifactCurrentText | null {
+  const blob = regularBlob(head.root, head.commit, path);
+  return blob ? { artifact_id: artifactId, path, blob, head } : null;
+}
+
 /** The artifact's current text, or null when its registered source is not a regular file at the protected head. */
 export function artifactCurrentText(db: Db, artifactId: string): ArtifactCurrentText | null {
   const source = repoSource(db, artifactId);
   const head = source && protectedHead(db, source.project_id);
-  if (!source || !head) return null;
-  const blob = regularBlob(head.root, head.commit, source.path);
-  return blob ? { artifact_id: artifactId, path: source.path, blob, head } : null;
+  return source && head ? currentTextAt(head, artifactId, source.path) : null;
 }
 
 /** The bytes of a repository file at a named commit, or null when the path is not a regular file there. */
@@ -84,17 +87,36 @@ export function readArtifactTextAt(db: Db, at: { project_id: string; commit: str
   return readCommittedReviewPath(db, { project: at.project_id, commit: at.commit, path: at.path }).bytes;
 }
 
-/** The bytes of several current texts of one project at one head, keyed by artifact id. */
-export function readArtifactCurrentTexts(db: Db, texts: readonly ArtifactCurrentText[]): Map<string, Buffer> {
-  if (texts.length === 0) return new Map();
-  const [{ head: { project_id, commit } }] = texts;
-  if (texts.some(text => text.head.project_id !== project_id || text.head.commit !== commit)) {
-    throw new Error("A batch of current texts must share one project and one head");
+export type ArtifactCurrentContent = { text: ArtifactCurrentText; bytes: Buffer; content_hash: string };
+
+/**
+ * The current texts of several artifacts with their bytes, resolving each
+ * project's protected head once and reading each head's files in one batch.
+ * Artifacts without a current text are absent.
+ */
+export function artifactCurrentContents(db: Db, artifactIds: Iterable<string>): Map<string, ArtifactCurrentContent> {
+  const heads = new Map<string, ProtectedHead | null>();
+  const texts = new Map<string, ArtifactCurrentText[]>();
+  for (const artifactId of new Set(artifactIds)) {
+    const source = repoSource(db, artifactId);
+    if (!source) continue;
+    if (!heads.has(source.project_id)) heads.set(source.project_id, protectedHead(db, source.project_id));
+    const head = heads.get(source.project_id);
+    const text = head && currentTextAt(head, artifactId, source.path);
+    if (text) texts.set(source.project_id, [...texts.get(source.project_id) ?? [], text]);
   }
-  const files = readCommittedReviewFiles(db, { project: project_id, commit, paths: [...new Set(texts.map(text => text.path))],
-    maxFileBytes: Number.MAX_SAFE_INTEGER });
-  const bytes = new Map(files.map(file => [file.path, file.bytes]));
-  return new Map(texts.flatMap(text => bytes.has(text.path) ? [[text.artifact_id, bytes.get(text.path)!] as const] : []));
+  const contents = new Map<string, ArtifactCurrentContent>();
+  for (const [projectId, projectTexts] of texts) {
+    const files = readCommittedReviewFiles(db, { project: projectId, commit: projectTexts[0].head.commit,
+      paths: [...new Set(projectTexts.map(text => text.path))], maxFileBytes: Number.MAX_SAFE_INTEGER });
+    const bytes = new Map(files.map(file => [file.path, file.bytes]));
+    for (const text of projectTexts) {
+      const textBytes = bytes.get(text.path);
+      if (!textBytes) throw new Error(`current text of artifact ${text.artifact_id} is unreadable at ${text.head.commit}`);
+      contents.set(text.artifact_id, { text, bytes: textBytes, content_hash: createHash("sha256").update(textBytes).digest("hex") });
+    }
+  }
+  return contents;
 }
 
 function isAncestor(root: string, ancestor: string, descendant: string): boolean {
@@ -202,29 +224,4 @@ export function readPinnedRepositoryFiles<Reference extends { project_id: string
   }
   return references.map(reference => ({ ...reference,
     content: reference.commit_sha ? content.get(key(reference.project_id, reference.commit_sha))?.get(reference.path) ?? null : null }));
-}
-
-/** Keep each pinned protected head reachable after its branch moves on. */
-export function retainPinnedHeads(heads: Iterable<ProtectedHead>): void {
-  for (const head of heads) retainReviewCommit(head.root, head.commit);
-}
-
-/** The current-text bytes of several artifacts, with one head resolution and one read per project. */
-export function readCurrentTextBytes(db: Db, artifactIds: Iterable<string>): Map<string, Buffer> {
-  const byProject = new Map<string, Array<{ artifact_id: string; path: string }>>();
-  for (const artifactId of new Set(artifactIds)) {
-    const source = repoSource(db, artifactId);
-    if (!source) continue;
-    byProject.set(source.project_id, [...byProject.get(source.project_id) ?? [], { artifact_id: artifactId, path: source.path }]);
-  }
-  const result = new Map<string, Buffer>();
-  for (const [projectId, sources] of byProject) {
-    const head = protectedHead(db, projectId);
-    if (!head) continue;
-    const files = readCommittedReviewFiles(db, { project: projectId, commit: head.commit,
-      paths: [...new Set(sources.map(source => source.path))], maxFileBytes: Number.MAX_SAFE_INTEGER });
-    const bytes = new Map(files.map(file => [file.path, file.bytes]));
-    for (const { artifact_id, path } of sources) if (bytes.has(path)) result.set(artifact_id, bytes.get(path)!);
-  }
-  return result;
 }

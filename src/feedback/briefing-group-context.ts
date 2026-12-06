@@ -4,7 +4,8 @@
  * file, and a request's review shows the groups it touches at one protected
  * commit per project.
  */
-import { protectedHead, readPinnedRepositoryFiles, retainPinnedHeads, type ProtectedHead } from "../artifact-current-text.js";
+import { retainReviewCommit } from "../artifact-commit-source.js";
+import { protectedHead, readPinnedRepositoryFiles, type ProtectedHead } from "../artifact-current-text.js";
 import type { BriefingGroupMemberMatch, BriefingGroupRequestProposal, GroupContext, GroupContextReference } from "../contracts.js";
 import type { Db } from "../db.js";
 import { shortRef } from "../entity-refs.js";
@@ -129,7 +130,10 @@ export function requestGroupContext(db: Db, request: RequestInventory) {
     return members.length ? [{ ...group, members, documents: paths.map(({ project_id, project_key, path }) =>
       ({ project_id, project_key, commit_sha: head(project_id)?.commit ?? null, path })) }] : [];
   });
-  return { references, retain: () => retainPinnedHeads([...heads.values()].flatMap(pinned => pinned ? [pinned] : [])) };
+  const retain = () => {
+    for (const pinned of heads.values()) if (pinned) retainReviewCommit(pinned.root, pinned.commit);
+  };
+  return { references, retain };
 }
 
 export function readGroupContext(db: Db, references: readonly GroupContext<GroupContextReference>[]): GroupContext[] {
