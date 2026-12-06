@@ -297,6 +297,7 @@
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--cwd"],"values": [{"kind": "argument","name": "path","value": {"type": "string"}}]}]}},
           {"kind":"repeat","min":0,"item":{"kind":"choice","items":[{"kind":"option","names":["--closes-issue","--close-issue"],"values":[{"kind":"argument","name":"id","value":{"type":"string"}}]},{"kind":"option","names":["--keeps-open"],"values":[{"kind":"argument","name":"id=what-remains","value":{"type":"string"}}]}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--approval"],"values": []}},
+          {"kind": "optional","item": {"kind": "option","names": ["--narrative"],"values": [{"kind": "argument","name": "file","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}}
         ]
       }

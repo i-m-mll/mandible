@@ -1,12 +1,15 @@
 import { createPortal } from 'react-dom';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { RequestChangeReport, DiffFilePair } from '../../../src/contracts';
 import {
   narrativeHunks, requestNarrativeChanges, resolveNarrativeChange,
   type NarrativeHunk, type NarrativeReference,
 } from '../../../src/feedback/request-narrative';
 import { getRequestDiffFile, type RequestReviewProjection } from '../api';
-import { ChangeList } from '../components/ChangeList';
+import { ChangeFilePanel, ChangeList } from '../components/ChangeList';
+import { Icon } from '../components/icons/Icon';
+import { appTip } from '../components/shared/AppHoverTips';
+import { usePersistedViewState } from '../hooks/usePersistedViewState';
 import { DocumentCommentSurface, type DocumentCommentSelection } from '../components/shared/DocumentComments';
 import type { MarkdownDirective, MarkdownDirectiveRenderer, MarkdownDocumentHandle, MarkdownSelection } from '../components/MarkdownDocument';
 import { RequestReviewMarkdown, RequestReviewTextFile, requestReviewDocumentThreads, requestReviewMarkdownMarks, type RequestReviewBinding, type RequestReviewState } from './RequestReview';
@@ -19,6 +22,8 @@ type Embed = { kind: 'change'; reference: NarrativeReference } | { kind: 'questi
 type FileReview = { pair: TextPair; hunks: NarrativeHunk[] };
 const sectionView = { wholeFile: true, mode: 'unified', wrap: true } as const;
 const noFiles: RequestChangeReport['files'] = [];
+const foldState = (value: unknown): Record<string, boolean> => value && typeof value === 'object'
+  ? Object.fromEntries(Object.entries(value).filter(([, expanded]) => typeof expanded === 'boolean')) : {};
 
 export function RequestReviewNarrative({ id, review, onFile }: {
   id: string;
@@ -76,22 +81,28 @@ export function RequestReviewNarrative({ id, review, onFile }: {
   const covered = new Set<NarrativeHunk>();
   for (const reference of references) {
     const entry = loaded.get(reference.index);
-    const hunk = entry && resolveNarrativeChange(entry.pair.after.contents, reference.quote, entry.hunks);
-    if (hunk) {
-      matched.set(reference, hunk);
-      covered.add(hunk);
+    const resolution = entry && resolveNarrativeChange(entry.pair.after.contents, reference.quote, entry.hunks);
+    if (resolution?.kind === 'hunks') {
+      matched.set(reference, resolution.section);
+      for (const hunk of resolution.hunks) covered.add(hunk);
     }
   }
+  const [folds, setFolds] = usePersistedViewState(`mandible:narrative-folds:${id}`, foldState, {});
+  const panel = (key: string, index: number, children: ReactNode) => <ChangeFilePanel file={files[index]}
+    className="request-review__narrative-change" expanded={folds[key] ?? true}
+    onExpandedChange={expanded => setFolds(current => ({ ...current, [key]: expanded }))}
+    trailingActions={openInFileOrder(index)}>{children}</ChangeFilePanel>;
   const remainingFiles = files.flatMap((file, index) => loaded.get(index) || indices.includes(index) && !loaded.has(index)
     ? [] : [{ file, index }]);
-  const fileReference = (index: number, label: string) => {
+  function openInFileOrder(index: number) {
     const file = files[index];
-    return <a href={requestReviewHref(id, 'diff', { oldPath: file.old_path, newPath: file.new_path })} onClick={event => {
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      onFile(index);
-    }}>{label}</a>;
-  };
+    return <a className="change-list__control" href={requestReviewHref(id, 'diff', { oldPath: file.old_path, newPath: file.new_path })}
+      aria-label="Open in file order" {...appTip('Open in file order')} onClick={event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        onFile(index);
+      }}><Icon name="openLink" /></a>;
+  }
   const change = (entry: FileReview, index: number, hunk: NarrativeHunk) =>
     <RequestReviewTextFile review={review} pair={entry.pair} index={index} view={sectionView} section={hunk} />;
 
@@ -105,10 +116,8 @@ export function RequestReviewNarrative({ id, review, onFile }: {
         const { reference } = embed;
         const entry = loaded.get(reference.index);
         const hunk = matched.get(reference);
-        return createPortal(<section className="request-review__narrative-change" aria-label={reference.path}>
-          {fileReference(reference.index, reference.path)}
-          {entry && hunk && change(entry, reference.index, hunk)}
-        </section>, element);
+        return createPortal(panel(`change:${reference.start}`, reference.index,
+          entry && hunk && change(entry, reference.index, hunk)), element);
       }
       if (embed?.kind === 'question') {
         return createPortal(<NarrativeQuestion question={embed.question} review={review} source={source} binding={binding} />, element);
@@ -117,14 +126,11 @@ export function RequestReviewNarrative({ id, review, onFile }: {
     })}
     {[...loaded].sort(([a], [b]) => a - b).map(([index, entry]) => {
       const remaining = entry?.hunks.filter(hunk => !covered.has(hunk));
-      return entry && remaining?.length ? (
-        <section key={index} className="request-review__narrative-change" aria-label={entry.pair.after.name}>
-          {fileReference(index, files[index].new_path ?? files[index].old_path ?? entry.pair.after.name)}
-          {remaining.map(hunk => <div key={hunk.before.start + ':' + hunk.after.start}>
-            {change(entry, index, hunk)}
-          </div>)}
-        </section>
-      ) : null;
+      return entry && remaining?.length ? <Fragment key={index}>
+        {panel(`remaining:${index}`, index, remaining.map(hunk => <div key={hunk.before.start + ':' + hunk.after.start}>
+          {change(entry, index, hunk)}
+        </div>))}
+      </Fragment> : null;
     })}
     {remainingFiles.length > 0 && <ChangeList
       files={remainingFiles.map(({ file }) => file)} scope={`request:${id}:narrative`} revision={report?.comparison.head_sha}

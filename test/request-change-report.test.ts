@@ -425,7 +425,31 @@ describe("request change reports", () => {
     }
   });
 
-  // Issue 8ae6b5f — a dirty policy's note says where uncommitted work went.
+  it("names a narrative change directive that shows no change, at check and at submission", async () => {
+    const { db, queue, router, token, project, submit } = authenticatedRoute();
+    try {
+      const unchanged = ':::change{path="src/app.ts"}\nexport const value = 1;\n:::';
+      const narrative = (quote: string) => `Why.\n\n${quote}\n`;
+      const problem = 'Narrative line 3, :::change{path="src/app.ts"}: its quote covers no changed line.';
+      const check = await router.invoke({ method: "POST", url: "/api/requests/check", credential: token, transport: "http", body: {
+        repo: project.project.project_key, base_branch: "main", head_branch: "feature/report", cwd: repo, narrative: narrative(unchanged),
+      } });
+      expect(check.status, JSON.stringify(check.body)).toBe(200);
+      expect(check.body).toMatchObject({ narrative_problems: [problem] });
+      const refused = await submit({ ...MERGE_CHANGE_MESSAGE, narrative: narrative(unchanged) });
+      expect(refused.status).toBe(400);
+      expect(refused.body).toMatchObject({ code: "narrative_change_unresolved", narrative_problems: [problem] });
+      expect((await queue.listActive())).toHaveLength(0);
+      const accepted = await submit({ ...MERGE_CHANGE_MESSAGE,
+        narrative: narrative(':::change{path="src/app.ts"}\nexport const next = 2;\n:::') });
+      expect(accepted.status, JSON.stringify(accepted.body)).toBe(201);
+    } finally {
+      (await queue.dispose());
+      db.close();
+    }
+  });
+
+
   it("stores a protected-root stash action on the request and reads it back", async () => {
     const { db, queue, router, token, submit } = authenticatedRoute();
     try {

@@ -18,6 +18,8 @@ import {
   type DocumentCommentThread,
 } from '../components/shared/DocumentComments';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
+import { DocumentChangeStepper } from '../components/shared/DocumentChangeActions';
+import { SegmentedControl } from '../components/shared/SegmentedControl';
 import { ContextualAction } from '../components/shared/ContextualAction';
 import { appTip } from '../components/shared/AppHoverTips';
 import type { SignedActions } from '../components/shared/SignedAction';
@@ -48,11 +50,7 @@ export function useRequestReview(id: string, status: string, updatedAt: unknown,
   const comments = useDocumentComments(id);
   const [showSource, setShowSource] = useState(false);
   const [showChanges, setShowChanges] = useState(true);
-  const [fileChangePosition, setFileChangePosition] = useState<MarkdownChangePosition>({ index: 0, total: 0 });
   const fileDocument = useRef<MarkdownDocumentHandle>(null);
-  const reportFileChangePosition = useCallback((next: MarkdownChangePosition) => {
-    setFileChangePosition(current => current.index === next.index && current.total === next.total ? current : next);
-  }, []);
   const request = useRef<AbortController>(undefined);
   const refresh = useCallback(async () => {
     request.current?.abort();
@@ -230,7 +228,7 @@ export function useRequestReview(id: string, status: string, updatedAt: unknown,
     comparison: comparison?.target === target ? comparison?.report : undefined, comparisonError,
     openReject, returnToRequester, freeze, busy, error, answerQuestion, commentOn,
     activeDraft, activeFile, activateFile, clearActiveFile,
-    showSource, setShowSource, showChanges, setShowChanges, fileChangePosition, fileDocument, reportFileChangePosition,
+    showSource, setShowSource, showChanges, setShowChanges, fileDocument,
     clearSelection: () => comments.select(null),
     rejecting, text, setText, submitReject,
     closeReject: () => { if (!busy) { setRejecting(false); setError(null); } },
@@ -334,22 +332,25 @@ export function RequestReviewMarkdown({
       quote: selected.quote,
     }, body).then(() => setSelected(null)) : undefined,
   } : null;
+  const [position, setPosition] = useState<MarkdownChangePosition>({ index: 0, total: 0 });
   const threads = requestReviewDocumentThreads(review, binding, span).filter(thread => !embedded.some(item =>
     thread.range && thread.range.start >= item.start && thread.range.end <= item.end));
   const contents = <MarkdownDocument value={draft?.source ?? value} comparison={review.showChanges ? comparison : undefined}
     operatorComparison={review.showChanges ? operatorComparison ?? (draft ? value : undefined) : undefined}
-    showSource={review.showSource} changeNavigation={changeNavigation}
-    onChangePosition={headerControls ? review.reportFileChangePosition : undefined}
+    showSource={review.showSource} onChangePosition={changeNavigation ? setPosition : undefined}
     comparisonLayout={wholeFile ? 'full-document' : undefined} readOnly={!draft?.writable} ariaLabel={label}
     directives={directives} previewPolicy={previewPolicy} documentRef={document}
     decorations={draft ? undefined : requestReviewMarkdownMarks(review, binding, span)} onChange={draft?.change}
     onDecorationClick={review.comments.select} onSelectionChange={setSelected} />;
-  return <div ref={container}>{binding ? <DocumentCommentSurface controller={review.comments} selection={selection}
+  return <div ref={container}>{changeNavigation && <ChangeFileHeaderActions>
+    <DocumentChangeStepper position={position} onStep={direction => document.current?.moveChange(direction)} />
+  </ChangeFileHeaderActions>}{binding ? <DocumentCommentSurface controller={review.comments} selection={selection}
     threads={draft ? [] : threads} documentRef={document} drawer={false} readingMeasure={readingMeasure}
     navigationKey={`request.${binding.id}.${span?.start ?? 0}`}>{contents}</DocumentCommentSurface> : contents}</div>;
 }
 
 type MarkdownSide = 'before' | 'after';
+const markdownSides = [{ value: 'before', label: 'Before' }, { value: 'after', label: 'After' }] as const;
 
 function RequestReviewMarkdownChange({ review, pair, index, wholeFile, onEdit, draft, headerControls, side, onSideChange }: {
   review: RequestReviewState;
@@ -368,10 +369,8 @@ function RequestReviewMarkdownChange({ review, pair, index, wholeFile, onEdit, d
   const binding = review.readOnly ? undefined : review.data?.round.bindings.find(item => item.source.kind === 'request_file'
     && item.source.file_index === index && item.source.side === active);
   return <>
-    {!draft && <div role="group" aria-label="Markdown side" className="request-review__side">
-      {(['before', 'after'] as const).map(which => <button key={which} type="button" aria-pressed={active === which}
-        onClick={() => { onSideChange(which); review.setNavigation(null); }}>{which === 'before' ? 'Before' : 'After'}</button>)}
-    </div>}
+    {!draft && <SegmentedControl label="Markdown side" options={markdownSides} value={active}
+      onChange={which => { onSideChange(which); review.setNavigation(null); }} />}
     <RequestReviewMarkdown key={active} review={review} binding={binding} value={pair[active].contents} onEdit={active === 'after' ? onEdit : undefined}
       comparison={active === 'after' ? pair.before.contents : undefined}
       operatorComparison={active === 'after' ? pair.operator_baseline : undefined} headerControls={headerControls}
@@ -556,9 +555,6 @@ export function RequestReviewTextFile({ review, pair, index, view, section, head
   const fileDraft = !review.readOnly ? review.drafts.forFile(index, pair) : null;
   const path = fileDraft?.path;
   useLayoutEffect(() => {
-    if (headerControls && !markdown) review.reportFileChangePosition({ index: 0, total: 0 });
-  }, [headerControls, markdown, review.reportFileChangePosition]);
-  useLayoutEffect(() => {
     if (!headerControls || !path) return;
     review.activateFile(path, markdown ? 'markdown' : 'lines');
     return () => review.clearActiveFile(path);
@@ -579,7 +575,7 @@ export function RequestReviewTextFile({ review, pair, index, view, section, head
   const pinned = markdown
     ? section ? <RequestReviewMarkdown review={review} binding={binding} value={shown.after.contents}
       comparison={shown.before.contents} label={pair.after.name}
-      span={section.after} wholeFile changeNavigation onEdit={openTextEdit} draft={editing} />
+      span={section.after} wholeFile onEdit={openTextEdit} draft={editing} />
       : <RequestReviewMarkdownChange review={review} pair={pair} index={index} wholeFile={view.wholeFile} onEdit={openTextEdit}
         headerControls={headerControls} draft={editing} side={side} onSideChange={setSide} />
     : review.readOnly ? view.defaultContent
