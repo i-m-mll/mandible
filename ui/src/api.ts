@@ -57,6 +57,7 @@ import { feedbackCollectionIdentity, type FeedbackCollection } from './views/fee
 import type {
   ApiList,
   ListEnvelopeKey,
+  ArtifactHistoryCurrent,
   ArtifactLinkRecord as ContractArtifactLinkRecord,
   ArtifactRecord as ContractArtifactRecord,
   ArtifactIdentityResolution as ContractArtifactResolveResult,
@@ -2631,6 +2632,8 @@ export type ArtifactSeriesSummary = ContractArtifactSeriesSummary;
 
 export type ArtifactVersionRecord = ContractArtifactVersionRecord;
 
+export type { ArtifactHistoryCurrent };
+
 export type ArtifactDraftRecord = ContractArtifactDraftRecord;
 
 export type ArtifactDraftPublishResult = ContractArtifactDraftPublishResult;
@@ -2639,6 +2642,7 @@ type ArtifactVersionHistory = {
   series: ArtifactSeriesRecord & TaggedDetail;
   versions: ArtifactVersionRecord[];
   links: ArtifactLinkRecord[];
+  current: ArtifactHistoryCurrent | null;
 };
 
 export type ArtifactContentResult = {
@@ -2827,8 +2831,10 @@ function artifactNotePayload(action: ArtifactNoteAction) {
   return action.kind === 'add' ? { kind: action.kind, ...action.range, body: action.body } : action;
 }
 
-export async function postArtifactStandingNote(ref: string, action: ArtifactNoteAction): Promise<void> {
-  await apiPost(`/api/artifacts/${encodeURIComponent(ref)}/notes`, artifactNotePayload(action));
+/** `shown` is the current text the note was written on, when `ref` is a logical artifact presenting it. */
+export async function postArtifactStandingNote(ref: string, action: ArtifactNoteAction,
+  shown?: { commit: string; blob: string }): Promise<void> {
+  await apiPost(`/api/artifacts/${encodeURIComponent(ref)}/notes`, { ...artifactNotePayload(action), ...shown });
 }
 
 export async function postArtifactDraftStandingNote(ref: string, action: ArtifactNoteAction, expected_source?: string): Promise<ArtifactDraftRecord> {

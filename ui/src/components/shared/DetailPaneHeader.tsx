@@ -71,6 +71,11 @@ export type DetailPaneHeaderVersions = {
    * Follow latest while pinned.
    */
   follow?: { following: boolean; onFollow(): void };
+  /**
+   * The text the entity presents now. `item` names the version that holds it, which the list marks; without one the
+   * list leads with an unnumbered Current entry whose value is `id`.
+   */
+  current?: { item: string } | { id: string };
 };
 
 /**
@@ -202,7 +207,7 @@ function EntityHeader({
           <span id={titleId}>{title}</span>
         </FadeText>
         {state && <StatePill state={state} />}
-        {versions && versions.items.length > 0 && <VersionSelector versions={versions} />}
+        {versions && (versions.items.length > 0 || versions.current) && <VersionSelector versions={versions} />}
         <EntityMenu identity={identity} versions={versions} menu={menu} registered={frameHeader && presentation === 'main'} />
       </div>
       <PaneRowActions actions={actions} actionsLabel={actionsLabel} />
@@ -250,19 +255,25 @@ function StateMenu({ state, commands }: { state: DetailPaneHeaderState; commands
 /** The compact version selector: `v{n}/{latest}` on the trigger, newest first in the list. */
 function VersionSelector({ versions }: { versions: DetailPaneHeaderVersions }): JSX.Element {
   const ordered = [...versions.items].sort((left, right) => right.number - left.number);
-  const latest = ordered[0]!.number;
+  const latest = ordered[0]?.number;
   const selected = ordered.find(version => version.id === versions.selected);
+  const current = versions.current;
+  const currentEntry = current && 'id' in current ? current.id : null;
+  const currentItem = current && 'item' in current ? current.item : null;
   return (
     <div className="detail-pane-header__selector" role="group" aria-label={versions.label}>
       <ChoiceDropdown label={versions.label} prompt={versions.label} placement="bottom-end" value={versions.selected}
         hint={versions.follow && (versions.follow.following ? 'Following latest' : 'Pinned')}
-        triggerText={selected ? `v${selected.number}/${latest}` : undefined}
-        choices={ordered.map(version => ({
-          value: version.id,
-          label: `v${version.number}${version.label ? ` · ${version.label}` : ''}`,
-          state: version.state && <StatusIndicator entry={version.state} display="icon" />,
-          copy: { value: typedRef(version.ref), label: `Copy ${typedRef(version.ref)}` },
-        }))}
+        triggerText={selected ? `v${selected.number}/${latest}` : versions.selected === currentEntry ? 'Current' : undefined}
+        choices={[
+          ...(currentEntry === null ? [] : [{ value: currentEntry, label: 'Current' }]),
+          ...ordered.map(version => ({
+            value: version.id,
+            label: `v${version.number}${version.label ? ` · ${version.label}` : ''}${version.id === currentItem ? ' · Current' : ''}`,
+            state: version.state && <StatusIndicator entry={version.state} display="icon" />,
+            copy: { value: typedRef(version.ref), label: `Copy ${typedRef(version.ref)}` },
+          })),
+        ]}
         onChange={versions.onSelect} />
     </div>
   );

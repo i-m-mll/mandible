@@ -1,7 +1,8 @@
 import path from "node:path";
 import { getUserById } from "../users/store.js";
 import { appendStandingNote, mutateStandingNote, parseStandingNoteMutation, parseStandingNoteRange } from "../feedback/standing-notes.js";
-import { artifactStandingNoteRecords, artifactStandingNoteSource, readArtifactStandingNotes, resolveStandingArtifactVersion } from "../feedback/artifact-standing-notes.js";
+import { artifactStandingNoteSource, readArtifactStandingNotes, resolveStandingArtifact, standingArtifactNoteRecords,
+  standingArtifactNoteTarget, standingNoteVersion } from "../feedback/artifact-standing-notes.js";
 import { ArtifactAttachmentError } from "../artifact-attachment.js";
 import type { LedgerReader } from "../ledger-reads/index.js";
 import { broadcast } from "../sse.js";
@@ -18,7 +19,9 @@ import { scanRepoArtifacts, type RepoArtifactRoot } from "../repo-artifact-scann
 import type { RequestLike, ResponseLike, RouteRegistrar } from "../server.js";
 import {
   checkArtifactMaterialization, decodeArtifactUtf8, diffArtifacts, getArtifactContentAsync, readArtifactBytesFullAsync,
+  resolveArtifactMaterial,
 } from "../artifact-content.js";
+import { currentArtifactRecord, referencedCurrentMaterial, unpinnedLogicalArtifact } from "../artifact-current-surface.js";
 import { openArtifactExternally } from "../artifact-open.js";
 import { globalCapabilityRoute } from "../permissions/routes.js";
 import {
@@ -116,6 +119,15 @@ function queryBoolean(req: RequestLike, key: string): boolean | undefined {
 function resolveArtifactRouteRecord(id: string) {
   const db = getDb();
   return getArtifact(db, id) ?? resolvedArtifactRecord(resolveArtifactIdentity(db, id, "surface"));
+}
+
+/** The record a reference presents: a logical reference's current text when it has one. */
+function presentedArtifactRecord(id: string) {
+  const db = getDb();
+  const presented = referencedCurrentMaterial(db, resolveArtifactIdentity(db, id, "surface"));
+  if (!presented) return resolveArtifactRouteRecord(id);
+  const { logical, current } = presented;
+  return current.version ? getArtifact(db, current.version.id) : currentArtifactRecord(logical, current);
 }
 
 function lifecycleValue<T>(res: ResponseLike, result: ArtifactLifecycleResult<T>): T | undefined {
@@ -623,19 +635,19 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
 
   app.get("/api/artifacts/:id/notes", (req, res) => {
     const db = getDb();
-    const version = resolveStandingArtifactVersion(db, req.params.id);
-    if (!version) {
+    const shown = resolveStandingArtifact(db, req.params.id);
+    if (!shown) {
       sendJson(res, 404, { error: "Artifact version not found" });
       return;
     }
-    const base = { artifact_version_id: version.id };
-    const records = artifactStandingNoteRecords(db, version);
+    const base = { artifact_version_id: shown.kind === "version" ? shown.version.id : null };
+    const records = standingArtifactNoteRecords(db, shown);
     const actor = isUserRequest(db, req) ? req.client_identity?.user_id : undefined;
     if (!queryBoolean(req, "anchors") || records.length === 0) {
       sendJson(res, 200, { ...base, can_write: Boolean(actor), notes: records });
       return;
     }
-    const target = artifactStandingNoteSource(db, version);
+    const target = standingArtifactNoteTarget(db, shown);
     if (!target) {
       sendJson(res, 422, { error: "Artifact text is unavailable" });
       return;
@@ -647,11 +659,6 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
     try {
       const db = getDb();
       const actor = requireOperator(db, req);
-      const version = resolveStandingArtifactVersion(db, req.params.id);
-      if (!version) {
-        sendJson(res, 404, { error: "Artifact version not found" });
-        return;
-      }
       const body = bodyRecord(req);
       if (body.kind === "add") {
         const range = parseStandingNoteRange(body);
@@ -660,13 +667,22 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
           sendJson(res, 400, { error: "A text range, quote, and note are required" });
           return;
         }
-        const target = artifactStandingNoteSource(db, version);
-        if (!target) {
-          sendJson(res, 422, { error: "Artifact text is unavailable" });
-          return;
-        }
-        const result = db.transaction(() => appendStandingNote(db, target, actor.user_id, range, text))();
-        sendJson(res, result.ok ? 200 : 409, result);
+        const shown = typeof body.commit === "string" && typeof body.blob === "string" ? { commit: body.commit, blob: body.blob } : null;
+        const result = db.transaction(() => {
+          const version = standingNoteVersion(db, req.params.id, shown);
+          if (!version?.ok) return version;
+          const target = artifactStandingNoteSource(db, version.value);
+          return target ? { ok: true as const, value: appendStandingNote(db, target, actor.user_id, range, text) } : undefined;
+        })();
+        if (result === null) sendJson(res, 404, { error: "Artifact version not found" });
+        else if (result === undefined) sendJson(res, 422, { error: "Artifact text is unavailable" });
+        else if (!result.ok) sendJson(res, result.error.code === "shown_text_required" ? 400 : 409, { error: result.error.message, code: result.error.code });
+        else sendJson(res, result.value.ok ? 200 : 409, result.value);
+        return;
+      }
+      const shown = resolveStandingArtifact(db, req.params.id);
+      if (!shown) {
+        sendJson(res, 404, { error: "Artifact version not found" });
         return;
       }
       const mutation = parseStandingNoteMutation(body);
@@ -674,7 +690,7 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
         sendJson(res, 400, { error: "A note ID and action are required" });
         return;
       }
-      const result = mutateStandingNote(db, version.artifact_id, actor.user_id, body.id, mutation);
+      const result = mutateStandingNote(db, shown.artifact_id, actor.user_id, body.id, mutation);
       sendJson(res, result.ok ? 200 : 409, result);
     } catch (error) {
       handleError(res, error);
@@ -948,9 +964,8 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
 
   app.get("/api/artifacts/:id/content", async (req, res) => {
 
-    const resolution = resolveArtifactIdentity(getDb(), req.params.id, "surface");
-    const target = artifactMaterializationTarget(resolution);
-    const content = target.ok ? await getArtifactContentAsync(getDb(), target.value) : await getArtifactContentAsync(getDb(), req.params.id);
+    const target = resolveArtifactMaterial(getDb(), req.params.id);
+    const content = await getArtifactContentAsync(getDb(), target.ok ? target.value : req.params.id);
     if (!content) {
       sendJson(res, 404, { error: "artifact not found" });
       return;
@@ -961,7 +976,7 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
   app.get("/api/artifacts/:id/bytes", async (req, res) => {
     const db = getDb();
     const resolution = resolveArtifactIdentity(db, req.params.id, "surface");
-    const target = artifactMaterializationTarget(resolution);
+    const target = resolveArtifactMaterial(db, req.params.id);
     if (!target.ok) {
       sendJson(res, 404, { error: target.error.message });
       return;
@@ -983,11 +998,12 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
   app.get("/api/artifacts/:id/text", async (req, res) => {
     const db = getDb();
     const resolution = resolveArtifactIdentity(db, req.params.id, "strict-read");
-    if (resolution.status !== "resolved" || resolution.kind === "logical") {
-      sendJson(res, 404, { error: "An immutable artifact version or blob is required" });
+    const presented = referencedCurrentMaterial(db, resolution);
+    if (resolution.status !== "resolved" || unpinnedLogicalArtifact(resolution) && !presented) {
+      sendJson(res, 404, { error: "An artifact version, blob, or current text is required" });
       return;
     }
-    const target = artifactMaterializationTarget(resolution);
+    const target = presented ? { ok: true as const, value: presented.current.target } : artifactMaterializationTarget(resolution);
     if (!target.ok) {
       sendJson(res, 422, { error: target.error.message });
       return;
@@ -1058,7 +1074,7 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
   }, { operation: { id: "post:/api/artifacts/:id/knowledge-backrefs", effects: ["ledger:write","files:preview"], requestSchema: null, reportingCategory: "artifacts" }, fileRpc: "deny" });
 
   app.get("/api/artifacts/:id", (req, res) => {
-    const artifact = resolveArtifactRouteRecord(req.params.id);
+    const artifact = presentedArtifactRecord(req.params.id);
     if (!artifact) {
       sendJson(res, 404, { error: "artifact not found" });
       return;

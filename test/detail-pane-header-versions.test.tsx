@@ -49,3 +49,22 @@ it.each([
   fireEvent.click(screen.getByRole('menuitem', { name: command }));
   expect(following ? selections : followed).toEqual(following ? ['c'] : 1);
 });
+
+it.each([
+  ['unrecorded', { id: 'now' }, 4],
+  ['held by a version', { item: 'b' }, 3],
+])('lists the current text once when it is %s', (_state, current, options) => {
+  const selections: string[] = [];
+  render(
+    <DetailPaneShell header={(
+      <DetailPaneHeader variant="entity" identity={{ kind: 'artifact', id: '1234567' }} title="Report"
+        versions={{ label: 'Artifact version', items: VERSIONS, current, selected: 'id' in current ? current.id : current.item,
+          onSelect: id => selections.push(id) }} />
+    )}>Body</DetailPaneShell>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Artifact version' }));
+  const listed = within(screen.getByRole('listbox')).getAllByRole('option');
+  expect(listed).toHaveLength(options);
+  fireEvent.click(listed[0]!);
+  expect(selections).toEqual(['id' in current ? 'now' : 'c']);
+});
