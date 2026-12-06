@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { CommittedSourceUnavailableError, readCommittedReviewFiles, retainReviewCommit } from "../artifact-commit-source.js";
 import { decodeArtifactUtf8 } from "../artifact-content.js";
 import { requestGitEnv } from "../request-context.js";
+import { protectedHead } from "../artifact-current-text.js";
 import type { TrackedBriefingDocument, TrackedBriefingPath, TrackedBriefingPin, TrackedBriefingReference } from "../contracts.js";
 import type { Db } from "../db.js";
 import { isGitObjectId } from "../git-change-review.js";
@@ -19,17 +20,9 @@ export function isTrackedBriefingPath(path: unknown): path is string {
 }
 
 function protectedTree(db: Db, projectId: string): ProtectedTree {
+  const head = protectedHead(db, projectId);
   const project = db.prepare("SELECT project_key FROM ledger_projects WHERE id = ?").get(projectId) as { project_key: string };
-  const checkouts = db.prepare(`SELECT root, default_branch FROM ledger_project_checkouts
-    WHERE project_id = ? AND default_branch != ''
-    ORDER BY work_repo_id IS NOT ? , root`)
-    .all(projectId, project.project_key) as Array<{ root: string; default_branch: string }>;
-  const checkout = checkouts[0];
-  const root = checkout?.root ?? null;
-  const oid = checkout && git(checkout.root, ["rev-parse", "--verify",
-    `refs/heads/${checkout.default_branch}^{commit}`])?.toString().trim();
-  return { project_id: projectId, project_key: project.project_key, root,
-    commit_sha: oid && isGitObjectId(oid) ? oid : null };
+  return { project_id: projectId, project_key: project.project_key, root: head?.root ?? null, commit_sha: head?.commit ?? null };
 }
 
 export function trackedTreeBlob(tree: ProtectedTree, path: string): string | null {

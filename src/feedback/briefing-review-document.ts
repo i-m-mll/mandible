@@ -5,6 +5,8 @@ import { readArtifactBytesFull } from "../artifact-content.js";
 import { listCommittedBranchHeads, readCommittedReviewPath } from "../artifact-commit-source.js";
 import { canonicalJson } from "../canonical-json.js";
 import { getCanonicalArtifactVersion } from "../provider-artifacts.js";
+import { artifactCurrentText, unmergedProposal } from "../artifact-current-text.js";
+import type { CanonicalArtifactVersionRecord } from "../contracts.js";
 import type { ArtifactReviewDocument, GitReviewDocument, ReviewDocumentReference } from "./review-types.js";
 
 class BriefingDocumentError extends BriefingStoreError {
@@ -62,23 +64,31 @@ function readGitComparison(db: Db, location: Pick<GitReviewDocument, "project_id
   }
 }
 
-export function defaultBriefingComparison(db: Db, input: {
-  versionId: string; explicitVersionId: string | null; previousRoundId: string | null;
-}): ReviewDocumentReference | null {
-  if (input.explicitVersionId) return artifactReviewDocument(input.explicitVersionId);
-  const location = trackedLocation(db, input.versionId);
-  if (location) {
-    const { defaultBranch, branches } = comparisonBranchHeads(db, location.project_id);
-    const head = branches.find((branch) => branch.name === defaultBranch);
-    if (!head) throw new BriefingDocumentError("the project's protected branch head is unavailable", "document_unavailable");
-    const comparison = readGitComparison(db, location, head.commit);
-    comparison.retain();
-    return comparison.target;
-  }
-  if (!input.previousRoundId) return null;
-  const previous = db.prepare("SELECT artifact_version_id FROM briefing_rounds WHERE id = ?")
-    .get(input.previousRoundId) as { artifact_version_id: string };
-  return artifactReviewDocument(previous.artifact_version_id);
+type BriefingText = Pick<CanonicalArtifactVersionRecord, "artifact_id" | "content_hash">;
+type BriefingComparisonInput = { briefingId: string; text: BriefingText; explicitVersionId: string | null };
+
+function briefingComparison(db: Db, input: BriefingComparisonInput): { target: ReviewDocumentReference; retain?: () => void } | null {
+  if (input.explicitVersionId) return { target: artifactReviewDocument(input.explicitVersionId) };
+  const rounds = db.prepare("SELECT artifact_version_id FROM briefing_rounds WHERE briefing_id = ? ORDER BY ordinal DESC")
+    .all(input.briefingId) as Array<{ artifact_version_id: string }>;
+  const current = artifactCurrentText(db, input.text.artifact_id);
+  if (!current) return rounds[0] ? { target: artifactReviewDocument(rounds[0].artifact_version_id) } : null;
+  const head = readGitComparison(db, { project_id: current.head.project_id, path: current.path }, current.head.commit);
+  if (head.content_hash !== input.text.content_hash) return { target: head.target, retain: head.retain };
+  const replaced = rounds.find(round => !unmergedProposal(current.head, getCanonicalArtifactVersion(db, round.artifact_version_id)!));
+  return replaced ? { target: artifactReviewDocument(replaced.artifact_version_id) } : null;
+}
+
+/** The text a briefing text replaces: the protected head's file when they differ, else the newest earlier round that landed. */
+export function briefingTextComparison(db: Db, input: BriefingComparisonInput): ReviewDocumentReference | null {
+  return briefingComparison(db, input)?.target ?? null;
+}
+
+/** A new round's comparison, with a protected-head comparison retained against Git GC. */
+export function defaultBriefingComparison(db: Db, input: BriefingComparisonInput): ReviewDocumentReference | null {
+  const comparison = briefingComparison(db, input);
+  comparison?.retain?.();
+  return comparison?.target ?? null;
 }
 
 function comparisonBranchHeads(db: Db, projectId: string) {
