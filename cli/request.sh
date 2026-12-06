@@ -18,38 +18,30 @@
 #   --title <text>          Request title; for a merge, the commit subject (at most 72 characters)
 #
 # Description, required for every kind:
-#   --message <text>        Authored review document (mutually exclusive with
-#                           --message-file)
+#   --message <text>        Authored Description: for a merge, what was done
+#                           (mutually exclusive with --message-file)
 #   --message-file <file>   Read the authored Description from a file
 #                           ('-' reads stdin)
 # Merge-only:
-#   --verification <text>   Verification section text: the checks run and their
-#                           results
+#   --verification <text>   Required: why we believe the change achieves its goal
+#   --caveats <text>        Optional: known limitations and uncertainty
 #
-#   The agent authors only prose. Its first non-empty line is the <outcome>;
-#   the CLI prefixes it with "Merge <branch>: " so the subject stays
-#   merge-recognizable. Everything after that line is the body, where the agent
-#   writes the "Why:" section and, optionally, a "Caveats:" section. The CLI
-#   owns the rest of the template:
+#   Mandible composes the merge commit message from these fields:
 #
-#       Merge <branch>: <outcome>
+#       Merge <branch>: <title>
 #
-#       Why:
-#       <one short agent-authored paragraph>
+#       <Description>
 #
 #       Verification:
 #       <--verification text>
 #
 #       Caveats:
-#       <agent-authored; omitted when empty>
+#       <--caveats text; omitted when absent>
 #
-#   The machine-owned "Verification:" section is inserted immediately before a
-#   "Caveats:" heading when one is present, otherwise appended after the body.
 #   Issue associations and closures are carried only in structured fields.
-#   Authoring a "Verification:" heading or a "#"-leading line is an error.
-#
-#   The daemon refuses a merge request, including a supersession, that lacks
-#   the message or the verification text.
+#   A '#'-leading line in any of the three is refused, because git's message
+#   cleanup would strip it. The daemon refuses a merge request, including a
+#   supersession, that lacks the Description or the verification text.
 #
 # Options:
 #   --diff-summary <text>   Unified diff for a non-merge request (the daemon captures a merge's own)
@@ -155,9 +147,9 @@ change_message_text=""
 change_message_file=""
 change_message_set=0
 verification_text=""
+caveats_text=""
 narrative_file=""
 narrative_set=0
-canonical_message="false"
 diff_summary=""
 post_merge_handoff=""
 DEPENDS_ON_IDS=()
@@ -184,7 +176,7 @@ tags_json='[]'
 
 request_type="${1:?request kind}"
 shift
-binding=$(mandible_bind_main_arguments "@request $request_type" '{"tags_json":{"option":"tag","array":true,"json":true},"space_publication_id":{"option":"space-publication"},"title":{"option":"title"},"command":{"option":"command"},"command_set":{"option":"command","constant":"1"},"change_message_text":{"option":"message"},"change_message_set":[{"option":"message","constant":"1"},{"option":"message-file","constant":"1"}],"change_message_file":{"option":"message-file"},"verification_text":{"option":"verification"},"narrative_file":{"option":"narrative"},"narrative_set":{"option":"narrative","constant":"1"},"diff_summary":{"option":"diff-summary"},"post_merge_handoff":{"option":"handoff"},"dirty_policy":{"option":"dirty-policy"},"dirty_branch_prefix":{"option":"dirty-branch-prefix"},"DEPENDS_ON_IDS":{"option":"depends-on","array":true},"supersedes_request_id":{"option":"supersedes"},"expected_revision":{"option":"expected-revision"},"expected_custody_generation":{"option":"expected-custody-generation"},"SUPERSEDED_ACTION_DISPOSITIONS":{"option":"drop-superseded-action","array":true},"ISSUE_REFERENCES":{"option":["issue","ref-issue","references-issue"],"array":true},"ISSUE_CLOSURES":{"option":["closes-issue","close-issue"],"array":true},"KEEPS_OPEN":{"option":"keeps-open","array":true},"promote_briefing_group":{"option":"promote-briefing","valueIndex":0},"promote_briefing_expected_base":{"option":"promote-briefing","valueIndex":1},"promote_briefing_proposal":{"option":"promote-briefing","valueIndex":2},"repo":{"option":"repo"},"cwd_override":{"option":"cwd"},"target_override":{"option":"target"},"json":{"option":"json","constant":"1"},"approval_required":{"option":"approval","constant":"1"},"force":{"option":["force","f"],"constant":"true"},"branch":{"position":0}}' "$@") || exit $?
+binding=$(mandible_bind_main_arguments "@request $request_type" '{"tags_json":{"option":"tag","array":true,"json":true},"space_publication_id":{"option":"space-publication"},"title":{"option":"title"},"command":{"option":"command"},"command_set":{"option":"command","constant":"1"},"change_message_text":{"option":"message"},"change_message_set":[{"option":"message","constant":"1"},{"option":"message-file","constant":"1"}],"change_message_file":{"option":"message-file"},"verification_text":{"option":"verification"},"caveats_text":{"option":"caveats"},"narrative_file":{"option":"narrative"},"narrative_set":{"option":"narrative","constant":"1"},"diff_summary":{"option":"diff-summary"},"post_merge_handoff":{"option":"handoff"},"dirty_policy":{"option":"dirty-policy"},"dirty_branch_prefix":{"option":"dirty-branch-prefix"},"DEPENDS_ON_IDS":{"option":"depends-on","array":true},"supersedes_request_id":{"option":"supersedes"},"expected_revision":{"option":"expected-revision"},"expected_custody_generation":{"option":"expected-custody-generation"},"SUPERSEDED_ACTION_DISPOSITIONS":{"option":"drop-superseded-action","array":true},"ISSUE_REFERENCES":{"option":["issue","ref-issue","references-issue"],"array":true},"ISSUE_CLOSURES":{"option":["closes-issue","close-issue"],"array":true},"KEEPS_OPEN":{"option":"keeps-open","array":true},"promote_briefing_group":{"option":"promote-briefing","valueIndex":0},"promote_briefing_expected_base":{"option":"promote-briefing","valueIndex":1},"promote_briefing_proposal":{"option":"promote-briefing","valueIndex":2},"repo":{"option":"repo"},"cwd_override":{"option":"cwd"},"target_override":{"option":"target"},"json":{"option":"json","constant":"1"},"approval_required":{"option":"approval","constant":"1"},"force":{"option":["force","f"],"constant":"true"},"branch":{"position":0}}' "$@") || exit $?
 eval "$binding"
 # The daemon resolves a relative path against its own working directory.
 [[ -z "$cwd_override" ]] || cwd_override=$(api_resolve_user_path "$cwd_override")
@@ -244,8 +236,8 @@ if [[ "$request_type" == "merge" ]]; then
     exit 2
   fi
 else
-  if [[ -n "$branch" || -n "$target_override" || "$approval_required" == 1 || -n "$dirty_policy" || -n "$dirty_branch_prefix" || "$force" == "true" || -n "$verification_text" || -n "$post_merge_handoff" || ${#ISSUE_CLOSURES[@]} -gt 0 || ${#KEEPS_OPEN[@]} -gt 0 ]]; then
-    echo "Error: branches, verification, closure, handoff, approval, and protected-root options require a merge request" >&2
+  if [[ -n "$branch" || -n "$target_override" || "$approval_required" == 1 || -n "$dirty_policy" || -n "$dirty_branch_prefix" || "$force" == "true" || -n "$verification_text" || -n "$caveats_text" || -n "$post_merge_handoff" || ${#ISSUE_CLOSURES[@]} -gt 0 || ${#KEEPS_OPEN[@]} -gt 0 ]]; then
+    echo "Error: branches, verification, caveats, closure, handoff, approval, and protected-root options require a merge request" >&2
     exit 2
   fi
   if [[ $command_set -ne 1 || -z "${command//[[:space:]]/}" ]]; then
@@ -277,9 +269,7 @@ if [[ -z "${change_message_body//[[:space:]]/}" ]]; then
   exit 2
 fi
 
-if [[ "$request_type" != "merge" ]]; then
-  commit_message="$change_message_body"
-fi
+commit_message="$change_message_body"
 
 if [[ ${#SUPERSEDED_ACTION_DISPOSITIONS[@]} -gt 0 && -z "$supersedes_request_id" ]]; then
   echo "Error: --drop-superseded-action requires --supersedes" >&2
@@ -445,8 +435,8 @@ payload=$(jq -nc \
   --arg diff_summary "$diff_summary" \
   --arg commit_message "$commit_message" \
   --rawfile narrative "${narrative_file:-/dev/null}" \
-  --argjson canonical_message "$canonical_message" \
   --arg verification "$verification_text" \
+  --arg caveats "$caveats_text" \
   --arg post_merge_handoff "$post_merge_handoff" \
   --argjson depends_on_ids "$depends_on_ids_json" \
   --arg supersedes_request_id "$supersedes_request_id" \
@@ -473,8 +463,8 @@ payload=$(jq -nc \
     head_branch: (if $head_branch == "" then null else $head_branch end),
     diff_summary: $diff_summary,
     commit_message: (if $commit_message == "" then null else $commit_message end),
-    canonical_message: $canonical_message,
     verification: (if $verification == "" then null else $verification end),
+    caveats: (if ($caveats | test("\\S")) then $caveats else null end),
     post_merge_handoff: (if $post_merge_handoff == "" then null else $post_merge_handoff end),
     issue_references: $issue_references,
     issue_closures: $issue_closures,

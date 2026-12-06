@@ -18,7 +18,7 @@ import { getSetting } from "../client-auth/settings-kv.js";
 import { runtimeHandoffLockRefusal } from "../../scripts/runtime-handoff-lock.mjs";
 import { RequestActionValidationError, normalizeRequestActionInputs } from "../request-actions.js";
 import { latestRequestReturnCause, listRequestExecutionAttempts } from "../request-lifecycle.js";
-import { mergeChangeMessageRequirement, requestDescriptionRequirement, commitSubjectRequirement } from "../request-change-message.js";
+import { composeMergeMessage, requestDescriptionRequirement, commitSubjectRequirement } from "../request-change-message.js";
 import {
   computeRequestMergeReviewMetadata,
   defaultMergeTarget,
@@ -179,6 +179,7 @@ export function registerRequestRoutes(
     }
     if ("depends_on_id" in body) { res.status(400).json({ error: "'depends_on_id' is retired; use depends_on_ids as an array of request references." }); return; }
     if ("issues" in body) { res.status(400).json({ error: ISSUES_REFUSAL }); return; }
+    if ("canonical_message" in body) { res.status(400).json({ error: CANONICAL_MESSAGE_REFUSAL, code: "change_message_required" }); return; }
     const tags = creationTags(db, body.tags);
     if (!tags.ok) {
       res.status(400).json(tags.error);
@@ -223,14 +224,6 @@ export function registerRequestRoutes(
     }
 
     if (isRequestMerge) {
-      // Issue 4720024 — creation and atomic supersession of a merge request
-      // both arrive here, before any Git work, and neither proceeds without a
-      // canonical change message and its verification text.
-      const missingMessage = mergeChangeMessageRequirement(payload);
-      if (missingMessage) {
-        res.status(400).json({ error: missingMessage, code: "change_message_required" });
-        return;
-      }
       try {
         // A request that names no base_branch targets the head's recorded parent,
         // else the repository's merge base (src/request-context.ts defaultMergeTarget). Resolve that
@@ -369,7 +362,7 @@ export function registerRequestRoutes(
         gated: request.approval_required !== false,
         ...(request.approval_required === false ? { candidate: {
           base_sha: request.merge_preflight_base_sha, head_sha: request.merge_head_sha,
-          tree_sha: request.merge_candidate_tree_sha, message: request.commit_message,
+          tree_sha: request.merge_candidate_tree_sha, message: composeMergeMessage(request),
         } } : {}),
       });
     } catch (error) {
@@ -701,21 +694,6 @@ export function registerRequestRoutes(
       }
       const control = requestMutationControl(db, req, res, current, body, true);
       if (!control) return;
-      // Issue 4720024 — a revision that touches a merge request's message must
-      // leave a canonical change message with its verification text. Requests
-      // submitted before the rule keep every other revision path.
-      const touchesMessage = result.payload.commit_message !== undefined || result.payload.canonical_message !== undefined;
-      if (touchesMessage && (result.payload.type ?? current.type) === "merge") {
-        const missingMessage = mergeChangeMessageRequirement({
-          canonical_message: result.payload.canonical_message ?? current.commit_message_digest != null,
-          commit_message: result.payload.commit_message !== undefined ? result.payload.commit_message : current.commit_message,
-          verification: result.payload.verification,
-        });
-        if (missingMessage) {
-          res.status(400).json({ error: missingMessage, code: "change_message_required" });
-          return;
-        }
-      }
       const passedOver = passedOverReply(db, requestQueue, req, current.id);
       const updated = (await requestQueue.update(req.params.id, result.payload, control.actor,
         numberField(body.expected_revision), numberField(body.expected_custody_generation)));
@@ -1205,6 +1183,8 @@ const CUSTODY_TRANSFER_SUBMISSION_REFUSAL =
   "Custody-transfer approvals are retired; explicitly assume responsibility instead.";
 
 const ISSUES_REFUSAL = "'issues' is retired; name close-on-merge issues in issue_closures.";
+const CANONICAL_MESSAGE_REFUSAL = "'canonical_message' is retired: send a merge's Description (commit_message), verification and optional caveats, " +
+  "and Mandible composes its Git message.";
 
 const SPEC_CONTENT_REFUSAL =
   "'spec_content' is no longer accepted. Put intent in the change message (post-merge steps under Caveats) and link a substantial design to the issue as an artifact.";
@@ -1253,10 +1233,8 @@ function parseRequestPayload(body: Record<string, unknown>): RequestInput | null
     cwd: typeof body.cwd === "string" ? body.cwd : null,
     diff_summary: typeof body.diff_summary === "string" ? body.diff_summary : null,
     commit_message: typeof body.commit_message === "string" ? body.commit_message : "",
-    // Issue 7d64d8f — the submitter declares an agent-authored canonical change
-    // message; the queue canonicalizes it and binds it to a digest.
-    canonical_message: body.canonical_message === true,
     verification: typeof body.verification === "string" ? body.verification : null,
+    caveats: typeof body.caveats === "string" ? body.caveats : null,
     repo: typeof body.repo === "string" ? body.repo : undefined,
     base_branch: typeof body.base_branch === "string" ? body.base_branch : undefined,
     head_branch: typeof body.head_branch === "string" ? body.head_branch : undefined,
@@ -1494,22 +1472,14 @@ function parseRequestUpdatePayload(
     }
   }
 
-  // Issue 7d64d8f — an update may promote free-form review text to a canonical
-  // change message, or (with false) demote it back, while the request is still
-  // pending. The queue owns canonicalization and the digest either way.
-  if (hasKey("canonical_message")) {
-    if (typeof body.canonical_message !== "boolean") {
-      return { ok: false, error: "Invalid 'canonical_message' — must be a boolean" };
-    }
-    payload.canonical_message = body.canonical_message;
-  }
+  if (hasKey("canonical_message")) return { ok: false, error: CANONICAL_MESSAGE_REFUSAL };
 
-  if (hasKey("verification")) {
-    if (body.verification === null || typeof body.verification === "string") {
-      payload.verification = body.verification as string | null;
-    } else {
-      return { ok: false, error: "Invalid 'verification' — must be a string or null" };
+  for (const field of ["verification", "caveats"] as const) {
+    if (!hasKey(field)) continue;
+    if (body[field] !== null && typeof body[field] !== "string") {
+      return { ok: false, error: `Invalid '${field}' — must be a string or null` };
     }
+    payload[field] = body[field] as string | null;
   }
 
   if (hasKey("spec_content")) return { ok: false, error: SPEC_CONTENT_REFUSAL };

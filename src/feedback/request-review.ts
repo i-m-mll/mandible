@@ -18,11 +18,11 @@ import {
   reviewSubmissionAnnotations, reviewSubmissionTargets, reviewThreadEvents, reviewThreadResolved,
   submittedChangeEdit, type ReviewRoundOwner,
 } from "./review-store.js";
-import type { CarriedReviewRange, RequestReviewFile, ReviewAnnotation, ReviewDocumentBinding, ReviewThreadEvent } from "./review-types.js";
+import type { CarriedReviewRange, RequestReviewFile, RequestReviewText, ReviewAnnotation, ReviewDocumentBinding, ReviewThreadEvent } from "./review-types.js";
 
 type Owner = Extract<ReviewRoundOwner, { kind: "request_revision" }>;
 type RequestBinding = ReviewDocumentBinding & {
-  source: Extract<ReviewDocumentBinding["source"], { kind: "request_file" | "request_description" | "request_narrative" }>;
+  source: Extract<ReviewDocumentBinding["source"], { kind: "request_file" | RequestReviewText["kind"] | "request_narrative" }>;
 };
 
 export type RequestReviewRound = {
@@ -34,14 +34,18 @@ export type RequestReviewRound = {
 export function requestReviewRound(request: MandibleRequest): RequestReviewRound {
   const report = request.change_report;
   const narrativeDigest = request.narrative == null ? null : requestSnapshotDigest(request.narrative);
+  // Merge fields join the round identity only when present, so rounds of earlier requests keep their ids.
+  const fields = request.verification == null ? [] : [{ verification: request.verification, caveats: request.caveats ?? null }];
   const id = requestSnapshotDigest(canonicalJson([request.id, request.title, request.command, request.spec_content,
-    request.commit_message, request.merge_head_sha, report, ...(narrativeDigest ? [narrativeDigest] : [])]));
+    request.commit_message, request.merge_head_sha, report, ...(narrativeDigest ? [narrativeDigest] : []), ...fields]));
   const bindings: RequestBinding[] = [];
   const bind = (documentKey: string, source: RequestBinding["source"], target: RequestBinding["comparison_target"]) => {
     const position = bindings.length;
     bindings.push({ id: `${id}:${position}`, round_id: id, position, document_key: documentKey, source, comparison_target: target });
   };
   bind("description", { kind: "request_description", text: request.commit_message ?? "" }, null);
+  if (request.verification != null) bind("verification", { kind: "request_verification", text: request.verification }, null);
+  if (request.caveats != null) bind("caveats", { kind: "request_caveats", text: request.caveats }, null);
   report?.files.forEach((file, index) => {
     // Older captured inventories lack blob IDs. Those still render through the
     // pinned file viewer but don't identify two exact comment targets.
@@ -270,7 +274,7 @@ function projectRequestThreads(db: Db, notes: readonly ReviewAnnotation[]) {
 }
 
 export async function readRequestReviewSource(db: Db, root: string | null, source: RequestBinding["source"]): Promise<string | null> {
-  if (source.kind === "request_description") return source.text;
+  if ("text" in source) return source.text;
   if (source.kind === "request_narrative") {
     const row = db.prepare("SELECT narrative FROM requests WHERE id = ?").get(source.request_id) as { narrative: string | null } | null;
     return row?.narrative != null && requestSnapshotDigest(row.narrative) === source.sha256 ? row.narrative : null;

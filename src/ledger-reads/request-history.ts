@@ -19,7 +19,7 @@ const REQUEST_HISTORY_SUMMARY_COLUMNS = [
   "id", "session_id", "command", "title", "cwd", "status",
   "created_at", "updated_at", "approved_at", "resolved_at", "skipped_at",
   "expires_at", "exit_code", "error", "repo", "base_branch", "head_branch",
-  "files_changed", "additions", "deletions", "execution_mode", "commit_message",
+  "files_changed", "additions", "deletions", "execution_mode", "commit_message", "verification", "caveats",
   // Issue 7d64d8f — small scalar digest; list surfaces need it to label an
   // agent-authored canonical change message without refetching the detail row.
   "commit_message_digest",

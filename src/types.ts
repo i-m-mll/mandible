@@ -249,12 +249,20 @@ export interface MandibleRequest {
   title: string;
   cwd: string | null;
   diff_summary: string | null;
-  /** The authored Description. Historical storage/wire key retained for signed evidence. */
+  /**
+   * The authored Description. Historical storage/wire key retained for signed
+   * evidence. On a merge whose `verification` is null it is the whole stored
+   * Git message (issue 426056c).
+   */
   commit_message: string | null;
-  // Issue 7d64d8f — SHA-256 of the canonical change message bytes. Non-null
-  // exactly when `commit_message` is an agent-authored canonical change
-  // message that cli/request-land.sh must use verbatim as the merge commit
-  // message. Null for legacy/free-form review text.
+  /** A merge's authored Verification; null on non-merge and legacy merge rows. */
+  verification?: string | null;
+  /** A merge's authored Caveats, when it has any. */
+  caveats?: string | null;
+  /**
+   * SHA-256 of the exact Git message bytes of a merge (composeMergeMessage);
+   * null for non-merge Descriptions and merges that predate canonical messages.
+   */
   commit_message_digest?: string | null;
   /**
    * Issue 8ae6b5f — review Markdown stored by requests submitted before specs
@@ -401,16 +409,10 @@ export interface RequestInput {
   diff_summary?: string | null;
   /** Required authored Description for new submissions; validated at the queue boundary. */
   commit_message: string;
-  // Issue 7d64d8f — declares that `commit_message` is an agent-authored
-  // canonical change message. The daemon canonicalizes the bytes, stores them
-  // back, and records their digest; only then does the merge consume them
-  // verbatim. Absent/false keeps the legacy free-form review-text behaviour.
-  canonical_message?: boolean;
-  // Issue 7d64d8f — the machine-owned `Verification:` section text. Required
-  // whenever `canonical_message` is true: the daemon validates the message's
-  // Verification section against this structured field rather than trusting
-  // whatever prose the message happens to contain.
+  /** Required for a merge: why we believe the change achieves its goal. */
   verification?: string | null;
+  /** Optional for a merge: known limitations and uncertainty. */
+  caveats?: string | null;
   repo?: string;
   base_branch?: string;
   head_branch?: string;

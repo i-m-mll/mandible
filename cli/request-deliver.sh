@@ -16,12 +16,13 @@ message_text=""
 message_file=""
 message_set=0
 verification=""
+caveats=""
 issue=""
 kind="feature"
 dirty_policy=""
-binding=$(mandible_bind_main_arguments "request.deliver" '{"branch":{"position":0},"title":{"option":"title"},"message_text":{"option":"message"},"message_file":{"option":"message-file"},"message_set":[{"option":"message","constant":"1"},{"option":"message-file","constant":"1"}],"verification":{"option":"verification"},"issue":{"option":"issue"},"kind":{"option":"kind"},"dirty_policy":{"option":"dirty-policy"}}' "$@") || exit $?
+binding=$(mandible_bind_main_arguments "request.deliver" '{"branch":{"position":0},"title":{"option":"title"},"message_text":{"option":"message"},"message_file":{"option":"message-file"},"message_set":[{"option":"message","constant":"1"},{"option":"message-file","constant":"1"}],"verification":{"option":"verification"},"caveats":{"option":"caveats"},"issue":{"option":"issue"},"kind":{"option":"kind"},"dirty_policy":{"option":"dirty-policy"}}' "$@") || exit $?
 eval "$binding"
-usage='Usage: mandible request deliver <branch> --title <text> (--message <text> | --message-file <file>) --verification <text> [--issue <id>] [--kind <kind>] [--dirty-policy <policy>]'
+usage='Usage: mandible request deliver <branch> --title <text> (--message <text> | --message-file <file>) --verification <text> [--caveats <text>] [--issue <id>] [--kind <kind>] [--dirty-policy <policy>]'
 if [[ -z "$branch" || -z "${title//[[:space:]]/}" || "$message_set" != 1 || -z "${verification//[[:space:]]/}" ]] \
   || [[ -n "$message_text" && -n "$message_file" ]]; then
   printf '%s\n' "$usage" >&2
@@ -95,7 +96,7 @@ for pending_id in $(jq -r '.[].id' <<<"$same_delivery"); do
   }
 done
 
-request_args=(merge "$branch" --title "$title" --closes-issue "$issue" --message "$message" --verification "$verification" --json)
+request_args=(merge "$branch" --title "$title" --closes-issue "$issue" --message "$message" --verification "$verification" ${caveats:+--caveats "$caveats"} --json)
 [[ -z "$dirty_policy" ]] || request_args+=(--dirty-policy "$dirty_policy")
 submitted=$("$cli_dir/request.sh" "${request_args[@]}") || exit 1
 [[ "$(jq -r '.executed' <<<"$submitted")" != true ]] || exit 0

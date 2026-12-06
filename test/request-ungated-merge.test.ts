@@ -10,6 +10,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { RequestQueue } from "../src/request-queue.js";
+import { composeMergeMessage } from "../src/request-change-message.js";
 import { defaultMergeTarget } from "../src/request-context.js";
 import type { Db } from "../src/db.js";
 import { LedgerStore } from "../src/ledger/store.js";
@@ -84,7 +85,7 @@ function submit(head: string, approvalRequired = false) {
 function commitCandidate(request: MandibleRequest, patch: { tree?: string; parents?: string[]; message?: string } = {}): string {
   const parents = patch.parents ?? [request.merge_preflight_base_sha!, request.merge_head_sha!];
   return git(repo, ["-c", "commit.gpgsign=false", "commit-tree", patch.tree ?? request.merge_candidate_tree_sha!,
-    ...parents.flatMap((parent) => ["-p", parent]), "-m", patch.message ?? request.commit_message!]);
+    ...parents.flatMap((parent) => ["-p", parent]), "-m", patch.message ?? composeMergeMessage(request)]);
 }
 
 /** The submitter executing its request at the revision it last read. */

@@ -128,6 +128,15 @@ export const MIGRATIONS: readonly Migration[] = [
     apply: moveConversationTagsToStore,
     statements: [],
   },
+  {
+    version: 285,
+    name: "merge_request_review_fields",
+    // Legacy rows keep null fields: their commit_message is the whole stored Git message.
+    statements: [
+      "ALTER TABLE requests ADD COLUMN verification TEXT CHECK(verification IS NULL OR length(trim(verification)) > 0)",
+      "ALTER TABLE requests ADD COLUMN caveats TEXT CHECK(caveats IS NULL OR (verification IS NOT NULL AND length(trim(caveats)) > 0))",
+    ],
+  },
 ];
 
 /**

@@ -378,7 +378,7 @@ describe("request change reports", () => {
       const { verification: _verification, ...withoutVerification } = MERGE_CHANGE_MESSAGE;
       for (const [body, missing] of [
         [{}, "--message <text> or --message-file <file>"],
-        [{ commit_message: MERGE_CHANGE_MESSAGE.commit_message }, "--message <text> or --message-file <file>"],
+        [{ commit_message: MERGE_CHANGE_MESSAGE.commit_message }, "--verification <text>"],
         [withoutVerification, "--verification <text>"],
       ] as const) {
         const refused = await submit(body);
@@ -404,12 +404,11 @@ describe("request change reports", () => {
       const demoted = await router.invoke({
         method: "PUT",
         url: `/api/requests/${(accepted.body as { request_id: string }).request_id}`,
-        body: { canonical_message: false, expected_revision: 1, expected_custody_generation: 1 },
+        body: { verification: null, expected_revision: 1, expected_custody_generation: 1 },
         credential: token,
         transport: "http",
       });
       expect(demoted.status, JSON.stringify(demoted.body)).toBe(400);
-      expect(demoted.body).toMatchObject({ code: "change_message_required" });
 
       const revisedSpec = await router.invoke({
         method: "PUT",

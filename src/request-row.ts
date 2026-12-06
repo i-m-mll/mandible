@@ -55,8 +55,8 @@ export function mapRow(row: Record<string, unknown>): MandibleRequest {
     cwd: row.cwd == null ? null : String(row.cwd),
     diff_summary: row.diff_summary == null ? null : String(row.diff_summary),
     commit_message: row.commit_message == null ? null : String(row.commit_message),
-    // Issue 7d64d8f — non-null marks `commit_message` as the canonical,
-    // agent-authored change message bound to these exact bytes.
+    verification: row.verification == null ? null : String(row.verification),
+    caveats: row.caveats == null ? null : String(row.caveats),
     commit_message_digest:
       row.commit_message_digest == null ? null : String(row.commit_message_digest),
     narrative: row.narrative == null ? null : String(row.narrative),

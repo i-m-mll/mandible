@@ -69,14 +69,14 @@ Key optional fields:
 - `session_id` — Links the request to the agent session that submitted it.
 - `repo`, `base_branch`, `head_branch` — Branch metadata for merge requests.
 - `diff_summary` — Unified diff content; merge submission replaces it with the server capture.
-- `commit_message` — The proposed merge commit message. Its prose does not establish issue links or closure intent.
-- `canonical_message` — Declares `commit_message` to be the agent-authored canonical change message. The daemon validates the machine-owned envelope (a `Verification:` section matching the `verification` field, no `#`-leading lines), canonicalizes the bytes, stores them back, and records the SHA-256 of those exact bytes in `commit_message_digest`; `mandible request land` then commits exactly those bytes. Both are immutable once the request leaves `pending`; an explicit `canonical_message: false` demotes the message back to free-form review text while still pending.
-- `verification` — The `Verification:` section text. Required whenever `canonical_message` is true.
+- `commit_message` — The authored Description. For a merge it says what was done; its prose does not establish issue links or closure intent.
+- `verification` — Merge only, required: why we believe the change achieves its goal.
+- `caveats` — Merge only, optional: known limitations and uncertainty, including any post-merge manual step.
 - `narrative` — Optional authored Markdown for a merge review. Change directives resolve unique proposed quotations in files from the inventory. See [Approval Description](../approval-description.md).
 
-Merge requests, including supersessions, require `canonical_message: true` with a non-empty `commit_message` and `verification`; the submission route refuses them otherwise with code `change_message_required`. A revision that edits a merge request's message must leave a canonical message with its verification text. Requests submitted before this rule keep their other revision, approval, and execution paths.
+Mandible generates a merge's Git message from its fields: `Merge <head_branch>: <title>`, the Description, `Verification:` and, when present, `Caveats:`. Each field is stored in canonical form, `commit_message_digest` is the SHA-256 of the exact generated message, and `mandible request land` commits exactly those bytes. Submission and every revision of the title, head branch, Description, Verification or Caveats recompute the digest; all of them are immutable once the request leaves `pending`. Merge requests, including supersessions, without a nonblank Description and Verification are refused with code `change_message_required`, as is a `#`-leading line in any field. A merge request submitted before the fields were separate has a null `verification`: its stored `commit_message` is its whole Git message, unchanged. The retired `canonical_message` field is refused.
 
-Requests carry no separate spec. The change message states intent; post-merge manual steps go under its `Caveats:` section, and a substantial design belongs in a tracked document registered as an artifact and linked to the request's issue. The submission and revision routes refuse `spec_content`. Requests submitted earlier keep their stored spec, which the approval page shows read-only.
+Requests carry no separate spec. The change message states intent; post-merge manual steps go under its Caveats, and a substantial design belongs in a tracked document registered as an artifact and linked to the request's issue. The submission and revision routes refuse `spec_content`. Requests submitted earlier keep their stored spec, which the approval page shows read-only.
 
 - `issue_references` — Issue IDs attached for review context/provenance; these do not close on merge.
 - `issue_closures` — Issue IDs to close on successful merge.

@@ -5,7 +5,7 @@ import { resolveProjectRefAsync, type RegistryProject } from "./ledger/project-r
 import { compiledBuildDigest, readBuildRevision, runtimeDependenciesDigest } from "../scripts/build-revision.mjs";
 import type { Db } from "./db.js";
 import { readGitCommitFacts } from "./git-object-facts.js";
-import { canonicalizeChangeMessage } from "./request-change-message.js";
+import { canonicalizeChangeMessage, composeMergeMessage } from "./request-change-message.js";
 import { reviewedMergeMessage } from "./feedback/review-attestation.js";
 import { acceptedReleaseSelection, AcceptedReleaseSelectionRefusal, type AcceptedReleaseSelection } from './accepted-release-selection.js';
 import { authorizedMergeSignerLines, extractAtomicMergeState, extractSuccessfulMergeCommitSha, verifyApprovedMerge } from "./request-signature-verification.js";
@@ -131,8 +131,8 @@ function readPublicationState(db: Db, binding: RuntimeHookIdentity & Pick<Runtim
         || JSON.stringify(JSON.parse(liveSelection.payload).payload) !== JSON.stringify(selected.selection)) fail('accepted release selection was removed or vetoed');
   }
   if (binding.mergeBase && binding.mergeBase !== base || binding.mergeHead && binding.mergeHead !== head) fail("reviewed revisions differ");
-  for (const field of ["command", "repo", "base_branch", "head_branch", "approved_by_user_id", "commit_message", "commit_message_digest"]) {
-    if (row[field] !== frozen[field]) fail(`frozen ${field} differs`);
+  for (const field of ["command", "repo", "base_branch", "head_branch", "approved_by_user_id", "title", "commit_message", "verification", "caveats", "commit_message_digest"]) {
+    if ((row[field] ?? null) !== (frozen[field] ?? null)) fail(`frozen ${field} differs`);
   }
   const atomic = extractAtomicMergeState(row.output ?? "");
   if (atomic.invalid || atomic.prepared && (atomic.prepared.merge_sha !== commit || atomic.prepared.base_sha !== base || atomic.prepared.head_sha !== head || atomic.prepared.tree_sha !== tree) ||
@@ -199,7 +199,7 @@ export async function verifyRuntimeHandoffPublication(db: Db, binding: RuntimePu
   if (published.parents.join(" ") !== `${base} ${head}` || published.tree !== tree) fail("published candidate object differs");
   if ((await git(["rev-parse", "HEAD"])) !== commit || (await git(["rev-parse", `refs/heads/${row.base_branch}`])) !== commit ||
       (await git(["write-tree"])) !== tree || (await git(["status", "--porcelain", "--untracked-files=no"]))) fail("exact applied checkout differs");
-  if (state.frozen.commit_message_digest && canonicalizeChangeMessage(reviewedMergeMessage(published.message)) !== state.frozen.commit_message) fail("canonical merge message differs");
+  if (state.frozen.commit_message_digest && canonicalizeChangeMessage(reviewedMergeMessage(published.message)) !== composeMergeMessage(state.frozen)) fail("canonical merge message differs");
   const names = ledgerRequestNames(db);
   if (JSON.stringify(db.prepare(`SELECT * FROM ${names.requests} WHERE id = ?`).get(binding.requestId)) !== JSON.stringify(row) ||
       JSON.stringify(db.prepare(`SELECT ${names.withRequestId} FROM ${names.request_hook_executions} WHERE id = ?`).get(binding.executionId)) !== JSON.stringify(hook)) fail("request or hook changed during publication observation");

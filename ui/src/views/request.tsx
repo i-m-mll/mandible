@@ -172,8 +172,9 @@ export type MandibleRequest = {
   deletions?: number;
   /** The authored Description, using its historical signed-record key. */
   commit_message?: string;
-  // Issue 7d64d8f — present when commit_message is the agent-authored
-  // canonical change message the merge will commit verbatim.
+  /** A merge's authored Verification and Caveats; null on legacy merges, whose Description is their whole Git message. */
+  verification?: string | null;
+  caveats?: string | null;
   commit_message_digest?: string | null;
   spec_content?: string;
   diff_summary?: string;
@@ -415,15 +416,6 @@ function formatNumber(value: number): string {
 
 function uniqueStrings(values: string[]): string[] {
   return Array.from(new Set(values.filter(Boolean)));
-}
-
-/** Parse [branch-name] prefix from commit message first line. */
-function parseBranchTag(message: string): { branch: string | null; body: string } {
-  const match = message.match(/^\[([^\]]+)\]\s*/);
-  if (match) {
-    return { branch: match[1], body: message.slice(match[0].length) };
-  }
-  return { branch: null, body: message };
 }
 
 function looksLikeBranchName(value: string): boolean {
@@ -971,6 +963,8 @@ function RequestDetail({
   const normalizeDisclosure = (value: unknown, expanded: boolean) => typeof value === 'boolean' ? value : expanded;
   const [showSpec, setShowSpec] = usePersistedViewState(`request-spec-expanded:${getRequestId(request)}`, normalizeDisclosure, false);
   const [showDirtyNote, setShowDirtyNote] = usePersistedViewState(`request-protected-root-expanded:${getRequestId(request)}`, normalizeDisclosure, true);
+  const [showVerification, setShowVerification] = usePersistedViewState(`request-verification-expanded:${getRequestId(request)}`, normalizeDisclosure, true);
+  const [showCaveats, setShowCaveats] = usePersistedViewState(`request-caveats-expanded:${getRequestId(request)}`, normalizeDisclosure, true);
   const [savedViewMode, setSavedViewMode] = usePersistedViewState<RequestDetailView>(
     `request-review-tab:${getRequestId(request)}`,
     (value, defaults) => value === 'abstract' || value === 'console' || value === 'diff' || value === 'breakdown' ? value : defaults,
@@ -1040,16 +1034,10 @@ function RequestDetail({
   const rejectButton = useRef<HTMLButtonElement>(null);
 
   const commitMsg = typeof request.commit_message === 'string' ? request.commit_message : '';
-  const canonicalDigest =
-    typeof request.commit_message_digest === 'string' && request.commit_message_digest
-      ? request.commit_message_digest
-      : '';
-  const isCanonicalMessage = canonicalDigest !== '' && commitMsg !== '';
   const specContent = typeof request.spec_content === 'string' ? request.spec_content : '';
   const dirtyAction = request.protected_root_dirty_action ?? null;
   const diffRaw = typeof request.diff_summary === 'string' ? request.diff_summary : '';
 
-  const commitBranch = useMemo(() => isCanonicalMessage ? parseBranchTag(commitMsg).branch : null, [commitMsg, isCanonicalMessage]);
   const specHtml = useMemo(
     () => specContent ? linkifyArtifactRefs(renderMarkdown(specContent)) : '',
     [specContent],
@@ -1072,6 +1060,8 @@ function RequestDetail({
   const narrativeOrder = hasNarrative && changeOrder === 'narrative' && !navigation.file
     && review.navigation?.comment.source.kind !== 'request_file';
   const description = review.data?.round.bindings.find(binding => binding.source.kind === 'request_description');
+  const verificationBinding = review.data?.round.bindings.find(binding => binding.source.kind === 'request_verification');
+  const caveatsBinding = review.data?.round.bindings.find(binding => binding.source.kind === 'request_caveats');
   const comparedVersion = review.data?.versions.find(version => version.id === review.target?.id);
   const historical = review.target?.kind === 'revision';
   const displayedDescription = historical ? comparedVersion?.description : description?.source.kind === 'request_description'
@@ -1094,7 +1084,9 @@ function RequestDetail({
   };
   const selectComment = (comment: RequestReviewComment) => {
     if (review.readOnly) review.selectComparison();
-    if (comment.source.kind === 'request_description') {
+    if (comment.source.kind === 'request_description' || comment.source.kind === 'request_verification' || comment.source.kind === 'request_caveats') {
+      if (comment.source.kind === 'request_verification') setShowVerification(true);
+      if (comment.source.kind === 'request_caveats') setShowCaveats(true);
       setViewMode('abstract');
     } else {
       if (comment.source.kind === 'request_narrative') setChangeOrder('narrative');
@@ -1302,10 +1294,8 @@ function RequestDetail({
   const branchMetadata = (
     <span className="request-detail__branch-meta">
       {requestKindName(requestType)}
-      {(headBranch && baseBranch) ? (
-        <>{' · '}<code>{headBranch}</code>{' \u2192 '}<code>{baseBranch}</code></>
-      ) : commitBranch ? (
-        <>{' · '}<code>{commitBranch}</code></>
+      {headBranch ? (
+        <>{' · '}<code>{headBranch}</code>{baseBranch ? <>{' \u2192 '}<code>{baseBranch}</code></> : null}</>
       ) : null}
       {request.merge_effective_head_sha && request.merge_head_sha ? (
         <>{' · verification at '}<code>{request.merge_head_sha.slice(0, 12)}</code></>
@@ -1599,6 +1589,18 @@ function RequestDetail({
                   value={displayedDescription}
                   label="Request description" previewPolicy={getRequestType(request) === 'merge' ? MERGE_DESCRIPTION_PREVIEW : REQUEST_DESCRIPTION_PREVIEW} />
               </div>
+            ) : null}
+            {!historical && request.verification ? (
+              <CollapsiblePanel title="Verification" expanded={showVerification} onExpandedChange={setShowVerification} bodyClassName="spec-panel">
+                <RequestReviewMarkdown review={review} binding={review.readOnly ? undefined : verificationBinding}
+                  value={request.verification} label="Request verification" previewPolicy={MERGE_DESCRIPTION_PREVIEW} />
+              </CollapsiblePanel>
+            ) : null}
+            {!historical && request.caveats ? (
+              <CollapsiblePanel title="Caveats" expanded={showCaveats} onExpandedChange={setShowCaveats} bodyClassName="spec-panel">
+                <RequestReviewMarkdown review={review} binding={review.readOnly ? undefined : caveatsBinding}
+                  value={request.caveats} label="Request caveats" previewPolicy={MERGE_DESCRIPTION_PREVIEW} />
+              </CollapsiblePanel>
             ) : null}
             {dirtyAction && (
               <CollapsiblePanel

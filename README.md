@@ -80,14 +80,14 @@ A request (request) is how an agent asks for an operation it may not perform its
 ```bash
 mandible request list --head feature/x                       # find an existing request first
 mandible request check --branch feature/x --repo <repo>      # clean against the target and the queue?
-mandible request merge feature/x --title 'Merge feature/x: outcome' \
-  --closes-issue <id> --message-file change.md \
-  --verification 'bun run test passes'
+mandible request merge feature/x --title 'outcome' \
+  --closes-issue <id> --message-file description.md \
+  --verification 'bun run test passes' --caveats 'known limitation'
 ```
 
 A merge request binds to one committed, issue-linked work unit owned by the submitting credential. The daemon runs a read-only merge preflight against the target and against every queued request for the same target, so independent branches queue together and a conflicting one is refused with the clashing files. Issue references and closures are structured fields on the request, never commit-message prose.
 
-**Change message.** Every merge request carries one canonical change message: the agent writes the outcome, a `Why:` paragraph, and optional `Caveats:` for anything to be done by hand after the merge; the CLI makes the subject `Merge <branch>: <title>` from the request title (at most 72 characters), puts the message in the body, and adds the `Verification:` section. The daemon stores the exact bytes and their digest, freezes them after approval, and commits exactly those bytes.
+**Change message.** A merge request carries its review text as fields: the Description (what was done), Verification (why we believe it achieves its goal) and optional Caveats (known limitations and uncertainty, including anything to be done by hand after the merge). Mandible generates the merge commit message from them: the subject `Merge <branch>: <title>` from the request title (at most 72 characters), the Description, `Verification:` and `Caveats:`. The daemon stores the digest of those exact bytes, recomputes it on every revision, freezes it after approval, and commits exactly those bytes.
 
 **Approval and execution.** Approving a protected merge takes one Touch ID match: the approval key signs the exact merge commit, built from the reviewed tree and parents, and Mandible verifies the signature before anything is written. The executor then publishes that commit by compare-and-swap and never invokes a signer. The protected base is audited back to the newest recorded Mandible merge, and commits that are neither Mandible merges nor operator-signed are listed on the request. Merged branches go to reversible trash custody (`mandible trash`), which keeps a worktree's unique bytes, including ignored files.
 

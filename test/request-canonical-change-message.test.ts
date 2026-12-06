@@ -11,7 +11,8 @@ import {
   changeMessageDigest,
   isCanonicalChangeMessage,
   COMMIT_SUBJECT_MAX_LENGTH,
-  validateCanonicalChangeMessage,
+  composeMergeMessage,
+  mergeChangeMessageRequirement,
 } from "../src/request-change-message.js";
 import { RequestQueue } from "../src/request-queue.js";
 import { setupOperator } from "../src/users/store.js";
@@ -156,60 +157,43 @@ describe("canonical change message bytes", () => {
   });
 });
 
-describe("canonical change message envelope validation", () => {
+describe("merge Git message composition", () => {
   const FIELDS = {
-    verification: "Focused suites pass.",
-    issueReferences: ["7d64d8f"],
-    issueClosures: ["abc1234"],
+    title: "Canonical change message",
+    head_branch: "feature/x",
+    commit_message: "Merge messages are generated.\n\nWhy:\nReview text is fields.\n",
+    verification: "Focused suites pass.\n",
   };
-  const VALID = [
-    "Merge feature/x: outcome",
-    "",
-    "Why:",
-    "Because.",
-    "",
-    "Verification:",
-    "Focused suites pass.",
-    "",
-    "Mandible-Issue: 7d64d8f",
-    "Mandible-Issue: abc1234",
-    "",
-  ].join("\n");
 
-  it("accepts a message whose machine-owned envelope matches the structured fields", () => {
-    expect(validateCanonicalChangeMessage(VALID, FIELDS)).toBeNull();
+  it("generates subject, Description, Verification and Caveats from the fields", () => {
+    expect(composeMergeMessage({ ...FIELDS, caveats: "Legacy rows keep their bytes.\n" })).toBe([
+      "Merge feature/x: Canonical change message",
+      "",
+      "Merge messages are generated.",
+      "",
+      "Why:",
+      "Review text is fields.",
+      "",
+      "Verification:",
+      "Focused suites pass.",
+      "",
+      "Caveats:",
+      "Legacy rows keep their bytes.",
+      "",
+    ].join("\n"));
+    expect(composeMergeMessage({ ...FIELDS, caveats: null })).not.toContain("Caveats:");
   });
 
-
-
-
-  it("refuses a Verification section that does not match the structured field", () => {
-    const forged = VALID.replace("Focused suites pass.", "I promise it works.");
-    expect(validateCanonicalChangeMessage(forged, FIELDS)).toContain("Verification");
-
-    const doubled = VALID.replace(
-      "Why:\nBecause.",
-      "Why:\nBecause.\n\nVerification:\nFocused suites pass.",
-    );
-    expect(validateCanonicalChangeMessage(doubled, FIELDS)).toContain("exactly one");
+  it("returns a legacy row's stored message byte-for-byte", () => {
+    const stored = "Merge feature/old: whatever the CLI composed\n\nVerification:\nold\n";
+    expect(composeMergeMessage({ ...FIELDS, commit_message: stored, verification: null })).toBe(stored);
   });
 
-  it("refuses a '#'-leading line anywhere", () => {
-    const forged = VALID.replace("Because.", "Because.\n#not a comment to git");
-    expect(validateCanonicalChangeMessage(forged, FIELDS)).toContain("'#'");
-  });
-
-
-  it("constrains the verification text itself", () => {
-    for (const verification of ["", "   ", "one\n\ntwo", "#comment"]) {
-      expect(validateCanonicalChangeMessage(VALID, { ...FIELDS, verification })).not.toBeNull();
-    }
-    expect(validateCanonicalChangeMessage(VALID, { ...FIELDS, verification: undefined }))
-      .toContain("requires the structured 'verification' field");
-  });
-
-  it("refuses bytes that are not already canonical", () => {
-    expect(validateCanonicalChangeMessage(`${VALID}\n`, FIELDS)).toContain("canonical form");
+  it("refuses review text git's message cleanup would change, or no Verification", () => {
+    expect(mergeChangeMessageRequirement(FIELDS)).toBeNull();
+    expect(mergeChangeMessageRequirement({ ...FIELDS, caveats: "fine\n#stripped" })).toContain("Caveats");
+    expect(mergeChangeMessageRequirement({ ...FIELDS, commit_message: "#heading" })).toContain("Description");
+    expect(mergeChangeMessageRequirement({ ...FIELDS, verification: "  " })).toContain("--verification");
   });
 });
 
@@ -288,7 +272,7 @@ describe("request CLI change message composition", () => {
     };
   }
 
-  it("composes the canonical template from prose plus machine-owned parts", async () => {
+  it("sends the Description, Verification and Caveats as separate fields", async () => {
     const server = await submitServer();
     try {
       const releaseRoot = path.join(homeDir, "release", "Resources");
@@ -309,10 +293,6 @@ describe("request CLI change message composition", () => {
           "",
           "Why:",
           "Merge commits carried no information about a delivery.",
-          "",
-          "Caveats:",
-          "Legacy requests keep git's default message.",
-          "",
         ].join("\n"),
         "utf8",
       );
@@ -332,6 +312,8 @@ describe("request CLI change message composition", () => {
           messageFile,
           "--verification",
           "Focused vitest suites pass.",
+          "--caveats",
+          "Legacy requests keep git's default message.",
         ],
         server.port,
         releaseRoot,
@@ -341,27 +323,14 @@ describe("request CLI change message composition", () => {
       expect(server.bodies).toHaveLength(1);
       const body = server.bodies[0]!;
       expect(body.command).toBe("mandible request land feature/canonical --into main");
-      expect(body.canonical_message).toBe(true);
+      expect(body).not.toHaveProperty("canonical_message");
+      expect(body.title).toBe("Canonical change message");
+      expect(body.head_branch).toBe("feature/canonical");
       expect(body.verification).toBe("Focused vitest suites pass.");
-      // The closure issue is referenced, never closed, by the message: closure
-      // stays with the structured issue_closures field.
+      expect(body.caveats).toBe("Legacy requests keep git's default message.");
       expect(body.commit_message).toBe(
-        [
-          "Merge feature/canonical: Canonical change message",
-          "",
-          "merge messages are now agent-authored",
-          "",
-          "Why:",
-          "Merge commits carried no information about a delivery.",
-          "",
-          "Verification:",
-          "Focused vitest suites pass.",
-          "",
-          "Caveats:",
-          "Legacy requests keep git's default message.",
-        ].join("\n"),
+        "merge messages are now agent-authored\n\nWhy:\nMerge commits carried no information about a delivery.",
       );
-      expect(String(body.commit_message)).not.toContain("Closes-Mandible-Issue");
       expect(body.issue_closures).toEqual(["abc1234"]);
     } finally {
       await server.close();
@@ -374,13 +343,13 @@ describe("request CLI change message composition", () => {
       const base = ["request", "merge", "feature/canonical", "--title", "x", "--issue", "7d64d8f"];
       const noMessage = await submitAndCapture([...base, "--verification", "ok"], server.port);
       expect(noMessage.status).toBe(2);
-      expect(noMessage.stderr).toContain("(--message <text> | --message-file <file>): the canonical change message");
+      expect(noMessage.stderr).toContain("(--message <text> | --message-file <file>):");
       expect(noMessage.stderr).not.toContain("--verification <text>:");
 
       const noVerification = await submitAndCapture(
         [...base, "--message", "outcome\n\nWhy:\nBecause."], server.port);
       expect(noVerification.status).toBe(2);
-      expect(noVerification.stderr).toContain("--verification <text>: the checks you ran");
+      expect(noVerification.stderr).toContain("--verification <text>:");
       expect(server.bodies).toHaveLength(0);
     } finally {
       await server.close();
@@ -400,22 +369,21 @@ describe("request CLI change message composition", () => {
       expect(server.bodies).toHaveLength(0);
       const fits = await submitAndCapture(args("é".repeat(COMMIT_SUBJECT_MAX_LENGTH)), server.port);
       expect(fits.status, fits.stderr).toBe(0);
-      expect(String(server.bodies[0]!.commit_message).split("\n")[0])
-        .toBe(`Merge feature/canonical: ${"é".repeat(COMMIT_SUBJECT_MAX_LENGTH)}`);
+      expect(server.bodies[0]!.title).toBe("é".repeat(COMMIT_SUBJECT_MAX_LENGTH));
     } finally {
       await server.close();
     }
   });
 
-  it("refuses malformed change messages, verification text and issue references before submission", async () => {
+  it("refuses malformed review text and issue references before submission", async () => {
     const server = await submitServer();
     const message = "outcome\n\nWhy:\nBecause.";
     try {
       for (const args of [
-        ["--message", "outcome\n\nVerification:\nI promise it works.", "--verification", "ok"],
         ["--message", "outcome\n\n# a comment line", "--verification", "ok"],
         ["--message", "a", "--message-file", "/dev/null", "--verification", "ok"],
-        ["--message", message, "--verification", "one\n\ntwo"],
+        ["--message", message, "--verification", "   "],
+        ["--message", message, "--verification", "ok", "--caveats", "#not a comment to git"],
         ["--message", message, "--verification", "ok", "--issue", "7d64d8f\nMandible-Issue: deadbee"],
       ]) {
         const result = await submitAndCapture(
@@ -432,52 +400,36 @@ describe("request CLI change message composition", () => {
 
 });
 
-describe("request queue canonical message storage", () => {
+describe("request queue merge field storage", () => {
   function newQueue(): { db: InstanceType<typeof SqliteDatabase>; queue: RequestQueue } {
     const db = migratedMemoryDb();
     setupOperator(db, { slug: "canonical-test", display_name: "Canonical Test" });
     return { db, queue: new RequestQueue({ db, backgroundMaintenance: false }) };
   }
 
-  const VERIFICATION = "Focused suites pass.";
-  function message(subject: string): string {
-    return [
-      `Merge feature/x: ${subject}`,
-      "",
-      "Why:",
-      "Because.",
-      "",
-      "Verification:",
-      VERIFICATION,
-      "",
-      "Mandible-Issue: 7d64d8f",
-      "",
-    ].join("\n");
-  }
-  function canonicalSubmission(subject: string): Parameters<RequestQueue["submit"]>[0] {
+  function submission(description: string): Parameters<RequestQueue["submit"]>[0] {
     return {
       command: "echo canonical",
       title: "Canonical",
-      commit_message: message(subject),
-      canonical_message: true,
-      verification: VERIFICATION,
+      head_branch: "feature/x",
+      commit_message: description,
+      verification: "Focused suites pass.",
       issue_references: ["7d64d8f"],
     };
   }
 
-  it("stores canonical bytes and their digest when the submitter declares one", async () => {
+  it("stores the fields canonically and digests the exact generated Git message", async () => {
     const { db, queue } = newQueue();
     try {
-      const raw = message("outcome").replace(/\n/g, "\r\n").concat("\r\n\r\n");
-      const request = (await queue.submit({ ...canonicalSubmission("outcome"), commit_message: raw }));
-      const canonical = canonicalizeChangeMessage(raw);
-      expect(request.commit_message).toBe(canonical);
-      // The digest binds the stored octets exactly, terminal newline included.
-      expect(request.commit_message_digest).toBe(changeMessageDigest(canonical));
-      expect(isCanonicalChangeMessage(request.commit_message ?? "")).toBe(true);
-      expect((await queue.getRequest(request.id))?.commit_message_digest).toBe(
-        request.commit_message_digest,
-      );
+      const request = await queue.submit({
+        ...submission("Outcome.\r\n\r\n\r\nWhy:\r\nBecause.   \r\n"), caveats: "  \n",
+      });
+      expect(request.commit_message).toBe("Outcome.\n\nWhy:\nBecause.\n");
+      expect(request.verification).toBe("Focused suites pass.\n");
+      expect(request.caveats).toBeNull();
+      const expected = "Merge feature/x: Canonical\n\nOutcome.\n\nWhy:\nBecause.\n\nVerification:\nFocused suites pass.\n";
+      expect(request.commit_message_digest).toBe(changeMessageDigest(expected));
+      expect((await queue.getRequest(request.id))?.commit_message_digest).toBe(request.commit_message_digest);
     } finally {
       db.close();
     }
@@ -487,9 +439,9 @@ describe("request queue canonical message storage", () => {
     const { db, queue } = newQueue();
     try {
       const long = "t".repeat(COMMIT_SUBJECT_MAX_LENGTH + 1);
-      await expect(queue.submit({ ...canonicalSubmission("outcome"), title: long }))
+      await expect(queue.submit({ ...submission("Outcome."), title: long }))
         .rejects.toThrow(expect.objectContaining({ status: 400 }));
-      const request = await queue.submit(canonicalSubmission("outcome"));
+      const request = await queue.submit(submission("Outcome."));
       await expect(queue.update(request.id, { title: long })).rejects.toThrow(expect.objectContaining({ status: 400 }));
       expect((await queue.getRequest(request.id))?.title).toBe("Canonical");
     } finally {
@@ -497,117 +449,65 @@ describe("request queue canonical message storage", () => {
     }
   });
 
-  it("refuses a canonical submission whose envelope does not match the structured fields", async () => {
+  it("refuses a merge without Verification, or with text git would strip", async () => {
     const { db, queue } = newQueue();
     try {
-      const opaque = (await queue.submit({
-        ...canonicalSubmission("opaque issue-looking text"),
-        commit_message: message("opaque issue-looking text").replace(
-          "Mandible-Issue: 7d64d8f", "Closes-Mandible-Issue: deadbee"),
-      }));
-      expect(opaque.issue_references).toEqual(["7d64d8f"]);
-      expect(opaque.issue_closures).toBeNull();
-      expect(opaque.issue_ids).toBeNull();
-
-      await expect((async () =>
-        (await queue.submit({
-          ...canonicalSubmission("outcome"),
-          commit_message: message("outcome").replace("Because.", "Because.\n#stripped by git"),
-        }))()),
-      ).rejects.toThrow(expect.objectContaining({ status: 400 }));
-
-      await expect((async () =>
-        (await queue.submit({ ...canonicalSubmission("outcome"), verification: "Something else." }))()),
-      ).rejects.toThrow(expect.objectContaining({ status: 400 }));
-
-      await expect((async () =>
-        (await queue.submit({ ...canonicalSubmission("outcome"), verification: undefined }))()),
-      ).rejects.toThrow(expect.objectContaining({ status: 400 }));
-
-      expect((await queue.submit({
-        ...canonicalSubmission("new references"), issue_references: ["7d64d8f", "deadbee"],
-      })).issue_references).toEqual(["7d64d8f", "deadbee"]);
+      for (const fields of [{ verification: undefined }, { verification: "  " }, { caveats: "#stripped by git" },
+        { commit_message: "Outcome.\n#stripped by git" }]) {
+        await expect(queue.submit({ ...submission("Outcome."), ...fields }))
+          .rejects.toThrow(expect.objectContaining({ status: 400 }));
+      }
     } finally {
       db.close();
     }
   });
 
-  it("uses structured fields for reference-only ledger links", async () => {
+  it("recomputes the digest when the title or any field is revised", async () => {
     const { db, queue } = newQueue();
     try {
-      // Reference-only structured fields never create closure links.
-      const request = (await queue.submit(canonicalSubmission("outcome")));
-
-      const links = db.prepare(
-        "SELECT issue_id, link_type FROM ledger_request_issue_links WHERE request_id = ?",
-      ).all(request.id) as Array<{ issue_id: string; link_type: string }>;
-      expect(links.every((link) => link.link_type !== "resolves")).toBe(true);
-      expect(links.every((link) => link.link_type !== "fixed_by")).toBe(true);
+      const request = await queue.submit(submission("First."));
+      const digests = new Set([request.commit_message_digest]);
+      for (const fields of [{ commit_message: "Second." }, { verification: "Other checks pass." },
+        { caveats: "One limitation." }, { title: "Renamed" }]) {
+        const updated = await queue.update(request.id, fields);
+        expect(updated.commit_message_digest).toBe(changeMessageDigest(composeMergeMessage(updated)));
+        digests.add(updated.commit_message_digest);
+      }
+      expect(digests.size).toBe(5);
     } finally {
       db.close();
     }
   });
 
-  it("recomputes the digest for a pending edit", async () => {
+  it("keeps a legacy merge's stored message until its Description and Verification are revised together", async () => {
     const { db, queue } = newQueue();
     try {
-      const request = (await queue.submit(canonicalSubmission("first")));
-      const updated = (await queue.update(request.id, {
-        commit_message: message("second"),
-        verification: VERIFICATION,
-      }));
-      expect(updated.commit_message).toBe(message("second"));
-      expect(updated.commit_message_digest).toBe(changeMessageDigest(message("second")));
-      expect(updated.commit_message_digest).not.toBe(request.commit_message_digest);
+      const request = await queue.submit(submission("First."));
+      const legacy = "Merge feature/x: Canonical\n\nFirst.\n\nVerification:\nold\n";
+      db.prepare("UPDATE requests SET commit_message = ?, verification = NULL, caveats = NULL, commit_message_digest = ? WHERE id = ?")
+        .run(legacy, changeMessageDigest(legacy), request.id);
+      await expect(queue.update(request.id, { title: "Renamed" })).rejects.toThrow(expect.objectContaining({ status: 400 }));
+      await expect(queue.update(request.id, { verification: "New." })).rejects.toThrow(expect.objectContaining({ status: 400 }));
+      expect((await queue.getRequest(request.id))?.commit_message).toBe(legacy);
+      const revised = await queue.update(request.id, { commit_message: "Second.", verification: "New." });
+      expect(revised.commit_message).toBe("Second.\n");
+      expect(revised.commit_message_digest).toBe(changeMessageDigest(composeMergeMessage(revised)));
     } finally {
       db.close();
     }
   });
 
-  it("refuses demoting the exact Git document on a merge", async () => {
+  it("refuses to change the reviewed text once the request leaves pending", async () => {
     const { db, queue } = newQueue();
     try {
-      const request = (await queue.submit(canonicalSubmission("first")));
-      await expect((async () => (await queue.update(request.id, { canonical_message: false }))())).rejects
-        .toThrow(expect.objectContaining({ status: 400 }));
-      expect((await queue.getRequest(request.id))?.commit_message_digest).toBe(request.commit_message_digest);
-    } finally { db.close(); }
-  });
-
-  it("refuses to mutate a canonical message once the request leaves pending", async () => {
-    const { db, queue } = newQueue();
-    try {
-      const request = (await queue.submit(canonicalSubmission("first")));
+      const request = await queue.submit(submission("First."));
       db.prepare("UPDATE requests SET status = 'approved' WHERE id = ?").run(request.id);
-
-      await expect((async () =>
-        (await queue.update(request.id, { commit_message: message("tampered"), verification: VERIFICATION }))()),
-      ).rejects.toThrow(expect.objectContaining({ status: 409 }));
-      // Demotion is a mutation of the frozen binding too.
-      await expect((async () => (await queue.update(request.id, { canonical_message: false }))())).rejects.toThrow(
-        expect.objectContaining({ status: 409 }),
-      );
-
-      const stored = (await queue.getRequest(request.id));
+      for (const fields of [{ commit_message: "Tampered." }, { verification: "Tampered." }, { title: "Tampered" }]) {
+        await expect(queue.update(request.id, fields)).rejects.toThrow();
+      }
+      const stored = await queue.getRequest(request.id);
       expect(stored?.commit_message).toBe(request.commit_message);
       expect(stored?.commit_message_digest).toBe(request.commit_message_digest);
-    } finally {
-      db.close();
-    }
-  });
-
-  it("refuses editing undigested review text after approval", async () => {
-    const { db, queue } = newQueue();
-    try {
-      const request = (await queue.submit({
-        type: "config-change",
-        command: "echo legacy",
-        title: "Legacy",
-        commit_message: "- one",
-      }));
-      db.prepare("UPDATE requests SET status = 'approved' WHERE id = ?").run(request.id);
-      await expect((async () => (await queue.update(request.id, { commit_message: "- two" }))())).rejects
-        .toThrow(/Only pending requests can be revised/);
     } finally {
       db.close();
     }

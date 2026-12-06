@@ -313,11 +313,11 @@ describe("request immutable lifecycle", () => {
     const request = (await submit());
     const router = authenticatedTestRouter(operator, { credentialId: credential.id });
     registerRequestRoutes(router, queue, inlineLedgerReader(() => queue.db));
-    const edited = "Merge feature/original: Explain the reviewed change\r\n\r\nWhy:\r\nMake the action understandable.\r\n\r\nVerification:\r\nThe edited document's checks pass.\r\n";
+    const edited = "Explain the reviewed change.\r\n\r\nWhy:\r\nMake the action understandable.\r\n";
     const result = await router.invoke({ method: "PUT", url: `/api/requests/${request.id}`,
-      body: { commit_message: edited, canonical_message: true, verification: "The edited document's checks pass.", expected_revision: 1, expected_custody_generation: 1 } });
+      body: { commit_message: edited, verification: "The edited document's checks pass.", expected_revision: 1, expected_custody_generation: 1 } });
     expect(result.status, JSON.stringify(result.body)).toBe(200);
-    expect((await queue.getRequest(request.id))?.commit_message).toContain("The edited document's checks pass.");
+    expect((await queue.getRequest(request.id))?.verification).toBe("The edited document's checks pass.\n");
     expect((await queue.getRequest(request.id))?.commit_message).not.toContain("\r");
     expect((await queue.getRequest(request.id))?.commit_message_digest).not.toBe(request.commit_message_digest);
     (await queue.dispose());
