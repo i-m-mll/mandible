@@ -34,7 +34,7 @@ beforeEach(() => {
   setDb(db);
   router = new Router();
   registerSessionRoutes(router, new SessionRegistry(db), ORIGIN);
-  registerOverviewRoutes(router, db, ORIGIN);
+  registerOverviewRoutes(router, db, ORIGIN, async () => undefined);
   for (const [id, session, agent, parent] of [
     ["main-row", SESSION, null, null], ["sub-row", SESSION, SUBAGENT, "main-row"], ["other-row", OTHER_SESSION, null, null],
   ] as const) {

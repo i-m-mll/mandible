@@ -43,6 +43,7 @@ import {
 } from "./lifecycle.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerOverviewRoutes } from "./routes/overview.js";
+import { OVERVIEW_NOTICE_KINDS } from "./session-overview/review-actions.js";
 import { registerRequestRoutes } from "./routes/request.js";
 import { registerNoticeRoutes } from "./routes/notices.js";
 import { DEFAULT_WAKE_ENVIRONMENT } from "./notices/wake/environment.js";
@@ -287,7 +288,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     sessionAuthorityDir: process.env.MANDIBLE_LOCAL_SESSION_AUTHORITY_DIR?.trim() || undefined,
   });
   const wakeReconciler = new WakeReconciler({
-    db, routes: new WakeRouteStore(), executors: WAKE_EXECUTORS, environment: DEFAULT_WAKE_ENVIRONMENT, kinds: ["message"], logger,
+    db, routes: new WakeRouteStore(), executors: WAKE_EXECUTORS, environment: DEFAULT_WAKE_ENVIRONMENT, kinds: ["message", OVERVIEW_NOTICE_KINDS.submission], logger,
   });
   const stopWakeWatch = wakeReconciler.watchExecution();
   // Create router and register all partition routes
@@ -363,7 +364,8 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
 
   const reaperTimer = new ReaperTimer(sessionRegistry, logger);
   registerSessionRoutes(router, sessionRegistry, instance.public_origin);
-  registerOverviewRoutes(router, db, instance.public_origin);
+  registerOverviewRoutes(router, db, instance.public_origin,
+    (session) => wakeReconciler.evaluate(session.provider, session.provider_session_id));
 
   registerGraphRoutes(router, ledgerReader);
   registerProviderRoutes(router, ledgerReader);

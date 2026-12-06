@@ -19,6 +19,8 @@ export const OVERVIEW_ITEM_MIGRATIONS: readonly Migration[] = [
       "ALTER TABLE review_rounds__v286 RENAME TO review_rounds",
       ...OVERVIEW_ITEM_SCHEMA.reviewRoundObjects,
       "PRAGMA legacy_alter_table = OFF",
+      "DROP TRIGGER review_response_binding_owner",
+      OVERVIEW_ITEM_SCHEMA.responseBindingOwner,
     ],
   },
 ];

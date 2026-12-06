@@ -1,0 +1,141 @@
+// The user's review of overview items: rounds stored on first use, one submit
+// across items as unsigned checkpoint submissions with one waking notice, drafts
+// that outlive an edit, and closing an item from the overview.
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { AmbientProviderIdentity } from "../src/ambient-provider-identity.js";
+import type { OverviewItem } from "../src/contracts.js";
+import { setDb, type Db } from "../src/db.js";
+import { registerOverviewRoutes } from "../src/routes/overview.js";
+import { registerSessionRoutes } from "../src/routes/sessions.js";
+import { SessionRegistry } from "../src/registry.js";
+import type { Router } from "../src/server.js";
+import { setupOperator } from "../src/users/store.js";
+import { authenticatedTestRouter } from "./helpers/authenticated-router.js";
+import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
+
+const ORIGIN = "https://preview-test.mandible.localhost:19421";
+const SESSION = "4be0c2a1-6b44-4a43-9d2e-0d6f1c9a7e21";
+const agent: AmbientProviderIdentity = { provider: "claude", agent_id: SESSION, session_id: SESSION };
+const CHOICE = ':::spec-item{key="host" type="single_choice" required="true"}\nWhich host?\n::option[Alpha]{key="a"}\n::option[Beta]{key="b"}\n:::\n';
+
+let db: Db;
+let router: Router;
+let woken: string[];
+
+beforeEach(() => {
+  db = migratedMemoryDb();
+  setDb(db);
+  const operator = setupOperator(db, { display_name: "Operator", email: "op@example.test" });
+  router = authenticatedTestRouter(operator);
+  woken = [];
+  registerSessionRoutes(router, new SessionRegistry(db), ORIGIN);
+  registerOverviewRoutes(router, db, ORIGIN, async (session) => { woken.push(session.provider_session_id); });
+  db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, session_id, is_sidechain)
+    VALUES ('main-row', 'claude_code', 'hash', 0, 'main', '2026-10-01T10:00:00Z', ?, 0)`).run(SESSION);
+});
+
+afterEach(() => db.close());
+
+async function call(method: string, url: string, body?: unknown, from: AmbientProviderIdentity | null = null) {
+  const response = await router.invoke({ method, url, ...(body === undefined ? {} : { body }), ...(from ? { ambient_identity: from } : {}) });
+  return { status: response.status, body: response.body as any };
+}
+
+const add = (kind: string, title: string, body = "") => call("POST", "/api/overview/items", { kind, title, body }, agent);
+const items = async (): Promise<OverviewItem[]> => (await call("GET", `/api/sessions/${SESSION}/overview`)).body.items;
+const item = async (ordinal: number) => (await items()).find((entry) => entry.ordinal === ordinal)!;
+const user = (path: string, body: unknown) => call("POST", `/api/sessions/${SESSION}/overview${path}`, body);
+
+async function comment(ordinal: number, quote: string, body: string) {
+  const current = await item(ordinal);
+  const text = `# ${current.title}\n\n${current.body}`;
+  const start = text.indexOf(quote);
+  return user(`/items/${ordinal}/annotations`, { round_id: current.round_id,
+    mutation: { operation: "set", kind: "comment", start_offset: start, end_offset: start + quote.length, quote, body } });
+}
+
+const pending = async () => (await items()).flatMap((entry) => entry.review.pending);
+const notices = () => db.prepare("SELECT subject_kind, recipient_id, responsible_agent_ref, text FROM notifications ORDER BY rowid").all() as any[];
+
+describe("overview item review", () => {
+  it("stores a round on first use and sends one checkpoint submission per item touched, with one waking notice", async () => {
+    await add("ask", "Which host should run the nightly job?", `Both are idle.\n\n${CHOICE}`);
+    await add("note", "Host restarts at noon", "Plan around it.");
+    await add("wait", "Waiting on the nightly run");
+    expect(db.prepare("SELECT COUNT(*) AS n FROM review_rounds").get()).toEqual({ n: 0 });
+
+    const first = await item(1);
+    expect((await user("/items/1/answers", { round_id: first.round_id, key: "host",
+      mutation: { operation: "set", expected_response_event_id: null, value: { option_key: "b" } } })).status).toBe(201);
+    expect((await comment(2, "noon", "It moved to 2pm.")).status).toBe(201);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM review_rounds WHERE owner_kind = 'overview_item'").get()).toEqual({ n: 2 });
+    expect((await item(1)).review.answers).toMatchObject([{ key: "host", value: { option_key: "b" }, sent: false }]);
+
+    const sent = await user("/submit", { pending: await pending() });
+    expect(sent.status).toBe(201);
+    expect(sent.body.submissions.map((submission: any) => submission.item_ordinal)).toEqual([1, 2]);
+    expect(db.prepare(`SELECT DISTINCT attestation_kind FROM briefing_submissions`).all()).toEqual([{ attestation_kind: "checkpoint" }]);
+    expect(woken).toEqual([SESSION]);
+
+    const [notice] = notices();
+    expect(notice).toMatchObject({ subject_kind: "overview_submission", recipient_id: SESSION, responsible_agent_ref: `agent:claude:${SESSION}:${SESSION}` });
+    expect(notice.text).toContain('Item 1, "Which host should run the nightly job?"');
+    expect(notice.text).toContain("answered host: Beta");
+    expect(notice.text).toContain('commented on "noon": It moved to 2pm.');
+    expect(notice.text).not.toContain("Item 3");
+
+    expect(await pending()).toEqual([]);
+    expect((await item(2)).review.annotations).toMatchObject([{ sent: true }]);
+    expect((await user("/submit", { pending: [{ round_id: first.round_id, members: [] }] })).status).toBe(409);
+
+    const shown = await call("GET", "/api/overview/items/1", undefined, agent);
+    expect(shown.body.submissions).toMatchObject([{ current_version: true, answers: [{ key: "host", value: { option_key: "b" } }] }]);
+  });
+
+  it("keeps a draft made before an edit submittable and quotes the text it was made on", async () => {
+    await add("note", "Deploy window", "Deploys pause Friday afternoon.");
+    await comment(1, "Friday afternoon", "Thursday too?");
+    const original = await item(1);
+    await call("PATCH", "/api/overview/items/1", { body: "Deploys pause Friday afternoon and Thursday evening." }, agent);
+
+    const edited = await item(1);
+    expect(edited.round_id).not.toBe(original.round_id);
+    expect(edited.review.annotations).toMatchObject([{ round_id: original.round_id, sent: false, anchor: { status: "preserved", quote: "Friday afternoon" } }]);
+    await comment(1, "Thursday evening", "Good.");
+    expect(edited.review.pending).toHaveLength(1);
+
+    const sent = await user("/submit", { pending: await pending() });
+    expect(sent.body.submissions.map((submission: any) => submission.round_id).sort())
+      .toEqual([original.round_id, edited.round_id].sort());
+    const { text } = notices()[0];
+    expect(text).toContain('(on an earlier version) commented on "Friday afternoon": Thursday too?');
+    expect(text).toContain('commented on "Thursday evening": Good.');
+    expect(db.prepare("SELECT json_extract(source_json, '$.text') AS text FROM review_document_bindings WHERE round_id = ?")
+      .get(original.round_id)).toEqual({ text: "# Deploy window\n\nDeploys pause Friday afternoon." });
+  });
+
+  it("refuses a submit of a review that changed since it was shown", async () => {
+    await add("note", "Deploy window", "Deploys pause Friday afternoon.");
+    await comment(1, "Friday", "Which Friday?");
+    const shown = await pending();
+    await comment(1, "afternoon", "From when?");
+    expect((await user("/submit", { pending: shown })).body.code).toBe("review_conflict");
+    expect(notices()).toEqual([]);
+  });
+
+  it("refuses the review routes to an agent", async () => {
+    await add("note", "Deploy window", "Deploys pause Friday afternoon.");
+    const response = await call("POST", `/api/sessions/${SESSION}/overview/items/1/close`, {}, agent);
+    expect(response.status).toBe(403);
+  });
+
+  it("lets the user close an item, and tells the session without a wake", async () => {
+    await add("ask", "Stop the idle host?");
+    const closed = await user("/items/1/close", {});
+    expect(closed.body.item.state).toMatchObject({ status: "closed", closed_by: { kind: "user" } });
+    expect(notices()).toMatchObject([{ subject_kind: "overview_close", text: 'Mandible: the user closed overview item 1, "Stop the idle host?".' }]);
+    expect(woken).toEqual([]);
+    expect((await comment(1, "idle", "late")).body.code).toBe("item_state_conflict");
+  });
+});
