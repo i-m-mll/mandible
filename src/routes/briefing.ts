@@ -16,6 +16,7 @@ import {
   publishBriefingRun,
   publishBriefingReportRound,
   readAttestedBriefing,
+  recordBriefingCurrentRound,
   resolveBriefingId,
   setBriefingArchived,
   submitBriefingRound,
@@ -1230,6 +1231,27 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
       handleError(res, error);
     }
   }, { operation: { id: "post:/api/briefings/:briefingId/rounds/:roundId/annotations", effects: ["ledger:write"], requestSchema: null, reportingCategory: "briefing" }, fileRpc: "deny" });
+
+  server.post("/api/briefings/:briefingId/current/round", (req, res) => {
+    try {
+      const actor = activeHuman(db, req);
+      const requestBody = body(req);
+      const unexpected = Object.keys(requestBody).find((key) => key !== "commit" && key !== "blob");
+      if (unexpected) throw new BriefingStoreError(`request body contains unsupported field '${unexpected}'`);
+      const { commit, blob } = requestBody;
+      if (typeof commit !== "string" || typeof blob !== "string") {
+        throw new BriefingStoreError("commit and blob must be the shown current text's object ids");
+      }
+      const result = recordBriefingCurrentRound(db, req.params.briefingId, { commit, blob },
+        { userId: actor.user.id, operator: actor.operator });
+      if (result.outcome === "round_added") {
+        broadcast(BRIEFING_EVENTS.roundPublished, { briefing_id: result.briefing_id, round_id: result.round_id });
+      }
+      sendJson(res, result.outcome === "round_added" ? 201 : 200, result);
+    } catch (error) {
+      handleError(res, error);
+    }
+  }, { operation: { id: "post:/api/briefings/:briefingId/current/round", effects: ["ledger:write"], requestSchema: null, reportingCategory: "briefing" }, fileRpc: "deny" });
 
   server.post("/api/briefings/:briefingId/rounds/:roundId/submit", async (req, res) => {
     try {

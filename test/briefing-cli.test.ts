@@ -83,6 +83,27 @@ describe("briefing CLI", () => {
     expect(review.stdout).toContain("binding=none");
   });
 
+  it("shows where the current text stands, and an unrecorded current text with no round", async () => {
+    const briefing = { id: "b6b44e92-ebb4-4a51-ad0f-e27cbcbe7f5e", title: "Policy", description: null, latest_round_id: "r", round_count: 1 };
+    const round = { id: "97975c20-14e4-4d0e-a26a-e62c65f69064", ordinal: 1, artifact_version_id: "artifact-version:64274315d469994cb729604b1adddcb7",
+      created_at: 1, binding: { status: "valid" }, answers: [], annotations: [], latest_submission: null, selected_submission_overlay: null };
+    const current = { commit: "c".repeat(40), blob: "d".repeat(40) };
+    const { env } = spool((request) => ({ status: 200, body: request.path.endsWith("round=current")
+      ? { briefing, current: { ...current, round_id: null }, rounds: [round], selected_round: null,
+        selected_current: { ...current, document: { source: "text" } } }
+      : { briefing, current: { ...current, round_id: round.id }, rounds: [round], selected_round: round, selected_current: null } }));
+
+    const [unrecorded, recorded] = await Promise.all([
+      runCli(["briefing", "show", "b6b44e92", "--round", "current"], { env }),
+      runCli(["briefing", "show", "b6b44e92"], { env }),
+    ]);
+
+    expect(unrecorded.status, unrecorded.stderr).toBe(0);
+    expect(unrecorded.stdout).toMatch(/^\S+ {2}Policy\ncurrent cccccccccccc {2}unrecorded\n$/);
+    expect(recorded.status, recorded.stderr).toBe(0);
+    expect(recorded.stdout).toMatch(/current cccccccccccc {2}round 1\nround 1 of 1/);
+  });
+
   it("separates a round's frozen submission from later changes", async () => {
     const annotation = { annotation_event_id: "a1", annotation_kind: "comment", start_offset: 3, end_offset: 8, quote: "one\ntwo", body: "Why?", replacement_text: null, created_at: 1 };
     const later = { ...annotation, annotation_event_id: "a2", body: "Later" };

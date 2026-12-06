@@ -40,10 +40,15 @@ cmd_archive_state() {
 
 show_view() {
   jq '
-    .selected_round as $round
+    .rounds as $rounds
+    | (.current | if . == null then null
+        else . + {round_ordinal: (.round_id as $id | [$rounds[] | select(.id == $id) | .ordinal][0])} end) as $current
+    | .selected_round as $round
     | ($round.selected_submission_overlay // {}) as $frozen
     | {
         briefing: (.briefing | {id, title, description, latest_round_id, round_count}),
+        current: $current
+      } + if $round == null then {round: null} else {
         round: ($round | {id, ordinal, artifact_version_id, created_at}),
         submission: $round.selected_submission_overlay,
         unsubmitted: {
@@ -52,7 +57,7 @@ show_view() {
           annotations: [$round.annotations[]
             | select(.annotation_event_id as $id | [$frozen.annotations[]?.annotation_event_id] | index($id) | not)]
         }
-      }'
+      } end'
 }
 
 cmd_show() {
@@ -65,7 +70,7 @@ cmd_show() {
   encoded="$(urlencode "$briefing_ref")"
   [[ -z "$round" ]] || query="?round=$(urlencode "$round")"
   response="$(api_get "/api/briefings/$encoded$query")" || die "Failed to read Briefing." 1
-  printf '%s\n' "$response" | jq -e '.selected_round.binding.status == "valid"' >/dev/null \
+  printf '%s\n' "$response" | jq -e '.selected_current != null or .selected_round.binding.status == "valid"' >/dev/null \
     || die "Briefing round is unreadable: $(printf '%s\n' "$response" | jq -r '.selected_round.binding.reason // "no round"')" 1
   submission="$(printf '%s\n' "$response" | jq -r '.selected_round.latest_submission.id // empty')"
   if [[ -n "$submission" ]]; then
@@ -88,6 +93,8 @@ cmd_show() {
         elif .state == "unattested" then "  attestation: unattested (\(.reason))"
         else "  attestation: invalid: \(.reason)" end;
       "\(.briefing.id | mandible_briefing_ref)  \(.briefing.title)",
+      (.current // empty | "current \(.commit[0:12])  \(if .round_id == null then "unrecorded" else "round \(.round_ordinal)" end)"),
+      if .round == null then empty else
       "round \(.round.ordinal) of \(.briefing.round_count)  \(.round.id | mandible_short_id)  \(.round.artifact_version_id | mandible_typed_short_ref)",
       (if .submission == null then "submission: none" else
         (.submission | "submission \(.ordinal)  \(.id | mandible_short_id)  \(.actor.slug)  \(.created_at / 1000 | floor | todate)  annotations=\(.annotations | length)  answers=\(.answers | length)",
@@ -96,7 +103,8 @@ cmd_show() {
       (if (.unsubmitted.answers + .unsubmitted.annotations | length) == 0 then empty else
         "unsubmitted  annotations=\(.unsubmitted.annotations | length)  answers=\(.unsubmitted.answers | length)",
         (.unsubmitted | response_lines)
-      end)'
+      end)
+      end'
   fi
 }
 

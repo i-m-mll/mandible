@@ -2,8 +2,8 @@ import { readArtifactStandingNotes } from "./artifact-standing-notes.js";
 import { appendDirectiveAnswer, only, record, text, validateValue } from "./review-answers.js";
 import { BriefingStoreError } from "./briefing-errors.js";
 import {
-  artifactReviewDocument, briefingComparisonBranches, defaultBriefingComparison, materializeBriefingComparison,
-  pinnedRoundDocument, resolveBriefingBranchComparison, validateBriefingSubmissionComparison, type PinnedBriefingText,
+  artifactReviewDocument, briefingComparisonBranches, briefingText, briefingTextComparison, defaultBriefingComparison,
+  materializeBriefingComparison, pinnedRoundDocument, resolveBriefingBranchComparison, validateBriefingSubmissionComparison, type PinnedBriefingText,
 } from "./briefing-review-document.js";
 import {
   appendReviewAnnotation, commitReviewSubmission, createBriefingReviewRound, effectiveReviewAnnotations, prepareReviewSubmission,
@@ -41,6 +41,8 @@ import { submissionAttestation, verifyReviewSubmission } from "./review-attestat
 import { resolveId, shortRef, type RefResolution } from "../entity-refs.js";
 import { isEvidenceMethod, type EvidenceMethod } from "../users/types.js";
 import { stripTypedRefKind } from "../typed-refs.js";
+import { recordArtifactCurrentVersion, unmergedProposal, type ShownText } from "../artifact-current-text.js";
+import { briefingPresentedText, briefingRoundWithText, type BriefingCurrent } from "./briefing-current-text.js";
 
 export const BRIEFING_RUN_SCHEMA = "mandible-briefing-run@1" as const;
 
@@ -1162,9 +1164,23 @@ export function readBriefing(
       task_identity: origin_task_identity,
     },
   }));
-  let selected: (typeof rounds)[number] | undefined = rounds[0];
+  const presented = briefingPresentedText(db, briefingId);
+  const currentText = presented?.kind === "current" ? presented.current : null;
+  const current = currentText && { commit: currentText.text.head.commit, blob: currentText.text.blob,
+    round_id: currentText.round_id };
+  type Round = (typeof rounds)[number];
+  const roundById = (id: string) => rounds.find((round) => round.id === id)!;
+  const defaultSelection = (): Round | "current" | undefined => {
+    const latest = rounds[0];
+    if (!currentText || (latest && proposalAheadOfCurrent(db, latest.artifact_version_id, currentText))) return latest;
+    return currentText.round_id ? roundById(currentText.round_id) : "current";
+  };
+  let selected: Round | "current" | undefined;
   const roundRef = options.roundId && stripTypedRefKind("briefing-round", options.roundId);
-  if (roundRef) {
+  if (roundRef === "current") {
+    if (!currentText) throw new BriefingStoreError("briefing has no current text", 404, "no_current_text");
+    selected = currentText.round_id ? roundById(currentText.round_id) : "current";
+  } else if (roundRef) {
     selected = rounds.find((round) => round.id === roundRef);
     if (!selected) {
       const matches = rounds.filter((round) => round.id.startsWith(roundRef));
@@ -1173,9 +1189,21 @@ export function readBriefing(
       }
       selected = matches[0];
     }
+    if (!selected) throw new BriefingStoreError("round not found", 404, "not_found");
+  } else {
+    selected = defaultSelection();
+    // Selecting an unrecorded Current by default is turned on with the briefing selector (issue 9fc60ee).
+    if (selected === "current") selected = rounds[0];
   }
-  if (roundRef && !selected) throw new BriefingStoreError("round not found", 404, "not_found");
-  if (!selected) return { briefing, rounds, selected_round: null };
+  if (selected === "current") {
+    if (options.submissionId || options.comparisonCommit) {
+      throw new BriefingStoreError("an unrecorded current text has no submissions or branch comparisons", 400,
+        "current_text_unrecorded");
+    }
+    return { briefing, current, rounds, selected_round: null,
+      selected_current: selectedCurrentProjection(db, briefingId, briefing.logical_artifact_id as string, currentText!) };
+  }
+  if (!selected) return { briefing, current, rounds, selected_round: null, selected_current: null };
   const verification = verifyBriefingRoundBinding(db, selected.id);
   const defaultTarget = verification.valid ? verification.binding.comparison_target : null;
   const originalComparisonBase = materializeBriefingComparison(db, defaultTarget);
@@ -1302,7 +1330,9 @@ export function readBriefing(
   }).map(({ id, author, body, quote, resolved, anchor, created_at }) => ({ id, author, body, quote, resolved, anchor, created_at, can_edit: false as const })) : [];
   return {
     briefing,
+    current,
     rounds,
+    selected_current: null,
     selected_round: {
       ...selected,
       document: { artifact_version_id: selected.artifact_version_id, content_hash: verification.content_hash,
@@ -1336,6 +1366,48 @@ export function readBriefing(
       selected_submission_overlay: projectionValid ? selectedSubmissionOverlay : null,
     },
   };
+}
+
+/** The latest round leads Current when it holds other text that never was the branch's: Mandible custody or an unmerged proposal. */
+function proposalAheadOfCurrent(db: Db, versionId: string, current: BriefingCurrent): boolean {
+  const version = getCanonicalArtifactVersion(db, versionId)!;
+  return version.content_hash !== current.content_hash
+    && (version.custody_mode === "managed" || unmergedProposal(current.text.head, version));
+}
+
+function selectedCurrentProjection(db: Db, briefingId: string, artifactId: string, current: BriefingCurrent) {
+  const { source, content_hash, utf8_bom } = briefingText(current.bytes, current.content_hash);
+  const comparison = briefingTextComparison(db, { briefingId, text: { artifact_id: artifactId, content_hash },
+    explicitVersionId: null });
+  return { commit: current.text.head.commit, blob: current.text.blob,
+    document: { source, content_hash, utf8_bom, comparison_base: materializeBriefingComparison(db, comparison) } };
+}
+
+/**
+ * Bind the current text a viewer was shown to a round of the briefing: the
+ * newest round with that text, or a new one. Callers must be able to annotate.
+ */
+export function recordBriefingCurrentRound(db: Db, briefingRef: string, shown: ShownText, viewer: BriefingViewer) {
+  const briefingId = resolveBriefingId(db, briefingRef, viewer);
+  if (!briefingMemberAllows(db, briefingId, viewer.userId) && getOperatorId(db) !== viewer.userId) {
+    throw new BriefingStoreError("briefing not found", 404, "not_found");
+  }
+  const briefing = db.prepare("SELECT logical_artifact_id, title FROM briefings WHERE id = ?")
+    .get(briefingId) as { logical_artifact_id: string | null; title: string };
+  if (!briefing.logical_artifact_id) throw new BriefingStoreError("briefing has no current text", 409, "no_current_text");
+  const version = recordArtifactCurrentVersion(db, briefing.logical_artifact_id, shown);
+  if (!version.ok) throw new BriefingStoreError(version.error.message, 409, version.error.code);
+  return db.transaction(() => {
+    const existing = briefingRoundWithText(db, briefingId, version.value.content_hash);
+    if (existing) {
+      return { briefing_id: briefingId, round_id: existing, artifact_version_id: version.value.id, outcome: "round_reused" as const };
+    }
+    const published = publishBriefingFromArtifactVersion(db, { profile: BRIEFING_PROFILE_V3, title: briefing.title,
+      target_briefing_ref: briefingId, viewer, artifact_version_ref: version.value.id, responder_user_ids: [viewer.userId] });
+    if (published.outcome === "active_candidates") throw new Error("a targeted publication cannot return candidates");
+    return { briefing_id: briefingId, round_id: published.round_id, artifact_version_id: version.value.id,
+      outcome: published.outcome === "round_reused" ? "round_reused" as const : "round_added" as const };
+  }).immediate();
 }
 
 /**
