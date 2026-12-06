@@ -87,3 +87,22 @@ button.session-list__link:hover .session-list__name {
   font-size: calc(12px + var(--chrome-text-increment, 0px));
   font-variant-numeric: tabular-nums;
 }
+
+.session-overview-list__ordinal {
+  flex: none;
+  min-width: 1.5ch;
+  color: var(--text-muted);
+  font-size: calc(12px + var(--chrome-text-increment, 0px));
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.session-overview-list__item .session-list__link > svg {
+  flex: none;
+  align-self: center;
+  color: var(--text-muted);
+}
+
+.session-overview-list__body {
+  padding: 4px 0 8px calc(1.5ch + 6px);
+}

@@ -76,14 +76,12 @@ import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { TerminalPane } from '../components/console/TerminalPane';
 import { ManagedConversationStopButton, ManagedConversationControlActions, ManagedConversationControlFields, useManagedConversationControlState } from '../chat/ManagedConversationControls';
 import { useSessionOverview, type SessionOverviewLoad } from '../session/useSessionOverview';
+import { isOwnOverviewLink, SESSION_OVERVIEW_TAB_IDS, sessionOverviewTabs } from '../session/session-overview-tabs';
 import {
   ChatOverlay,
   ChatFailureNotice,
   NewChatProviderPicker,
-  ChatAgents,
-  ChatIssues,
   entityTab,
-  overviewTab,
   useEntityTitles,
   ChatEntityLinkBoundary,
   ChatSurface,
@@ -182,8 +180,8 @@ import type { SidebarSectionSort } from '../../../src/contracts';
 import { CONVERSATION_DECLARATION, CONVERSATION_SOURCE_LABELS, type ChatSidebarConversation } from '../types/entity-metadata';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
 import { StatusIndicator } from '@window-shell/react/indicators';
-import { sessionState, STATES, stepState } from '../components/shared/status';
-import type { PaneLayout } from '../pane-layout';
+import { stepState } from '../components/shared/status';
+import { activateTab, type PaneLayout } from '../pane-layout';
 import {
   closeTab, composeLayout, keepEntityTab, previewEntity, splitLayout, useChatSidebarRecord, type ChatSidebarView, type ChatTabsState,
 } from '../chat/sidebar-state';
@@ -271,8 +269,6 @@ export function conversationLoadFailure(
   };
 }
 
-/** The chat's right-area tabs that every conversation has, in their default order. */
-const CHAT_STATIC_TABS = ['issues', 'agents'] as const;
 
 type ChatDetailFrameProps = {
   state: ChatDetailState;
@@ -1610,7 +1606,7 @@ export function ConversationDetail({
     entity: entityTabs,
     entityPane: chatSidebar.view?.entityPane ?? rightSidebarState.entityPane,
   }), [chatSidebar.view, entityTabs, rightSidebarState.entityPane, rightSidebarState.layout]);
-  const composedLayout = useMemo(() => composeLayout(chatTabs.layout, chatTabs.entity, CHAT_STATIC_TABS), [chatTabs]);
+  const composedLayout = useMemo(() => composeLayout(chatTabs.layout, chatTabs.entity, SESSION_OVERVIEW_TAB_IDS), [chatTabs]);
   const changeChatSidebar = useCallback((next: ChatTabsState, open = sidebarOpen) => {
     const view: ChatSidebarView = { open, layout: next.layout, entityPane: next.entityPane };
     setChatSidebar({ view, entity: next.entity });
@@ -1622,7 +1618,7 @@ export function ConversationDetail({
 
   const previewInRightSidebar = useCallback((target: ChatPreviewTarget) => {
     const entity = previewEntity(chatTabs.entity, target, chatTabs.entityPane);
-    changeChatSidebar(splitLayout(composeLayout(chatTabs.layout, entity, CHAT_STATIC_TABS), { ...chatTabs, entity }), true);
+    changeChatSidebar(splitLayout(composeLayout(chatTabs.layout, entity, SESSION_OVERVIEW_TAB_IDS), { ...chatTabs, entity }), true);
   }, [changeChatSidebar, chatTabs]);
 
   const entityTitles = useEntityTitles(entityTabs.tabs);
@@ -1894,6 +1890,12 @@ export function ConversationDetail({
     || (control?.conversation_id === conversationId ? control.provider_session_id : null);
   const loadedOverview = useSessionOverview(overviewSessionRef);
   const sessionOverview = conversation || initialQueryError ? loadedOverview : PENDING_OVERVIEW;
+  const openOwnOverview = useCallback((url: URL) => {
+    const { state } = sessionOverview;
+    if (state.kind !== 'resolved' || !isOwnOverviewLink(url, state.overview, window.location.origin)) return false;
+    changeChatSidebar(splitLayout(activateTab(composedLayout, 'overview'), chatTabs), true);
+    return true;
+  }, [changeChatSidebar, chatTabs, composedLayout, sessionOverview]);
   const rightSidebarDescriptor = useMemo((): AppRightSidebarDescriptor => ({
     id: 'chat-right-sidebar',
     ariaLabel: 'Chat sidebar',
@@ -1906,34 +1908,13 @@ export function ConversationDetail({
     layout: composedLayout,
     onLayoutChange: changeComposedLayout,
     tabs: [
-      overviewTab(sessionOverview, (overview) => {
-        const count = overview.issues.items.length;
-        return count === 0 ? null : { text: String(count) };
-      }, {
-        id: 'issues',
-        label: 'Issues',
-        icon: 'issues',
-        scrollOwner: 'detail',
-        content: <ChatIssues load={sessionOverview} linkAction={chatEntityLinkAction} onPreview={previewInRightSidebar} />,
-      }),
-      overviewTab(sessionOverview, (overview) => {
-        const descendants = overview.children.items;
-        const count = descendants.length + workflows.length + overview.forks.items.length;
-        if (count === 0) return null;
-        const live = descendants.some(child => sessionState(child.liveness) === STATES.session.live)
-          || workflows.some(run => stepState(run.status) === STATES.step.running);
-        return { text: String(count), ...(live ? { state: STATES.step.running } : {}) };
-      }, {
-        id: 'agents',
-        label: 'Agents',
-        icon: 'subagentActivity',
-        scrollOwner: 'detail',
-        content: <ChatAgents
-          load={sessionOverview}
-          runs={workflows}
-          onOpenRun={setActiveWorkflowId}
-          onOpenConversation={navigateFromActivity}
-        />,
+      ...sessionOverviewTabs({
+        load: sessionOverview,
+        presentation: 'sidebar',
+        links: { action: chatEntityLinkAction, onPreview: previewInRightSidebar },
+        runs: workflows,
+        onOpenRun: setActiveWorkflowId,
+        onOpenConversation: navigateFromActivity,
       }),
       ...entityTabs.tabs.map(tab => entityTab(tab, entityTitles.get(tab.id), {
         onKeep: () => changeChatSidebar({ ...chatTabs, entity: keepEntityTab(entityTabs, tab.id) }),
@@ -2640,6 +2621,7 @@ export function ConversationDetail({
         <ChatEntityLinkBoundary
           defaultAction={chatEntityLinkAction}
           onPreview={previewInRightSidebar}
+          onLink={openOwnOverview}
         >
           <ChatSurface
             events={chatEvents}

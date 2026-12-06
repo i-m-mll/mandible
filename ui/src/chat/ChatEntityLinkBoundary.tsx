@@ -46,10 +46,13 @@ export function ChatEntityLinkBoundary({
   onPreview,
   resolveTarget = previewableResourceFromAnchor,
   onOpenNormally = openChatEntityNormally,
+  onLink,
 }: {
   children: ReactNode;
   defaultAction: ChatEntityClickAction | null;
   onPreview: (target: ChatPreviewTarget) => void;
+  /** Handles a plain click on any link in place, before entity links are considered; true when it did. */
+  onLink?: (url: URL) => boolean;
   resolveTarget?: ChatPreviewTargetResolver;
   onOpenNormally?: (target: ChatPreviewTarget) => void;
 }): JSX.Element {
@@ -85,9 +88,17 @@ export function ChatEntityLinkBoundary({
     <div
       className="chat-entity-link-boundary"
       onClickCapture={(event) => {
-        if (!defaultAction) return;
         if (event.button !== 0) return;
         const anchor = anchorFromEvent(event);
+        if (anchor && onLink && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) {
+          const url = URL.canParse(anchor.href) ? new URL(anchor.href) : null;
+          if (url && onLink(url)) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
+        }
+        if (!defaultAction) return;
         const target = anchor ? resolveTarget(anchor) : null;
         if (!target) return;
         const action = chatEntityLinkAction(defaultAction, currentChatPlatform(), event);

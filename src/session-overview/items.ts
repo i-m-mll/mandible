@@ -46,7 +46,7 @@ function latestSubmissions(db: Db, itemIds: readonly string[]): Map<string, Over
 function toItems(db: Db, rows: readonly ItemRow[]): OverviewItem[] {
   const submissions = latestSubmissions(db, rows.map((row) => row.id));
   return rows.map((row) => ({
-    id: row.id, ordinal: row.ordinal, kind: row.kind, title: row.title, body: row.body,
+    id: row.id, ordinal: row.ordinal, kind: row.kind, title: row.title, body: row.body, directives: overviewItemDirectives(row),
     author_agent_ref: row.author_agent_ref, created_at: row.created_at, updated_at: row.updated_at,
     state: row.closed_at === null ? { status: "open" } : {
       status: "closed", outcome: row.outcome!, closed_at: row.closed_at,

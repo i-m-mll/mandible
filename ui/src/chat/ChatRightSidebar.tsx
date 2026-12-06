@@ -1,5 +1,5 @@
 import { useQueries } from '@tanstack/react-query';
-import { useMemo, type ReactNode } from 'react';
+import { useMemo } from 'react';
 import { resolvedArtifactRecord } from '../../../src/artifact-identity';
 import { useViewActive, type AppRightSidebarTab } from '../app-shell';
 import { queryClient } from '../query/client';
@@ -8,104 +8,6 @@ import { compactLongIdSegments, displayResourceRef } from '../resource-refs';
 import { artifactTitle } from '../views/artifacts';
 import { ReferenceDetailContent } from '../views/reference-detail';
 import type { EntityTab } from './sidebar-state';
-import type { TabLineSummary } from '../components/shared/TabLine';
-import type { ChatEntityClickAction } from '../../../src/contracts';
-import type { SessionOverview, WorkflowRun } from '../api';
-import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
-import { DetailPaneShell } from '../components/shared/DetailPaneShell';
-import { SessionAgentList } from '../session/SessionAgentList';
-import { SessionIssueList } from '../session/SessionIssueList';
-import type { SessionOverviewLoad } from '../session/useSessionOverview';
-import { ChatEntityLinkBoundary, type ChatPreviewTarget } from './ChatEntityLinkBoundary';
-
-function ChatSidebarDetail({ children }: { children: ReactNode }): JSX.Element {
-  return (
-    <DetailPaneShell
-      as="section"
-      variant="compact"
-      presentation="sidebar"
-      className="chat-right-sidebar__detail"
-      bodyClassName="chat-right-sidebar__content"
-    >
-      {children}
-    </DetailPaneShell>
-  );
-}
-
-/** The overview's body once resolved, with a notice when it could not be read. */
-function ChatOverviewBody({ load, children }: {
-  load: SessionOverviewLoad;
-  children(overview: SessionOverview): ReactNode;
-}): JSX.Element {
-  const { state, refreshError } = load;
-  const error = state.kind === 'error' ? state.message : refreshError;
-  return (
-    <ChatSidebarDetail>
-      {error && (
-        <DetailPaneNotice severity="error" density="compact" placement="inline" title="Session overview unavailable">
-          {error}
-        </DetailPaneNotice>
-      )}
-      {state.kind === 'resolved' && children(state.overview)}
-    </ChatSidebarDetail>
-  );
-}
-
-type OverviewTab = Omit<Extract<AppRightSidebarTab, { content: ReactNode }>, 'summary' | 'empty' | 'pending'>;
-
-/**
- * A tab whose state comes from the session overview. Once the overview is resolved the tab carries `summarize`'s
- * summary, or is empty when that is null. It is pending while the overview loads, keeps its content to show a read
- * failure, and is empty when there is no overview to show.
- */
-export function overviewTab(load: SessionOverviewLoad, summarize: (overview: SessionOverview) => TabLineSummary | null, tab: OverviewTab): AppRightSidebarTab {
-  const { state } = load;
-  const summary = state.kind === 'resolved' ? summarize(state.overview) : null;
-  if (summary) return { ...tab, summary };
-  if (state.kind === 'loading') return { ...tab, pending: true };
-  if (state.kind === 'error') return tab;
-  return { id: tab.id, label: tab.label, icon: tab.icon, scrollOwner: tab.scrollOwner, empty: true };
-}
-
-export function ChatIssues({ load, linkAction, onPreview }: {
-  load: SessionOverviewLoad;
-  linkAction: ChatEntityClickAction | null;
-  onPreview(target: ChatPreviewTarget): void;
-}): JSX.Element {
-  return (
-    <ChatOverviewBody load={load}>
-      {(overview) => (
-        <ChatEntityLinkBoundary defaultAction={linkAction} onPreview={onPreview}>
-          <SessionIssueList issues={overview.issues.items} />
-        </ChatEntityLinkBoundary>
-      )}
-    </ChatOverviewBody>
-  );
-}
-
-export function ChatAgents({ load, runs, onOpenRun, onOpenConversation }: {
-  load: SessionOverviewLoad;
-  runs: readonly WorkflowRun[];
-  onOpenRun(id: string): void;
-  onOpenConversation(id: string): void;
-}): JSX.Element {
-  return (
-    <ChatOverviewBody load={load}>
-      {(overview) => (
-        <SessionAgentList
-          provider={overview.session.provider}
-          descendants={overview.children.items}
-          truncated={overview.children.truncated}
-          limits={{ depth: overview.children.depth_limit, count: overview.children.count_limit }}
-          runs={runs}
-          onOpenRun={onOpenRun}
-          forks={overview.forks.items}
-          onOpenConversation={onOpenConversation}
-        />
-      )}
-    </ChatOverviewBody>
-  );
-}
 
 /** Each entity tab's title by tab id, once its entity has been read; until then the tab carries its link text. */
 export function useEntityTitles(tabs: readonly EntityTab[]): ReadonlyMap<string, string> {

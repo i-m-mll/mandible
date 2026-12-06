@@ -3,6 +3,7 @@ import { canonicalJson } from "../canonical-json.js";
 import { BRIEFING_PROFILE, parseBriefingDirectives, type BriefingDirective } from "../feedback/briefing-directives.js";
 import type { ReviewRoundOwner } from "../feedback/review-store.js";
 import type { OverviewItemReviewText, ReviewDocumentBinding } from "../feedback/review-types.js";
+import { overviewItemReviewText } from "./review-text.js";
 
 type ItemVersion = { id: string; title: string; body: string };
 
@@ -12,10 +13,6 @@ export type OverviewItemReviewRound = {
   binding: ReviewDocumentBinding & { source: OverviewItemReviewText };
 };
 
-/** The text a version of an item is reviewed as: its title as a heading, then its body. */
-export function overviewItemReviewText(item: Pick<ItemVersion, "title" | "body">): string {
-  return item.body === "" ? `# ${item.title}\n` : `# ${item.title}\n\n${item.body}`;
-}
 
 /** The answer directives of an item's reviewed text; throws `BriefingDirectiveError` when one is malformed. */
 export function overviewItemDirectives(item: Pick<ItemVersion, "title" | "body">): BriefingDirective[] {
