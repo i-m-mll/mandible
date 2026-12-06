@@ -148,7 +148,7 @@ export const DASHBOARD_BADGE_COUNTS = z.object({
 }).strict();
 export type DashboardBadgeCounts = z.infer<typeof DASHBOARD_BADGE_COUNTS>;
 
-/** An item of a session's overview was added, edited, closed or reopened. */
+/** An item of a session's overview was added, edited, closed or reopened; a move emits one per item in each session. */
 export const SESSION_OVERVIEW_CHANGED_PAYLOAD = z.object({
   provider: z.string().min(1), provider_session_id: z.string().min(1), item_id: z.string().min(1), ordinal: z.number().int().positive(),
 }).strict();
@@ -933,15 +933,31 @@ export const OVERVIEW_ITEM_CLOSE_REQUEST = z.object({
   outcome: z.string().trim().min(1).max(OVERVIEW_ITEM_TITLE_MAX * 5),
 }).strict();
 
+/** `POST /api/overview/move`: hands the caller's open items to the session of an exact agent ref. */
+export const OVERVIEW_MOVE_REQUEST = z.object({ to: z.string().trim().min(1) }).strict();
+export type OverviewMoveRequest = z.infer<typeof OVERVIEW_MOVE_REQUEST>;
+
 /** Refusals of an overview item write. */
 export type OverviewItemError =
   | { code: "agent_identity_required"; error: string }
+  | { code: "invalid_target"; error: string }
   | { code: "item_not_found"; error: string }
   | { code: "invalid_directives"; error: string }
   | { code: "item_state_conflict"; error: string };
 
 /** `{ item }` for every item route. */
 export type OverviewItemResponse = { item: OverviewItem };
+
+/**
+ * A move's result: the successor session, by its main agent's ref, and per
+ * moved item its former number and the item it is now there. The moved item
+ * is a new item with no review history; the source item is closed, and keeps
+ * its rounds and submissions.
+ */
+export type OverviewMoveResponse = {
+  to: string;
+  moved: Array<{ from_ordinal: number; item: OverviewItem }>;
+};
 
 /** A request awaiting the user's approval, held by the session or a descendant. */
 export type SessionOverviewApproval = {

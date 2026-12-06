@@ -137,6 +137,15 @@ cmd_reopen() {
   print_item "$json" "$(call POST "/api/overview/items/$(urlencode "$n")/reopen" "{}")"
 }
 
+cmd_move() {
+  local to="" json=0 binding response
+  binding=$(mandible_bind_arguments "overview.move" '{"to":{"option":"to"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  eval "$binding"
+  response="$(call POST /api/overview/move "$(jq -n --arg to "$to" '{to:$to}')")"
+  if (( json )); then printf '%s\n' "$response" | jq .; return; fi
+  printf '%s\n' "$response" | jq -r '.to as $to | .moved[] | "item \(.from_ordinal) -> \(.item.ordinal) in \($to)\t\(.item.title)"'
+}
+
 case "${1:-}" in
   -h|--help|help) mandible_command_help overview ;;
   url) shift; cmd_url "$@" ;;
@@ -145,5 +154,6 @@ case "${1:-}" in
   edit) shift; cmd_edit "$@" ;;
   close) shift; cmd_close "$@" ;;
   reopen) shift; cmd_reopen "$@" ;;
+  move) shift; cmd_move "$@" ;;
   *) cmd_overview "$@" ;;
 esac

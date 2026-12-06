@@ -2841,6 +2841,16 @@
         ]
       }
     },
+    "overview.move": {
+      "route": ["overview", "move"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "option","names": ["--to"],"values": [{"kind": "argument","name": "agent-ref","value": {"type": "string"}}]},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
     "overview.reopen": {
       "route": ["overview", "reopen"],
       "grammar": {

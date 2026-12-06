@@ -1,7 +1,7 @@
 // Overview items: authored by a session's agents, keyed on the provider
 // session, with answer fields only in an `ask`; and the overview payload's
 // derived rows for the session and its descendants.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AmbientProviderIdentity } from "../src/ambient-provider-identity.js";
 import { setDb, type Db } from "../src/db.js";
@@ -18,6 +18,7 @@ import { WakeReconciler } from "../src/notices/wake/reconciler.js";
 import { WakeRouteStore } from "../src/notices/wake/routes.js";
 import { registerNoticeRoutes } from "../src/routes/notices.js";
 import { Router } from "../src/server.js";
+import { SseManager, setSseManager } from "../src/sse.js";
 import { createUser } from "../src/users/store.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 
@@ -117,6 +118,50 @@ describe("overview items", () => {
     expect((await call("POST", "/api/overview/items/1/reopen", main)).body.item.state).toEqual({ status: "open" });
     expect((await call("POST", "/api/overview/items/1/reopen", main)).status).toBe(409);
     expect((await call("POST", "/api/overview/items/9/close", main, { outcome: "x" })).status).toBe(404);
+  });
+});
+
+describe("overview move", () => {
+  it("carries open items to the successor after its own, closes them here, and leaves their rounds behind", async () => {
+    await add(main, "ask", "Stop the host?", ANSWER);
+    await add(subagent, "wait", "Waiting on the nightly run");
+    await add(main, "note", "Already settled");
+    await call("POST", "/api/overview/items/3/close", main, { outcome: "done" });
+    await add(main, "note", "Host restarts at noon");
+    await add(other, "note", "The successor's own");
+    const before = (await call("GET", "/api/overview/items/1", main)).body.item;
+
+    const sse = new SseManager();
+    setSseManager(sse);
+    const emitted = vi.spyOn(sse, "broadcast");
+    const moved = await call("POST", "/api/overview/move", subagent, { to: ref(other) });
+    setSseManager(null);
+    const changes = emitted.mock.calls.map(([event]: any) => [event.data.provider_session_id, event.data.ordinal]);
+    expect(changes.toSorted()).toEqual([[SESSION, 1], [SESSION, 2], [SESSION, 4], [OTHER_SESSION, 2], [OTHER_SESSION, 3], [OTHER_SESSION, 4]]);
+    expect(moved.status).toBe(200);
+    expect(moved.body.to).toBe(ref(other));
+    expect(moved.body.moved.map((entry: any) => [entry.from_ordinal, entry.item.ordinal, entry.item.title]))
+      .toEqual([[1, 2, "Stop the host?"], [2, 3, "Waiting on the nightly run"], [4, 4, "Host restarts at noon"]]);
+    expect(moved.body.moved[1].item).toMatchObject({ kind: "wait", author_agent_ref: ref(subagent), state: { status: "open" } });
+    expect(moved.body.moved[0].item).toMatchObject({ body: ANSWER, created_at: before.created_at });
+    expect(moved.body.moved[0].item.id).not.toBe(before.id);
+    expect(moved.body.moved[0].item.round_id).not.toBe(before.round_id);
+
+    const source = (await call("GET", "/api/overview", main)).body.items;
+    expect(source.every((item: any) => item.state.status === "closed")).toBe(true);
+    expect(source.find((item: any) => item.ordinal === 1)).toMatchObject({ id: before.id, round_id: before.round_id,
+      state: { outcome: `handed to ${ref(other)}`, closed_by: { kind: "agent", agent_ref: ref(subagent) } } });
+    expect(source.find((item: any) => item.ordinal === 3).state.outcome).toBe("done");
+
+    expect((await call("POST", "/api/overview/move", main, { to: ref(other) })).body.moved).toEqual([]);
+  });
+
+  it("refuses a target that is not an exact agent ref of another session", async () => {
+    await add(main, "note", "Stays here");
+    for (const to of ["not-a-ref", ref(subagent), ref(main)]) {
+      expect((await call("POST", "/api/overview/move", main, { to })).body.code).toBe("invalid_target");
+    }
+    expect((await call("GET", "/api/overview/items/1", main)).body.item.state).toEqual({ status: "open" });
   });
 });
 

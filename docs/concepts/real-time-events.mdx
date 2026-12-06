@@ -72,7 +72,7 @@ exist.
 | `session:child:added` | Child session added to a parent | `{ parent_id, child }` |
 | `session:child:ended` | Child session ended | `{ parent_id, child }` |
 | `session:metadata-warning` | Terminal metadata enrichment issue | `{ session_id, message }` |
-| `session:overview-changed` | An overview item was added, edited, closed or reopened | `{ provider, provider_session_id, item_id, ordinal }` |
+| `session:overview-changed` | An overview item was added, edited, closed or reopened; a move emits one per item in each session | `{ provider, provider_session_id, item_id, ordinal }` |
 
 ### `request:` --- Approvals queue
 
