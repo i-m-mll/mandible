@@ -84,10 +84,9 @@ export function briefingTextComparison(db: Db, input: BriefingComparisonInput): 
   return briefingComparison(db, input)?.target ?? null;
 }
 
-/** The artifact's current text as a comparison target, or null when it has none. */
-export function currentTextComparison(db: Db, artifactId: string): ReviewDocumentReference | null {
-  const current = artifactCurrentText(db, artifactId);
-  return current ? readGitComparison(db, { project_id: current.head.project_id, path: current.path }, current.head.commit).target : null;
+/** A repository file at a commit as a comparison target. */
+export function gitFileComparison(db: Db, location: Pick<GitReviewDocument, "project_id" | "path">, commit: string): GitReviewDocument {
+  return readGitComparison(db, location, commit).target;
 }
 
 /** A new round's comparison, with a protected-head comparison retained against Git GC. */
