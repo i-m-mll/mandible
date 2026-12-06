@@ -58,7 +58,7 @@ cmd_overview() {
   local json=0 binding response
   binding=$(mandible_bind_arguments "overview" '{"json":{"option":"json","constant":"1"}}' "$@") || return $?
   eval "$binding"
-  response="$(call GET /api/overview)"
+  response="$(call POST /api/overview/review "{}")"
   if (( json )); then printf '%s\n' "$response" | jq .; return; fi
   printf '%s\n' "$response" | api_jq_human "$AGE_JQ"'
     .url,

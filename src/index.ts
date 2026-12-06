@@ -43,6 +43,7 @@ import {
 } from "./lifecycle.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerOverviewRoutes } from "./routes/overview.js";
+import { OverviewTurns } from "./session-overview/turn-check.js";
 import { registerRequestRoutes } from "./routes/request.js";
 import { registerNoticeRoutes } from "./routes/notices.js";
 import { DEFAULT_WAKE_ENVIRONMENT } from "./notices/wake/environment.js";
@@ -322,7 +323,8 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   });
   const allowTrackedReviewRetention = operationalMutationsAllowed && instance.allowed_effects.includes("files:production");
   registerRequestRoutes(router, requestQueue, ledgerReader, allowTrackedReviewRetention);
-  registerNoticeRoutes(router, requestQueue.notices!, db, { reconciler: wakeReconciler });
+  const overviewTurns = new OverviewTurns();
+  registerNoticeRoutes(router, requestQueue.notices!, db, { reconciler: wakeReconciler }, overviewTurns);
   const repoScanner = registerRepoRoutes(router, new RepoScanner({
     config_path: instance.role === "preview"
       ? path.join(instance.preview_root!, "work", "repos.json")
@@ -363,7 +365,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
 
   const reaperTimer = new ReaperTimer(sessionRegistry, logger);
   registerSessionRoutes(router, sessionRegistry, instance.public_origin);
-  registerOverviewRoutes(router, db, instance.public_origin);
+  registerOverviewRoutes(router, db, instance.public_origin, overviewTurns);
 
   registerGraphRoutes(router, ledgerReader);
   registerProviderRoutes(router, ledgerReader);
