@@ -126,8 +126,6 @@ mandible artifact bundle check <bundle-ref> [--json]
 
 ## BRIEFINGS
 mandible briefing group show <group-ref> [--json]
-mandible briefing group convert <group-ref> [--json]
-mandible briefing group convert <group-ref> --request --expected-base <bundle-ref> --plan-digest <sha256> [--json]
 
 ## INSTRUCTIONS
 mandible instructions diff [--target <file>]
@@ -144,8 +142,6 @@ mandible task "<description>" | --clear
 mandible help | -h | --help
 mandible request help | -h | --help | ""   → shows request subcommand list (does NOT error)
 ```
-
-A group conversion preview returns the expected Base, the plan digest, and any unresolved custody proposals. An agent can submit the reviewed plan with `--request`. The operator approves it in Approvals. The daemon revalidates the plan and takes an online backup before converting the group.
 
 ## Umbrella Coordination
 

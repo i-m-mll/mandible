@@ -3,7 +3,7 @@ import { appendDirectiveAnswer, readDirectiveAnswer } from "./review-answers.js"
 import { BriefingStoreError } from "./briefing-errors.js";
 import { canEditRequestFile, canEditRequestFiles, requestDrafts } from "./request-drafts.js";
 import type { ReviewChangeEdit } from "./request-draft-types.js";
-import { hydrateTrackedReviewGroups, storedTrackedReviewGroups, trackedReviewGroups } from "./tracked-briefing-reviews.js";
+import { readGroupContext, requestGroupContext, storedGroupContext } from "./briefing-group-context.js";
 import { canonicalJson } from "../canonical-json.js";
 import { requestSnapshotDigest } from "../request-snapshot.js";
 import type { Db } from "../db.js";
@@ -70,21 +70,21 @@ export function ensureRequestReviewRound(db: Db, round: RequestReviewRound): voi
   }
 }
 
-function pinRequestReviewGroups(db: Db, request: MandibleRequest, round: RequestReviewRound, retain: boolean) {
-  const stored = storedTrackedReviewGroups(db, round.id);
+function pinRequestGroupContext(db: Db, request: MandibleRequest, round: RequestReviewRound, retain: boolean) {
+  const stored = storedGroupContext(db, round.id);
   if (stored !== null) return stored;
   if (request.status !== "pending") return [];
-  const captured = trackedReviewGroups(db, request);
+  const captured = requestGroupContext(db, request);
   if (!captured?.references.length) return [];
-  if (!retain) return hydrateTrackedReviewGroups(db, captured.references);
+  if (!retain) return readGroupContext(db, captured.references);
   return db.transaction(() => {
-    const existing = storedTrackedReviewGroups(db, round.id);
+    const existing = storedGroupContext(db, round.id);
     if (existing !== null) return existing;
     captured.retain();
     ensureRequestReviewRound(db, round);
     db.prepare("INSERT INTO briefing_request_group_snapshots (round_id, snapshot_json) VALUES (?, ?)")
       .run(round.id, JSON.stringify(captured.references));
-    return hydrateTrackedReviewGroups(db, captured.references);
+    return readGroupContext(db, captured.references);
   }).immediate();
 }
 
@@ -320,9 +320,9 @@ export function resolveRequestReviewComment(db: Db, request: MandibleRequest, re
   return matches.length === 1 ? matches[0] : null;
 }
 
-export async function readRequestReview(db: Db, request: MandibleRequest, reviewerId: string | null, retainTrackedReviewRefs = true) {
+export async function readRequestReview(db: Db, request: MandibleRequest, reviewerId: string | null, retainGroupContext = true) {
   const { round, versions, returned, approved, revised, notes, prior, active } = requestReviewRoots(db, request, reviewerId);
-  const tracked_groups = reviewerId ? pinRequestReviewGroups(db, request, round, retainTrackedReviewRefs) : [];
+  const group_context = reviewerId ? pinRequestGroupContext(db, request, round, retainGroupContext) : [];
   const drafts = reviewerId ? requestDrafts(db, request.id, reviewerId) : [];
   const editable_files = canEditRequestFiles(request) ? request.change_report!.files.flatMap((file, index) =>
     canEditRequestFile(file) ? [{ index, path: file.new_path }] : []) : [];
@@ -371,12 +371,12 @@ export async function readRequestReview(db: Db, request: MandibleRequest, review
   }
   const questions = requestQuestions(db, request, round, request.status === "pending" ? reviewerId : null);
   const submitted = returned ?? approved;
-  const tracked_group_history = reviewerId ? revised.flatMap(({ round_id, revision }) => {
-    const groups = storedTrackedReviewGroups(db, round_id);
+  const group_context_history = reviewerId ? revised.flatMap(({ round_id, revision }) => {
+    const groups = storedGroupContext(db, round_id);
     return groups?.length ? [{ round_id, revision, groups }] : [];
   }) : [];
   return {
-    round, versions, annotations, drafts, editable_files, tracked_groups, tracked_group_history,
+    round, versions, annotations, drafts, editable_files, group_context, group_context_history,
     narrative: request.narrative ?? null, narrative_report: request.narrative ? request.change_report ?? null : null,
     narrative_questions: questions.map(question => ({ ...question,
       effective_response: submitted?.answers.find(answer => answer.directive_key === question.directive.key) ?? question.effective_response,

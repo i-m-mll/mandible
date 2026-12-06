@@ -18,8 +18,8 @@ const rows: FeedbackCollection[] = ['One', 'Two', 'Three'].map((label, index) =>
 const bundle = (id: string, name = 'Skills', position = 0): BriefingBundle => ({
   id, name: id, createdAt: 1, updatedAt: 1, members: [],
   layout: position === 0
-    ? [{ kind: 'subgroup', name, briefings: [rows[0]] }]
-    : [{ kind: 'briefing', briefing: rows[1] }, { kind: 'subgroup', name, briefings: [rows[2]] }],
+    ? [{ kind: 'subgroup', name, members: [{ kind: 'briefing', briefing: rows[0], source: null }] }]
+    : [{ kind: 'briefing', briefing: rows[1], source: null }, { kind: 'subgroup', name, members: [{ kind: 'briefing', briefing: rows[2], source: null }] }],
 });
 const group = (current: BriefingBundle, id = 'policy'): BriefingGroup => ({
   id, key: id, name: id, current, updates: [], destinations: [], destinationHistory: [], createdAt: 1, updatedAt: 1,
@@ -87,7 +87,7 @@ it('scopes matching to the same parent and exact name', () => {
 it('renders an ungrouped bundle as a folder node holding its members, folding and remembering its state', async () => {
   const standalone: BriefingBundle = {
     id: 'loose', name: 'Loose ends', createdAt: 1, updatedAt: 1, layout: [],
-    members: [{ position: 0, briefing: rows[1] }, { position: 1, briefing: rows[2] }],
+    members: [{ position: 0, briefing: rows[1], source: null }, { position: 1, briefing: rows[2], source: null }],
   };
   const view = render(<Harness groups={[]} bundles={[standalone]} />);
   const toggle = screen.getByRole('button', { name: 'Collapse Loose ends' });

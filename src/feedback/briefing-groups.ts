@@ -2,11 +2,11 @@ import { requestOriginFromRow } from "../ledger/origin-read.js";
 import { mutateBriefing } from "./mutation-history.js";
 import { requestOriginJson } from "../request-origin.js";
 import { createHash, randomUUID } from "node:crypto";
+import { readCurrentTextBytes } from "../artifact-current-text.js";
 
 import { canonicalJson } from "../canonical-json.js";
 import type {
   BriefingBundle,
-  BriefingBundleLeaf,
   BriefingGroup,
   BriefingGroupDestinationChange,
   BriefingGroupDocumentChange,
@@ -21,11 +21,12 @@ import { tableExists } from "../db-introspection.js";
 import { resolveArtifactIdentity } from "../provider-artifacts.js";
 import { parseJsonObject } from "../row-coerce.js";
 import { BriefingStoreError } from "./briefings.js";
-import { readBriefingBundle, readBriefingBundleWithTrackedMembers, resolveBundleId, sameTrackedBundleLayout, trackedBundleMembers, type BriefingBundleViewer } from "./briefing-bundles.js";
+import { readBriefingBundle, resolveBundleId, type BriefingBundleViewer } from "./briefing-bundles.js";
 import { briefingIdsForBundles, enforceActivePlacement, type PlacementOverride } from "./briefing-placement.js";
 import { resolveId } from "../entity-refs.js";
-import { hydrateTrackedBriefingDocuments, trackedBriefingReader, type StoredTrackedBriefingDocument } from "./tracked-briefing-files.js";
-import { trackedBriefingProposals } from "./tracked-briefing-reviews.js";
+import { briefingGroupRequestProposals } from "./briefing-group-context.js";
+import { currentTextComparison } from "./briefing-review-document.js";
+import type { ReviewDocumentReference } from "./review-types.js";
 import { reviewRoundsWithUnsentAnnotations } from "./review-store.js";
 
 export function resolveGroupId(db: Db, groupRef: string): string {
@@ -116,6 +117,20 @@ function reviewLayout(rows: readonly ReviewSnapshotRow[]): BriefingGroupReviewLa
 
 function briefingDocumentKey(row: ReviewSnapshotRow): string {
   return row.artifact_id ?? row.briefing_id;
+}
+
+/**
+ * A Base member whose artifact has a current text is that text; its latest
+ * round stands for it only while the two agree.
+ */
+function withCurrentTexts(db: Db, rows: readonly ReviewSnapshotRow[]): ReviewSnapshotRow[] {
+  const current = readCurrentTextBytes(db, rows.flatMap(row => row.artifact_id ?? []));
+  return rows.map(row => {
+    const bytes = row.artifact_id === null ? undefined : current.get(row.artifact_id);
+    if (!bytes) return row;
+    const content_hash = createHash("sha256").update(bytes).digest("hex");
+    return content_hash === row.content_hash ? row : { ...row, content_hash, artifact_version_id: null };
+  });
 }
 
 function proposalDocumentChanges(
@@ -220,10 +235,10 @@ function reviewBindingManifestJson(
   groupId: string,
   candidate: Pick<BriefingGroupReviewCandidate,
     "expected_base_bundle_id" | "proposal_bundle_id" | "composition_run_id" | "base_layout"
-    | "proposal_layout" | "base_layout_digest" | "proposal_layout_digest" | "destination_changes" | "items" | "tracked_documents">,
+    | "proposal_layout" | "base_layout_digest" | "proposal_layout_digest" | "destination_changes" | "items">,
 ): string {
   return canonicalJson({
-    schema: candidate.tracked_documents?.length ? "mandible-briefing-group-human-review@3" : "mandible-briefing-group-human-review@2",
+    schema: "mandible-briefing-group-human-review@2",
     group_id: groupId,
     expected_base_bundle_id: candidate.expected_base_bundle_id,
     proposal_bundle_id: candidate.proposal_bundle_id,
@@ -234,7 +249,6 @@ function reviewBindingManifestJson(
     proposal_layout_digest: candidate.proposal_layout_digest,
     destination_changes: candidate.destination_changes,
     items: candidate.items,
-    ...(candidate.tracked_documents?.length ? { tracked_documents: candidate.tracked_documents } : {}),
   });
 }
 
@@ -242,7 +256,6 @@ function humanReviewCandidate(
   db: Db,
   input: { groupId: string; expectedBaseBundleId: string | null; proposalBundleId: string;
     operatorUserId: string; destinationChanges?: readonly BriefingGroupDestinationChangeInput[] },
-  reader = trackedBriefingReader(db),
   snapshots?: { base: ReviewSnapshotRow[]; proposal: ReviewSnapshotRow[] },
 ): BriefingGroupReviewCandidate {
   if (input.expectedBaseBundleId === null) return blockedReviewCandidate(
@@ -264,10 +277,6 @@ function humanReviewCandidate(
     );
   }
   const compositionRunId = provenance[0]?.run_id ?? null;
-  if (!sameTrackedBundleLayout(db, input.expectedBaseBundleId, input.proposalBundleId)) return blockedReviewCandidate(
-    input.proposalBundleId, input.expectedBaseBundleId, compositionRunId,
-    "briefing_review_tracked_layout_drift", "Edit tracked membership in the bundle layout.",
-  );
   const baseRows = snapshots?.base ?? reviewBundleSnapshot(db, input.expectedBaseBundleId);
   const proposalRows = snapshots?.proposal ?? reviewBundleSnapshot(db, input.proposalBundleId);
   if (proposalRows.length === 0 || proposalRows.some((row) => row.archived_at !== null || !row.round_id
@@ -373,7 +382,6 @@ function humanReviewCandidate(
     base_layout_digest: baseLayoutDigest,
     proposal_layout_digest: proposalLayoutDigest,
     destination_changes: destinationChanges,
-    tracked_documents: reader.references(trackedBundleMembers(db, input.expectedBaseBundleId)),
     items,
   };
   return {
@@ -425,9 +433,8 @@ export function readBriefingGroup(db: Db, groupRef: string, viewer: BriefingBund
   const group = db.prepare("SELECT id, key, name, current_bundle_id, archived_at, created_at, updated_at, request_origin_json FROM briefing_groups WHERE id = ?")
     .get(id) as Omit<BriefingGroup, "current" | "updates"> & { current_bundle_id: string | null };
   const { current_bundle_id: currentBundleId, ...projection } = group;
-  const reader = trackedBriefingReader(db);
-  const current = currentBundleId === null ? null : readBriefingBundle(db, currentBundleId, viewer, reader);
-  const updates = updateIds(db, id).map(bundleId => readBriefingBundle(db, bundleId, viewer, reader));
+  const current = currentBundleId === null ? null : readBriefingBundle(db, currentBundleId, viewer);
+  const updates = updateIds(db, id).map(bundleId => readBriefingBundle(db, bundleId, viewer));
   const baseSnapshot = currentBundleId === null ? [] : reviewBundleSnapshot(db, currentBundleId);
   const proposalSnapshots = new Map(updates.map(update => [update.id, reviewBundleSnapshot(db, update.id)]));
   const visibleSnapshot = (bundle: BriefingBundle | null, snapshot: readonly ReviewSnapshotRow[]) => {
@@ -438,6 +445,7 @@ export function readBriefingGroup(db: Db, groupRef: string, viewer: BriefingBund
   const visibleProposals = updates.map(update => ({
     id: update.id, snapshot: visibleSnapshot(update, proposalSnapshots.get(update.id)!),
   }));
+  const baseTexts = visibleProposals.length ? withCurrentTexts(db, visibleBase) : visibleBase;
   const displayedBriefings = [...visibleBase, ...visibleProposals.flatMap(update => update.snapshot)];
   const draftRounds = viewer.humanReviewOperator
     ? reviewRoundsWithUnsentAnnotations(db, [...new Set(displayedBriefings.flatMap(row => row.round_id ?? []))], viewer.userId, "comment")
@@ -446,11 +454,10 @@ export function readBriefingGroup(db: Db, groupRef: string, viewer: BriefingBund
     ...projection,
     request_origin: requestOriginFromRow(projection),
     current,
-    tracked_proposals: viewer.operator && currentBundleId !== null
-      ? trackedBriefingProposals(db, trackedBundleMembers(db, currentBundleId)) : [],
+    request_proposals: viewer.operator && currentBundleId !== null ? briefingGroupRequestProposals(db, currentBundleId) : [],
     updates,
     proposal_changes: visibleProposals.map(update => ({
-      proposal_bundle_id: update.id, members: proposalDocumentChanges(visibleBase, update.snapshot),
+      proposal_bundle_id: update.id, members: proposalDocumentChanges(baseTexts, update.snapshot),
     })),
     draft_comment_briefing_ids: [...new Set(displayedBriefings.flatMap(row =>
       row.round_id !== null && draftRounds.has(row.round_id) ? [row.briefing_id] : []))],
@@ -477,40 +484,9 @@ export function readBriefingGroup(db: Db, groupRef: string, viewer: BriefingBund
     review_candidates: viewer.humanReviewOperator === true && group.archived_at === null
       ? updates.map(update => humanReviewCandidate(db, {
         groupId: id, expectedBaseBundleId: currentBundleId, proposalBundleId: update.id, operatorUserId: viewer.userId,
-      }, reader, { base: baseSnapshot, proposal: proposalSnapshots.get(update.id)! })) : [],
+      }, { base: baseSnapshot, proposal: proposalSnapshots.get(update.id)! })) : [],
     history: readBriefingGroupHistory(db, id, viewer),
   };
-}
-
-function trackedLayoutReferences<Tracked extends StoredTrackedBriefingDocument>(bundle: BriefingBundle<Tracked>): Tracked[] {
-  return bundle.layout.flatMap(entry => (entry.kind === "subgroup" ? entry.members : [entry])
-    .flatMap(leaf => leaf.kind === "tracked" ? [leaf.tracked] : []));
-}
-
-function snapshotTrackedDisposition(db: Db, bundleIds: Array<string | null>, viewer: BriefingBundleViewer,
-  reader = trackedBriefingReader(db)): string | null {
-  const ids = [...new Set(bundleIds.flatMap(id => id === null ? [] : [id]))];
-  if (!ids.some(id => trackedBundleMembers(db, id).length > 0)) return null;
-  if (viewer.retainTrackedReviewRefs === false) {
-    throw new BriefingStoreError("This review needs permission to retain Git commits", 403, "tracked_review_retention_required");
-  }
-  const snapshots = ids.map(id => readBriefingBundleWithTrackedMembers(db, id, { operator: true, userId: "" }, reader.references));
-  reader.retain(snapshots.flatMap(trackedLayoutReferences));
-  return JSON.stringify(snapshots);
-}
-
-function historicalBundles(db: Db, snapshot: string | null, viewer: BriefingBundleViewer) {
-  const captured = viewer.operator && snapshot ? JSON.parse(snapshot) as BriefingBundle<StoredTrackedBriefingDocument>[] : [];
-  const hydrated = hydrateTrackedBriefingDocuments(db, captured.flatMap(trackedLayoutReferences));
-  let next = 0;
-  const hydrateLeaf = (leaf: BriefingBundleLeaf<StoredTrackedBriefingDocument>): BriefingBundleLeaf =>
-    leaf.kind === "tracked" ? { ...leaf, tracked: hydrated[next++]! } : leaf;
-  const bundles: BriefingBundle[] = captured.map(bundle => ({
-    ...bundle, layout: bundle.layout.map(entry => entry.kind === "subgroup"
-      ? { ...entry, members: entry.members.map(hydrateLeaf) } : hydrateLeaf(entry)),
-  }));
-  return (id: string) => bundles.find(bundle => bundle.id === id)
-    ?? readBriefingBundle(db, id, { ...viewer, hideTracked: true });
 }
 
 function readBriefingGroupHistory(
@@ -520,24 +496,23 @@ function readBriefingGroupHistory(
 ): BriefingGroupDisposition[] {
   if (!tableExists(db, "briefing_group_dispositions")) return [];
   const rows = db.prepare(`SELECT request_origin_json, id, kind, prior_base_bundle_id, proposal_bundle_id,
-      resulting_base_bundle_id, request_id, merge_head_sha, created_at, tracked_snapshot_json
+      resulting_base_bundle_id, request_id, merge_head_sha, created_at
     FROM briefing_group_dispositions WHERE group_id = ? ORDER BY created_at DESC, id DESC`)
     .all(groupId) as Array<{
       request_origin_json: string | null;
       id: string; kind: "promoted" | "dismissed"; prior_base_bundle_id: string | null;
       proposal_bundle_id: string; resulting_base_bundle_id: string | null;
-      request_id: string | null; merge_head_sha: string | null; created_at: number; tracked_snapshot_json: string | null;
+      request_id: string | null; merge_head_sha: string | null; created_at: number;
     }>;
   const mergeBound = rows.map((row): BriefingGroupDisposition => {
-    const historical = historicalBundles(db, row.tracked_snapshot_json, viewer);
     return {
       request_origin: requestOriginFromRow(row),
       id: row.id,
       kind: row.kind,
-      prior_base: row.prior_base_bundle_id === null ? null : historical(row.prior_base_bundle_id),
-      proposal: historical(row.proposal_bundle_id),
+      prior_base: row.prior_base_bundle_id === null ? null : readBriefingBundle(db, row.prior_base_bundle_id, viewer),
+      proposal: readBriefingBundle(db, row.proposal_bundle_id, viewer),
       resulting_base: row.resulting_base_bundle_id === null
-        ? null : historical(row.resulting_base_bundle_id),
+        ? null : readBriefingBundle(db, row.resulting_base_bundle_id, viewer),
       request_id: row.request_id,
       merge_head_sha: row.merge_head_sha,
       review_binding_digest: null,
@@ -558,14 +533,14 @@ function readBriefingGroupHistory(
   const reviewed = db.prepare(`SELECT request_origin_json, id, decision, expected_base_bundle_id, proposal_bundle_id,
       composition_run_id, resulting_base_bundle_id, binding_digest, manifest_json, actor_user_id,
       evidence_method, credential_id, item_count, destination_change_count,
-      base_layout_digest, proposal_layout_digest, created_at, tracked_snapshot_json
+      base_layout_digest, proposal_layout_digest, created_at
     FROM briefing_group_review_dispositions WHERE group_id = ?`).all(groupId) as Array<{
       request_origin_json: string | null;
       id: string; decision: "accepted" | "rejected"; expected_base_bundle_id: string;
       proposal_bundle_id: string; composition_run_id: string | null; resulting_base_bundle_id: string;
       binding_digest: string; manifest_json: string; actor_user_id: string; evidence_method: string;
       credential_id: string | null; item_count: number; destination_change_count: number;
-      base_layout_digest: string | null; proposal_layout_digest: string | null; created_at: number; tracked_snapshot_json: string | null;
+      base_layout_digest: string | null; proposal_layout_digest: string | null; created_at: number;
     }>;
   const humanReviewed = reviewed.map((row): BriefingGroupDisposition => {
     if (createHash("sha256").update(row.manifest_json).digest("hex") !== row.binding_digest) {
@@ -610,14 +585,13 @@ function readBriefingGroupHistory(
       throw new BriefingStoreError("Stored human-review receipt has incomplete structural anchors", 500,
         "briefing_review_receipt_corrupt");
     }
-    const historical = historicalBundles(db, row.tracked_snapshot_json, viewer);
     return {
       request_origin: requestOriginFromRow(row),
       id: row.id,
       kind: row.decision,
-      prior_base: historical(row.expected_base_bundle_id),
-      proposal: historical(row.proposal_bundle_id),
-      resulting_base: historical(row.resulting_base_bundle_id),
+      prior_base: readBriefingBundle(db, row.expected_base_bundle_id, viewer),
+      proposal: readBriefingBundle(db, row.proposal_bundle_id, viewer),
+      resulting_base: readBriefingBundle(db, row.resulting_base_bundle_id, viewer),
       request_id: null,
       merge_head_sha: null,
       review_binding_digest: row.binding_digest,
@@ -733,15 +707,6 @@ export function bindBriefingDestinationOwner(
   });
 }
 
-function requirePromotableCustodyLayout(db: Db, baseId: string, proposalId: string): void {
-  if (!sameTrackedBundleLayout(db, baseId, proposalId)) {
-    throw new BriefingStoreError("Edit tracked membership in the bundle layout.", 409, "promotion_tracked_layout_drift");
-  }
-  if (trackedBundleMembers(db, proposalId).length > 0 && briefingIdsForBundles(db, [proposalId]).length === 0) {
-    throw new BriefingStoreError("A merge proposal advances tracked content directly.", 409, "promotion_custody_required");
-  }
-}
-
 export function validateBriefingGroupPromotionCandidate(
   db: Db,
   input: Pick<BriefingGroupPromotionInput, "groupRef" | "expectedBaseBundleRef" | "proposalBundleRef">,
@@ -760,7 +725,6 @@ export function validateBriefingGroupPromotionCandidate(
     throw new BriefingStoreError("Proposal bundle is not an active proposal in this group", 409,
       "promotion_proposal_drift");
   }
-  requirePromotableCustodyLayout(db, expectedBaseBundleId, proposalBundleId);
   return { groupId, expectedBaseBundleId, proposalBundleId };
 }
 
@@ -878,8 +842,6 @@ export function promoteBriefingGroupProposal(
       throw new BriefingStoreError("Proposal bundle is not an active proposal in this group", 409,
         "promotion_proposal_drift");
     }
-    requirePromotableCustodyLayout(db, expectedBaseBundleId, proposalBundleId);
-    const snapshot = snapshotTrackedDisposition(db, [expectedBaseBundleId, proposalBundleId], viewer);
     const dispositionId = randomUUID();
     db.prepare("DELETE FROM briefing_group_updates WHERE group_id = ? AND bundle_id = ?")
       .run(groupId, proposalBundleId);
@@ -892,10 +854,10 @@ export function promoteBriefingGroupProposal(
       .run(proposalBundleId, now, groupId);
     db.prepare(`INSERT INTO briefing_group_dispositions (request_origin_json,
       id, group_id, kind, prior_base_bundle_id, proposal_bundle_id, resulting_base_bundle_id,
-      request_id, merge_head_sha, created_at, tracked_snapshot_json
-    ) VALUES (?, ?, ?, 'promoted', ?, ?, ?, ?, ?, ?, ?)`)
+      request_id, merge_head_sha, created_at
+    ) VALUES (?, ?, ?, 'promoted', ?, ?, ?, ?, ?, ?)`)
       .run(requestOriginJson(), dispositionId, groupId, expectedBaseBundleId, proposalBundleId, proposalBundleId,
-        requestId, mergeHeadSha, now, snapshot);
+        requestId, mergeHeadSha, now);
     return { dispositionId, changed: true };
   }).immediate();
   const group = readBriefingGroup(db, groupId, viewer);
@@ -972,11 +934,10 @@ export function dispositionBriefingGroupProposalByHumanReview(
       .get(groupId, proposalBundleId)) throw new BriefingStoreError(
       "Proposal bundle is not an active proposal in this group", 409, "briefing_review_proposal_drift",
     );
-    const reader = trackedBriefingReader(db);
     const candidate = humanReviewCandidate(db, {
       groupId, expectedBaseBundleId, proposalBundleId, operatorUserId: actor.userId,
       destinationChanges: input.destinationChanges,
-    }, reader);
+    });
     if (!candidate.ready || !candidate.binding_digest) {
       throw new BriefingStoreError(candidate.blocker_message ?? "Human-review binding is unavailable", 409,
         candidate.blocker_code ?? "briefing_review_binding_unavailable");
@@ -986,7 +947,6 @@ export function dispositionBriefingGroupProposalByHumanReview(
       "briefing_review_binding_drift",
     );
     const manifestJson = reviewBindingManifestJson(groupId, candidate);
-    const trackedSnapshot = snapshotTrackedDisposition(db, [expectedBaseBundleId, proposalBundleId], viewer, reader);
     const dispositionId = randomUUID();
     removeActiveProposal(db, groupId, proposalBundleId);
     const resultingBaseBundleId = input.decision === "accepted" ? proposalBundleId : expectedBaseBundleId;
@@ -1002,12 +962,12 @@ export function dispositionBriefingGroupProposalByHumanReview(
     db.prepare(`INSERT INTO briefing_group_review_dispositions (request_origin_json,
       id, group_id, decision, expected_base_bundle_id, proposal_bundle_id, composition_run_id,
       resulting_base_bundle_id, base_layout_digest, proposal_layout_digest, binding_digest, manifest_json,
-      item_count, destination_change_count, actor_user_id, evidence_method, credential_id, created_at, tracked_snapshot_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(requestOriginJson(),
+      item_count, destination_change_count, actor_user_id, evidence_method, credential_id, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(requestOriginJson(),
       dispositionId, groupId, input.decision, expectedBaseBundleId, proposalBundleId,
       candidate.composition_run_id, resultingBaseBundleId, candidate.base_layout_digest,
       candidate.proposal_layout_digest, bindingDigest, manifestJson, candidate.items.length,
-      candidate.destination_changes.length, actor.userId, actor.evidenceMethod, actor.credentialId, now, trackedSnapshot,
+      candidate.destination_changes.length, actor.userId, actor.evidenceMethod, actor.credentialId, now,
     );
     const insertAnchor = db.prepare(`INSERT INTO briefing_group_review_disposition_items (
       disposition_id, position, proposal_briefing_id, proposal_round_id, proposal_artifact_version_id,
@@ -1054,7 +1014,7 @@ export function dispositionBriefingGroupProposalByHumanReview(
 export function resolveGroupDisplayComparisonBase(
   db: Db,
   input: { groupRef: string; proposalBundleRef: string | null; briefingId: string; artifactVersionId: string },
-): string | null {
+): ReviewDocumentReference | null {
   const groupId = resolveGroupId(db, input.groupRef);
   const group = db.prepare("SELECT current_bundle_id FROM briefing_groups WHERE id = ?")
     .get(groupId) as { current_bundle_id: string | null };
@@ -1085,7 +1045,9 @@ export function resolveGroupDisplayComparisonBase(
     WHERE bm.bundle_id = ? AND av.artifact_id = ?
     ORDER BY bm.layout_position, bm.subgroup_position LIMIT 1`)
     .get(group.current_bundle_id, artifact.artifact_id) as { artifact_version_id: string } | undefined;
-  return base?.artifact_version_id ?? null;
+  if (!base) return null;
+  return currentTextComparison(db, artifact.artifact_id)
+    ?? { kind: "artifact_version", artifact_version_id: base.artifact_version_id };
 }
 
 export function listBriefingGroups(db: Db, viewer: BriefingBundleViewer): BriefingGroup[] {
@@ -1173,11 +1135,10 @@ export function configureBriefingGroup(
       && bundleId !== currentBundleId);
     const recordDismissal = db.prepare(`INSERT INTO briefing_group_dispositions (request_origin_json,
       id, group_id, kind, prior_base_bundle_id, proposal_bundle_id, resulting_base_bundle_id,
-      request_id, merge_head_sha, created_at, tracked_snapshot_json
-    ) VALUES (?, ?, ?, 'dismissed', ?, ?, NULL, NULL, NULL, ?, ?)`);
-    const reader = trackedBriefingReader(db);
+      request_id, merge_head_sha, created_at
+    ) VALUES (?, ?, ?, 'dismissed', ?, ?, NULL, NULL, NULL, ?)`);
     dismissed.forEach(bundleId => recordDismissal.run(requestOriginJson(), randomUUID(), groupId,
-      current.current_bundle_id, bundleId, now, snapshotTrackedDisposition(db, [current.current_bundle_id, bundleId], viewer, reader)));
+      current.current_bundle_id, bundleId, now));
     db.prepare("DELETE FROM briefing_group_updates WHERE group_id = ?").run(groupId);
     db.prepare("UPDATE briefing_groups SET current_bundle_id = ?, updated_at = ? WHERE id = ?")
       .run(currentBundleId, now, groupId);

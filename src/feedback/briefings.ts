@@ -1181,13 +1181,13 @@ export function readBriefing(
   const originalComparisonBase = materializeBriefingComparison(db, defaultTarget);
   let comparisonBase = originalComparisonBase;
   if (options.displayGroup) {
-    const displayBaseId = resolveGroupDisplayComparisonBase(db, {
+    const displayBase = resolveGroupDisplayComparisonBase(db, {
       groupRef: options.displayGroup.groupRef,
       proposalBundleRef: options.displayGroup.proposalBundleRef,
       briefingId,
       artifactVersionId: selected.artifact_version_id,
     });
-    comparisonBase = materializeBriefingComparison(db, displayBaseId === null ? null : artifactReviewDocument(displayBaseId));
+    comparisonBase = materializeBriefingComparison(db, displayBase);
   }
   const comparisonBranches = options.operator && verification.valid ? briefingComparisonBranches(db, selected.artifact_version_id) : [];
   if (options.comparisonCommit) {

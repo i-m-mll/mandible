@@ -84,6 +84,12 @@ export function briefingTextComparison(db: Db, input: BriefingComparisonInput): 
   return briefingComparison(db, input)?.target ?? null;
 }
 
+/** The artifact's current text as a comparison target, or null when it has none. */
+export function currentTextComparison(db: Db, artifactId: string): ReviewDocumentReference | null {
+  const current = artifactCurrentText(db, artifactId);
+  return current ? readGitComparison(db, { project_id: current.head.project_id, path: current.path }, current.head.commit).target : null;
+}
+
 /** A new round's comparison, with a protected-head comparison retained against Git GC. */
 export function defaultBriefingComparison(db: Db, input: BriefingComparisonInput): ReviewDocumentReference | null {
   const comparison = briefingComparison(db, input);

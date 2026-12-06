@@ -40,17 +40,17 @@ function group(layout: NonNullable<BriefingGroup['current']>['layout'] | null): 
   };
 }
 
-it('gives a briefing group the projects of all its members, tracked ones and subgroups included', () => {
+it('gives a briefing group the projects of all its members, subgroups included', () => {
   const projects = BRIEFING_GROUP_DECLARATION.projects(group([
-    { kind: 'briefing', briefing: briefing('a', ['p-alpha']) },
-    { kind: 'subgroup', name: 'Sub', briefings: [], members: [
-      { kind: 'briefing', briefing: briefing('b', ['p-beta', 'p-alpha']) },
-      { kind: 'tracked', tracked: { project_id: 'p-gamma', project_key: 'gamma', path: 'doc.md', commit_sha: null, content: null } },
+    { kind: 'briefing', briefing: briefing('a', ['p-alpha']), source: null },
+    { kind: 'subgroup', name: 'Sub', members: [
+      { kind: 'briefing', briefing: briefing('b', ['p-beta', 'p-alpha']), source: null },
+      { kind: 'briefing', briefing: briefing('d', ['p-gamma']), source: null },
     ] },
-    { kind: 'briefing', briefing: briefing('c', []) },
+    { kind: 'briefing', briefing: briefing('c', []), source: null },
   ]));
   expect(projects).toEqual(['p-alpha', 'p-beta', 'p-gamma']);
-  expect(BRIEFING_GROUP_DECLARATION.projects(group([{ kind: 'briefing', briefing: briefing('c', []) }]))).toEqual([]);
+  expect(BRIEFING_GROUP_DECLARATION.projects(group([{ kind: 'briefing', briefing: briefing('c', []), source: null }]))).toEqual([]);
   expect(BRIEFING_GROUP_DECLARATION.projects(group(null))).toEqual([]);
 });
 

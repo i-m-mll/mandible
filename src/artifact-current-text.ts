@@ -8,7 +8,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { commitArtifactSourceMove, getArtifactCurrentSource, planArtifactSourceMove, sourceKey,
   type ArtifactLifecycleErrorCode } from "./artifact-source.js";
-import { readCommittedReviewFiles, readCommittedReviewPath } from "./artifact-commit-source.js";
+import { CommittedSourceUnavailableError, readCommittedReviewFiles, readCommittedReviewPath, retainReviewCommit } from "./artifact-commit-source.js";
+import { decodeArtifactUtf8 } from "./artifact-content.js";
 import type { CanonicalArtifactVersionRecord } from "./contracts.js";
 import type { Db } from "./db.js";
 import { isGitObjectId } from "./git-change-review.js";
@@ -166,4 +167,58 @@ export function moveReviewedRenames(db: Db, merge: { project_id: string; branch:
     const outcome = { artifact_id, from: rename.old_path, to: rename.new_path };
     return [moved.ok ? { ...outcome, moved: true as const } : { ...outcome, moved: false as const, code: moved.error.code }];
   });
+}
+
+/**
+ * Repository files pinned at a protected head, read back by their pinned
+ * commit. A request review round stores the references and reads the bytes
+ * whenever it is shown, so its documents never follow the branch.
+ */
+export function readPinnedRepositoryFiles<Reference extends { project_id: string; commit_sha: string | null; path: string }>(
+  db: Db, references: readonly Reference[],
+): Array<Reference & { content: string | null }> {
+  const key = (project: string, commit: string) => JSON.stringify([project, commit]);
+  const sources = new Map<string, { project: string; commit: string; paths: Set<string> }>();
+  for (const { project_id, commit_sha, path } of references) {
+    if (!commit_sha) continue;
+    const source = sources.get(key(project_id, commit_sha)) ?? { project: project_id, commit: commit_sha, paths: new Set<string>() };
+    source.paths.add(path);
+    sources.set(key(project_id, commit_sha), source);
+  }
+  const content = new Map<string, Map<string, string | null>>();
+  for (const [sourceKey, { paths, ...source }] of sources) {
+    try {
+      const files = readCommittedReviewFiles(db, { ...source, paths: [...paths], maxFileBytes: 1024 * 1024 });
+      content.set(sourceKey, new Map(files.map(file => [file.path, decodeArtifactUtf8(file.bytes)])));
+    } catch (error) {
+      if (!(error instanceof CommittedSourceUnavailableError)) throw error;
+    }
+  }
+  return references.map(reference => ({ ...reference,
+    content: reference.commit_sha ? content.get(key(reference.project_id, reference.commit_sha))?.get(reference.path) ?? null : null }));
+}
+
+/** Keep each pinned protected head reachable after its branch moves on. */
+export function retainPinnedHeads(heads: Iterable<ProtectedHead>): void {
+  for (const head of heads) retainReviewCommit(head.root, head.commit);
+}
+
+/** The current-text bytes of several artifacts, with one head resolution and one read per project. */
+export function readCurrentTextBytes(db: Db, artifactIds: Iterable<string>): Map<string, Buffer> {
+  const byProject = new Map<string, Array<{ artifact_id: string; path: string }>>();
+  for (const artifactId of new Set(artifactIds)) {
+    const source = repoSource(db, artifactId);
+    if (!source) continue;
+    byProject.set(source.project_id, [...byProject.get(source.project_id) ?? [], { artifact_id: artifactId, path: source.path }]);
+  }
+  const result = new Map<string, Buffer>();
+  for (const [projectId, sources] of byProject) {
+    const head = protectedHead(db, projectId);
+    if (!head) continue;
+    const files = readCommittedReviewFiles(db, { project: projectId, commit: head.commit,
+      paths: [...new Set(sources.map(source => source.path))], maxFileBytes: Number.MAX_SAFE_INTEGER });
+    const bytes = new Map(files.map(file => [file.path, file.bytes]));
+    for (const { artifact_id, path } of sources) if (bytes.has(path)) result.set(artifact_id, bytes.get(path)!);
+  }
+  return result;
 }

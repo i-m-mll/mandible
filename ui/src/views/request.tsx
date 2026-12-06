@@ -1,5 +1,5 @@
 import type { InheritedTag, Result, Tag } from '../../../src/tags/tag';
-import { TrackedBriefingDisclosure, TrackedBriefingDocumentPanel } from './feedback/TrackedBriefingDocumentPanel';
+import { GroupContextDisclosure, GroupContextDocumentPanel } from './feedback/GroupContextDocumentPanel';
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { tagsCommand } from '../components/shared/EntityTagsEditor';
 import { Icon } from '../components/icons/Icon';
@@ -108,9 +108,9 @@ import { DiffStat } from '../components/shared/DiffStat';
 
 const REQUESTS_FILTER_STORAGE_KEY = 'mandible_requests_filter:v1';
 
-function TrackedReviewDocuments({ documents }: { documents: import('../../../src/contracts').TrackedBriefingDocument[] }) {
+function GroupContextDocuments({ documents }: { documents: import('../../../src/contracts').GroupContextDocument[] }) {
   return <ul>{documents.map(doc => <li key={`${doc.project_id}:${doc.path}`}>
-    <TrackedBriefingDocumentPanel document={doc} showCommit />
+    <GroupContextDocumentPanel document={doc} />
   </li>)}</ul>;
 }
 
@@ -1519,10 +1519,10 @@ function RequestDetail({
             {review.comparisonError}
           </DetailPaneNotice>}
           {!review.readOnly && <RequestReviewDetachedDrafts review={review} />}
-          {!review.readOnly && review.data?.tracked_groups?.length ? (
+          {!review.readOnly && review.data?.group_context?.length ? (
             <section aria-label="Briefing groups">
-              {review.data.tracked_groups.map(group => (
-                <TrackedBriefingDisclosure key={group.group_id} title={group.name}>
+              {review.data.group_context.map(group => (
+                <GroupContextDisclosure key={group.group_id} title={group.name}>
                   <ul>{group.members.flatMap(member => member.file_indexes.map(index => (
                     <li key={`${member.project_id}:${member.path}:${index}`}>
                       <button type="button" onClick={() => {
@@ -1535,18 +1535,18 @@ function RequestDetail({
                       }}>{member.path}</button>
                     </li>
                   )))}</ul>
-                  <TrackedReviewDocuments documents={group.documents} />
-                </TrackedBriefingDisclosure>
+                  <GroupContextDocuments documents={group.documents} />
+                </GroupContextDisclosure>
               ))}
             </section>
           ) : null}
-          {!review.readOnly && review.data?.tracked_group_history?.map(receipt => (
-            <TrackedBriefingDisclosure key={receipt.round_id} title={`Briefing groups · review ${receipt.revision}`}>
+          {!review.readOnly && review.data?.group_context_history?.map(receipt => (
+            <GroupContextDisclosure key={receipt.round_id} title={`Briefing groups · review ${receipt.revision}`}>
               {receipt.groups.map(group => <section key={group.group_id} aria-label={group.name}>
                 <h4>{group.name}</h4>
-                <TrackedReviewDocuments documents={group.documents} />
+                <GroupContextDocuments documents={group.documents} />
               </section>)}
-            </TrackedBriefingDisclosure>
+            </GroupContextDisclosure>
           ))}
           {hasNarrative && <div className="request-review__side" role="group" aria-label="Change order">
             <button type="button" aria-pressed={narrativeOrder} onClick={() => {
