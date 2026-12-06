@@ -1,5 +1,6 @@
 import { artifactReviewRangeKind } from "./artifact-content.js";
 import { artifactCurrentMaterial, recordLogicalCurrentVersion, unpinnedLogicalArtifact } from "./artifact-current-surface.js";
+import { artifactCurrentText } from "./artifact-current-text.js";
 import { artifactReviewSource, carryArtifactDraftNotes, reviewRangeMatches } from "./feedback/review-ranges.js";
 import { appendStandingNote, mutateStandingNote, type StandingNoteMutation } from "./feedback/standing-notes.js";
 import type { ArtifactDraftStandingNote, ReviewRange } from "./feedback/review-types.js";
@@ -5508,6 +5509,20 @@ export function getArtifactDraft(db: Db, ref: string): ArtifactDraftRecord | nul
   return row ? draftFromRow(db, row) : null;
 }
 
+/** An artifact with a current text changes only through its repository file, so Mandible holds no edits of it. */
+export class ArtifactDraftRefusedError extends Error {
+  readonly status = 409;
+  readonly code = "artifact_has_current_text";
+  constructor() {
+    super("This artifact is a repository file on its protected branch; change it through a merge request");
+    this.name = "ArtifactDraftRefusedError";
+  }
+}
+
+function refuseDraftOnCurrentText(db: Db, artifactId: string): void {
+  if (artifactCurrentText(db, artifactId)) throw new ArtifactDraftRefusedError();
+}
+
 export function saveArtifactDraft(
   db: Db,
   input: SaveArtifactDraftInput,
@@ -5518,6 +5533,7 @@ export function saveArtifactDraft(
   if (!ref) throw new Error("ref or series_id is required");
   if (typeof input.content !== "string") throw new Error("draft content must be a string");
   const context = resolveCanonicalDraftContext(db, ref, input.base_version_id);
+  refuseDraftOnCurrentText(db, context.logical.id);
   const id = artifactDraftId(context.seriesId);
   db.transaction(() => {
     const draft = getArtifactDraft(db, context.logical.id);
@@ -5643,13 +5659,14 @@ export function publishArtifactDraft(
   return db.transaction(() => {
     const draft = getArtifactDraft(db, input.ref);
     if (!draft) throw new Error("artifact draft not found");
-    if (draft.stale && !input.allow_stale) {
-      throw new Error("artifact draft is stale; publish with allow_stale to fork from the base version");
-    }
     const base = getCanonicalArtifactVersion(db, draft.base_version_id);
     const logical = base ? getLogicalArtifact(db, base.artifact_id) : null;
     const baseBlob = base ? getArtifactBlob(db, base.blob_id) : null;
     if (!base || !logical || !baseBlob) throw new Error("artifact draft canonical base is missing");
+    refuseDraftOnCurrentText(db, logical.id);
+    if (draft.stale && !input.allow_stale) {
+      throw new Error("artifact draft is stale; publish with allow_stale to fork from the base version");
+    }
     const planned = planArtifactVersion(db, {
       source_kind: 'managed', artifact_id: logical.id, content: draft.content,
       media_type: draft.media_type ?? baseBlob.media_type ?? undefined,

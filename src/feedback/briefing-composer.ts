@@ -355,17 +355,16 @@ function currentBaseDocument(db: Db, route: Pick<RouteRow, "group_id" | "logical
     logicalName: row.logical_name ?? `${row.title}.md` };
 }
 
-/** The Base text of a destination is the text its briefing presents, which must be a recorded round. */
+/**
+ * The Base text of a destination is its briefing's latest round. A destination
+ * writes Mandible-held versions, so an artifact with a current text, whose
+ * text is its repository file, cannot be one.
+ */
 function baseText(db: Db, briefingId: string): { roundId: string; artifactVersionId: string; source: string } {
   const presented = briefingPresentedText(db, briefingId);
-  if (presented?.kind === "current") {
-    const { round_id } = presented.current;
-    if (!round_id) throw new BriefingStoreError("Base document's current text has no round", 409,
-      "briefing_destination_base_unavailable");
-    const round = db.prepare("SELECT artifact_version_id FROM briefing_rounds WHERE id = ?").get(round_id) as
-      { artifact_version_id: string };
-    return { roundId: round_id, artifactVersionId: round.artifact_version_id, source: presented.current.bytes.toString("utf8") };
-  }
+  if (presented?.kind === "current") throw new BriefingStoreError(
+    "destination document is a repository file on its protected branch; it changes through a merge request", 409,
+    "briefing_destination_has_current_text");
   if (!presented) throw new BriefingStoreError("Base document has no round", 409, "briefing_destination_base_unavailable");
   const bytes = readArtifactBytesFull(db, presented.artifact_version_id);
   if (!bytes.ok) throw new BriefingStoreError(`Base document bytes are unavailable: ${bytes.reason}`, 409,
