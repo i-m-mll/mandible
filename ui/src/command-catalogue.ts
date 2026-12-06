@@ -79,6 +79,7 @@ export const COMMAND_CATALOGUE = {
 
   'request.showMetadata': { title: 'Show metadata', scope: 'requests' },
   'request.responsibility': { title: 'Responsibility', scope: 'requests' },
+  'request.showGitMessage': { title: 'Show Git message', scope: 'requests' },
   'request.toggleSource': { title: 'Toggle source', scope: 'requests', display: toggle('Hide source', 'Show source') },
   'request.editFile': { title: 'Edit', scope: 'requests' },
   'request.discardEdits': { title: 'Discard edits', scope: 'requests' },

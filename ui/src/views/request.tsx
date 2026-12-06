@@ -1,4 +1,4 @@
-import type { InheritedTag, Tag } from '../../../src/tags/tag';
+import type { InheritedTag, Result, Tag } from '../../../src/tags/tag';
 import { TrackedBriefingDisclosure, TrackedBriefingDocumentPanel } from './feedback/TrackedBriefingDocumentPanel';
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { tagsCommand } from '../components/shared/EntityTagsEditor';
@@ -14,7 +14,7 @@ import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { IssuePill } from '../components/shared/IssuePill';
 import { GroupedReferenceList, ReferenceRow, type ReferenceGroup } from '../components/shared/GroupedReferenceList';
-import { AttributionIdentity, IdentityEvidenceMark, type IdentityEvidence } from '../components/shared/DetailHeaderIdentity';
+import { AttributionIdentity, CopyButton, IdentityEvidenceMark, type IdentityEvidence } from '../components/shared/DetailHeaderIdentity';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { DetailPaneFooter, type DetailPaneFooterSummary, type DetailPaneFooterTab } from '../components/shared/DetailPaneFooter';
 import { DetailPaneIconAction } from '../components/shared/DetailPaneIconAction';
@@ -176,6 +176,8 @@ export type MandibleRequest = {
   verification?: string | null;
   caveats?: string | null;
   commit_message_digest?: string | null;
+  /** Detail route only: the exact Git message bytes the digest binds, on merges that have one. */
+  merge_message?: string | null;
   spec_content?: string;
   diff_summary?: string;
   post_merge_handoff?: string | null;
@@ -1030,6 +1032,15 @@ function RequestDetail({
     } catch (error) { setResponsibilityError(error instanceof Error ? error.message : String(error)); }
     finally { setResponsibilityBusy(false); }
   };
+  const [gitMessage, setGitMessage] = useState<Result<string, string> | null>(null);
+  const openGitMessage = async () => {
+    try {
+      const detail = await getRequestDetail(getRequestId(request)) as MandibleRequest | null;
+      setGitMessage(typeof detail?.merge_message === 'string'
+        ? { ok: true, value: detail.merge_message }
+        : { ok: false, error: 'The request has no generated Git message.' });
+    } catch (error) { setGitMessage({ ok: false, error: error instanceof Error ? error.message : String(error) }); }
+  };
   const headerRef = useRef<HTMLElement>(null);
   const rejectButton = useRef<HTMLButtonElement>(null);
 
@@ -1232,6 +1243,7 @@ function RequestDetail({
   );
 
   const overlays = (
+    <>
     <DetailPaneModal
       open={metadataOpen}
       onClose={() => setMetadataOpen(false)}
@@ -1289,6 +1301,24 @@ function RequestDetail({
         <MetadataRow label="Target repo" value={targetRepo} />
       </dl>
     </DetailPaneModal>
+    <DetailPaneModal
+      open={gitMessage !== null}
+      onClose={() => setGitMessage(null)}
+      titleId="request-git-message-title"
+      title="Git message"
+      closeLabel="Close Git message"
+      excludeAboveRef={headerRef}
+      scrollOwnerSelector=".request-detail"
+      panelClassName="detail-pane-modal__text-panel"
+      headerActions={gitMessage?.ok
+        ? <CopyButton value={gitMessage.value} label="Copy Git message" className="detail-pane-modal__header-action" />
+        : undefined}
+    >
+      {gitMessage?.ok
+        ? <pre className="detail-pane-modal__text">{gitMessage.value}</pre>
+        : gitMessage && <DetailPaneNotice severity="error" density="compact" placement="inline">{gitMessage.error}</DetailPaneNotice>}
+    </DetailPaneModal>
+    </>
   );
 
   const branchMetadata = (
@@ -1369,6 +1399,9 @@ function RequestDetail({
   const menuCommands: RegistryCommand[] = [
     command('request.showMetadata', { enabled: true, run: () => setMetadataOpen(true) }),
     command('request.responsibility', { enabled: true, run: () => { void openResponsibility(); } }),
+    ...(requestType === 'merge' && request.commit_message_digest ? [command('request.showGitMessage', {
+      enabled: true, run: () => { void openGitMessage(); },
+    })] : []),
     ...(sourceShown ? [command('request.toggleSource', {
       display: review.showSource, enabled: true, run: () => review.setShowSource(shown => !shown),
     })] : []),

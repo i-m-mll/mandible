@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { type AnchoredMenuPlacement, useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { Icon } from '../icons/Icon';
 import { appTip } from './AppHoverTips';
-import { CopyRefButton } from './DetailHeaderIdentity';
+import { CopyButton } from './DetailHeaderIdentity';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import './ChoiceDropdown.css';
 
@@ -59,7 +59,7 @@ function ChoiceOptions({ choices, selected, optionId, active, onSelect }: {
       ? <div key={choice.value} role="none" className="choice-dropdown__row contextual-action-owner">
         {option}
         <span className="choice-dropdown__row-actions contextual-action-group">
-          <CopyRefButton value={choice.copy.value} label={choice.copy.label} />
+          <CopyButton value={choice.copy.value} label={choice.copy.label} />
         </span>
       </div>
       : option;

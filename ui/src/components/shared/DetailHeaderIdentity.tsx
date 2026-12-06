@@ -30,7 +30,7 @@ export function DetailHeaderIdentity({
     <div className={className}>
       {contextLabel && <><span className={contextClassName}>{contextLabel}</span>{' '}</>}
       <code className={shortIdClassName}>{shortId}</code>
-      <CopyRefButton value={copyValue} label={copyLabel ?? `Copy ${copyValue}`} />
+      <CopyButton value={copyValue} label={copyLabel ?? `Copy ${copyValue}`} />
       {children}
     </div>
   );
@@ -154,9 +154,13 @@ function IdentityRow({ label, value }: { label: string; value: string }): JSX.El
   );
 }
 
-export function CopyRefButton({ value, label }: { value: string; label: string }): JSX.Element {
+export function CopyButton({ value, label, className = 'ledger-copy-ref-button' }: {
+  value: string;
+  label: string;
+  className?: string;
+}): JSX.Element {
   const [copied, setCopied] = useState(false);
-  const effectiveLabel = copied ? 'Copied reference' : label;
+  const effectiveLabel = copied ? 'Copied' : label;
 
   const handleCopy = async () => {
     try {
@@ -171,8 +175,8 @@ export function CopyRefButton({ value, label }: { value: string; label: string }
   return (
     <button
       type="button"
-      className="ledger-copy-ref-button"
-      {...appTip(copied ? 'Copied' : label)}
+      className={className}
+      {...appTip(effectiveLabel)}
       aria-label={effectiveLabel}
       onClick={() => void handleCopy()}
     >
