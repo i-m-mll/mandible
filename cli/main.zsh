@@ -96,8 +96,12 @@ case "${1:-}" in
       printf 'Usage: mandible identity exec -- <command> [args...]\n' >&2; exit 2
     fi
     shift 3
-    export MANDIBLE_EXECUTION_CONTEXT="$(api_execution_context_json)"
-    export MANDIBLE_AGENT_REF="$(api_current_agent_ref)"
+    context=$(api_execution_context_json)
+    if [[ "$context" != null || "${MANDIBLE_EXECUTION_CONTEXT+x}" ]]; then
+      export MANDIBLE_EXECUTION_CONTEXT="$context" MANDIBLE_AGENT_REF="$(api_current_agent_ref)"
+    else
+      unset MANDIBLE_AGENT_REF
+    fi
     mandible_leave_installed_runtime
     exec "$@" ;;
   settings)

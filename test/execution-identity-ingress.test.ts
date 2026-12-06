@@ -7,6 +7,10 @@ import { exactAgentRef, parseExactAgentRef, resolveAmbientProviderIdentity, norm
 import { startStubDaemon, scratchDir, runCli } from "./helpers/cli-process.js";
 import { mergeMandibleClaudeHookSettings } from "../src/claude-hook-settings.js";
 import { currentRequestOrigin, requestOriginForRequest, withRequestOrigin } from "../src/request-origin.js";
+import { LedgerStore } from "../src/ledger/store.js";
+import { createLedgerIssue } from "./helpers/ledger-fixtures.js";
+import { operatorCliRig } from "./helpers/operator-cli-rig.js";
+import { commitOnBranch, git } from "./helpers/request-queue-fixtures.js";
 const run = promisify(execFile);
 
 describe("exact execution ingress", () => {
@@ -70,6 +74,32 @@ describe("exact execution ingress", () => {
     expect(enclosingOnly.status, enclosingOnly.stderr).toBe(0);
     expect(enclosingOnly.stdout).toContain('X-Mandible-Execution-Context: null');
     expect(enclosingOnly.stdout).not.toContain('X-Mandible-Ambient-Provider:');
+  });
+
+  it("authenticates an agent-less identity exec as the direct call, and still refuses an inherited invalid context", async () => {
+    const harness = await operatorCliRig();
+    try {
+      const { db, repo } = harness.r;
+      const projectId = (db.prepare("SELECT project_id FROM ledger_project_checkouts").get() as { project_id: string }).project_id;
+      const issue = createLedgerIssue(db, { store: new LedgerStore(db), project_id: projectId, title: "Operator unit", kind: "feature" });
+      git(repo, ["config", "commit.gpgsign", "false"]);
+      commitOnBranch(repo, "feature/operator", { "operator.txt": "operator\n" });
+      git(repo, ["checkout", "main"]);
+      const unit = ["--repo", path.basename(repo), "--branch", "feature/operator", "--issue", issue.id];
+      const activated = await harness.mandible(["work-unit", "activate", ...unit], { cwd: repo }).done;
+      expect(activated.code, activated.stderr).toBe(0);
+      const check = ["work-unit", "custody-check", ...unit, "--json"];
+      const verdict = (result: { code: number | null; stdout: string }) => ({ code: result.code, outcome: JSON.parse(result.stdout).outcome });
+      const direct = await harness.mandible(check, { cwd: repo }).done;
+      expect(verdict(direct), direct.stderr).toEqual({ code: 0, outcome: "holder" });
+      const wrapped = await harness.mandible(["identity", "exec", "--", path.resolve("bin/mandible"), ...check], { cwd: repo }).done;
+      expect(verdict(wrapped), wrapped.stderr).toEqual(verdict(direct));
+      const childEnv = await harness.mandible(["identity", "exec", "--", "/bin/sh", "-c", 'printf "%s|%s" "${MANDIBLE_EXECUTION_CONTEXT-unset}" "${MANDIBLE_AGENT_REF-unset}"'], { cwd: repo }).done;
+      expect(childEnv.stdout, childEnv.stderr).toBe("unset|unset");
+      const invalid = await harness.mandible(["identity", "exec", "--", path.resolve("bin/mandible"), ...check], { cwd: repo, env: { MANDIBLE_EXECUTION_CONTEXT: "malformed" } }).done;
+      expect(invalid.code).not.toBe(0);
+      expect(invalid.stderr).toContain("status 401");
+    } finally { await harness.close(); }
   });
 
   it("replaces inherited lifecycle identity with the actual root or child hook payload", async () => {
