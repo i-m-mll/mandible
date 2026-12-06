@@ -23,8 +23,22 @@ export function entityTabId(target: ChatPreviewTarget): string {
 }
 
 /**
+ * Inserts each of `unplaced` into `tabs` before the first tab that follows it in `statics`, so a static tab the stored
+ * layout does not place yet takes its default position among the others.
+ */
+function placeStatics(tabs: readonly string[], unplaced: readonly string[], statics: readonly string[]): string[] {
+  const placed = [...tabs];
+  for (const id of unplaced) {
+    const later = new Set(statics.slice(statics.indexOf(id) + 1));
+    const at = placed.findIndex(tab => later.has(tab));
+    placed.splice(at < 0 ? placed.length : at, 0, id);
+  }
+  return placed;
+}
+
+/**
  * The layout the right area shows: the view's static tabs, each pane followed by its entity tabs. A static tab the
- * stored layout does not place yet joins the upper pane's static tabs, so it is not placed after entity tabs.
+ * stored layout does not place yet joins the upper pane's static tabs at its default position.
  */
 export function composeLayout(layout: PaneLayout, entity: ConversationEntityTabs, statics: readonly string[]): PaneLayout {
   const placed = new Set(layout.panes.flatMap(pane => pane.tabs));
@@ -35,7 +49,7 @@ export function composeLayout(layout: PaneLayout, entity: ConversationEntityTabs
     const stored = layout.panes[index];
     const active = entity.active[index] ?? null;
     return {
-      tabs: [...stored?.tabs ?? [], ...index === 0 ? unplaced : [], ...own],
+      tabs: [...index === 0 ? placeStatics(stored?.tabs ?? [], unplaced, statics) : stored?.tabs ?? [], ...own],
       active: active !== null && own.includes(active) ? active : stored?.active ?? null,
     };
   });

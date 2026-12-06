@@ -10,6 +10,7 @@ import { SPACE_EVENTS, SPACE_EVENT_VALUES } from "./spaces/events.js";
 import type { BlockType, ConversationSource, Role } from "./parsers/types.js";
 import type { LedgerIssueResolution, LedgerIssueStatus } from "./ledger/types.js";
 import type { TaggedRow } from "./tags/tag.js";
+import type { BriefingDirective } from "./feedback/briefing-directives.js";
 
 export type { BlockType, ConversationSource, Role };
 
@@ -893,6 +894,8 @@ export type OverviewItem = {
   title: string;
   /** Markdown; an `ask` body may hold `mandible-briefing.v2` answer directives. */
   body: string;
+  /** The body's answer directives, with offsets into the item's reviewed text (`overviewItemReviewText`). */
+  directives: BriefingDirective[];
   /** The exact agent ref that added the item. */
   author_agent_ref: string;
   created_at: number;

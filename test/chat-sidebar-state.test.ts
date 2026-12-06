@@ -61,6 +61,13 @@ describe('entity tabs', () => {
     ]);
   });
 
+  it('places a static tab the stored layout lacks at its default position among the stored ones', () => {
+    const stored: PaneLayout = { panes: [{ tabs: ['agents', 'issues'], active: 'issues' }], split: 0.5 };
+    expect(composeLayout(stored, NO_ENTITY_TABS, ['overview', 'issues', 'agents']).panes[0]!.tabs).toEqual(['overview', 'agents', 'issues']);
+    const split: PaneLayout = { panes: [{ tabs: ['issues'], active: null }, { tabs: ['agents'], active: null }], split: 0.5 };
+    expect(composeLayout(split, NO_ENTITY_TABS, ['issues', 'agents', 'later']).panes.map(pane => pane.tabs)).toEqual([['issues', 'later'], ['agents']]);
+  });
+
   it('opens the next entity tab in the pane an entity tab last moved to, and a conversation without one keeps one pane', () => {
     const moved = change(preview(start, 'aaa'), layout => moveTab(layout, 'entity:issue:aaa', 1));
     expect(moved.entityPane).toBe(1);

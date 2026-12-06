@@ -2491,6 +2491,7 @@ function App(): JSX.Element {
           return (
             <LazySessionOverviewView
               initialSessionId={tabRoute.params.session ?? null}
+              shownTab={tabRoute.params.show ?? null}
               agentBinding={agentPageBinding}
             />
           );
