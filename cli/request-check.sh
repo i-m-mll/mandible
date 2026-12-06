@@ -3,7 +3,9 @@
 #
 # Without --target, Mandible chooses the target as a request would: the work
 # unit's parent branch, else the repository's merge base. --approval asks as
-# `mandible request merge --approval` would.
+# `mandible request merge --approval` would. --narrative checks that every
+# `:::change` directive in that file shows a change of the branch, as
+# `mandible request merge --narrative` requires.
 #
 # Usage: {{command request.check}}
 
@@ -23,6 +25,7 @@ target_override=""
 cwd_override=""
 json=0
 approval_required=0
+narrative_file=""
 ISSUE_CLOSURES=()
 KEEPS_OPEN=()
 
@@ -30,11 +33,16 @@ usage() {
   mandible_command_help request check
 }
 
-binding=$(mandible_bind_main_arguments "request.check" '{"branch":[{"option":"branch"},{"position":0}],"repo":{"option":"repo"},"target_override":{"option":["target","base"]},"cwd_override":{"option":"cwd"},"ISSUE_CLOSURES":{"option":["closes-issue","close-issue"],"array":true},"KEEPS_OPEN":{"option":"keeps-open","array":true},"json":{"option":"json","constant":"1"},"approval_required":{"option":"approval","constant":"1"}}' "$@") || exit $?
+binding=$(mandible_bind_main_arguments "request.check" '{"branch":[{"option":"branch"},{"position":0}],"repo":{"option":"repo"},"target_override":{"option":["target","base"]},"cwd_override":{"option":"cwd"},"ISSUE_CLOSURES":{"option":["closes-issue","close-issue"],"array":true},"KEEPS_OPEN":{"option":"keeps-open","array":true},"json":{"option":"json","constant":"1"},"approval_required":{"option":"approval","constant":"1"},"narrative_file":{"option":"narrative"}}' "$@") || exit $?
 eval "$binding"
 # The daemon resolves a relative path against its own working directory.
 [[ -z "$cwd_override" ]] || cwd_override=$(api_resolve_user_path "$cwd_override")
 
+if [[ -n "$narrative_file" ]] && { [[ ! -f "$narrative_file" || ! -s "$narrative_file" ]] ||
+  ! iconv -f UTF-8 -t UTF-8 < "$narrative_file" > /dev/null; }; then
+  echo "Error: --narrative requires a nonempty UTF-8 file" >&2
+  exit 2
+fi
 
 if [[ -z "$branch" ]]; then
   branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
@@ -85,13 +93,15 @@ payload=$(jq -nc \
   --arg head_branch "$branch" \
   --arg cwd "$target_cwd" \
   --arg approval_required "$approval_required" \
+  --rawfile narrative "${narrative_file:-/dev/null}" \
   '{
     repo: (if $repo == "" then null else $repo end),
     base_branch: (if $base_branch == "" then null else $base_branch end),
     head_branch: $head_branch,
     cwd: (if $cwd == "" then null else $cwd end),
     actions: $actions
-  } + (if $approval_required == "1" then {approval_required: true} else {} end)')
+  } + (if $approval_required == "1" then {approval_required: true} else {} end)
+    + (if $narrative == "" then {} else {narrative: $narrative} end)')
 
 response=$(api_send POST "/api/requests/check" "$payload") || {
   echo "Error: could not reach Mandible daemon at ${MANDIBLE_BASE}." >&2
@@ -100,10 +110,11 @@ response=$(api_send POST "/api/requests/check" "$payload") || {
 
 # Issue 2c30125 — what submission would decide for every issue the branch lands.
 accounting_refused=$(printf '%s' "$response" | jq -r 'if .issue_accounting_refusal then "1" else "0" end')
+narrative_refused=$(printf '%s' "$response" | jq -r 'if (.narrative_problems // []) | length > 0 then "1" else "0" end')
 if [[ "$json" == "1" ]]; then
   printf '%s\n' "$response"
   status=$(printf '%s' "$response" | jq -r '.check.status // "unknown"')
-  [[ "$status" == "clean" && "$accounting_refused" == "0" ]]
+  [[ "$status" == "clean" && "$accounting_refused" == "0" && "$narrative_refused" == "0" ]]
   exit $?
 fi
 
@@ -118,6 +129,7 @@ printf '%s' "$response" | jq -r -L "$MANDIBLE_COMMAND_SYNTAX_DIR" '
 if [[ "$accounting_refused" == "1" ]]; then
   printf '%s' "$response" | jq -r '.issue_accounting_refusal.message' >&2
 fi
+printf '%s' "$response" | jq -r '.narrative_problems // [] | .[]' >&2
 printf '%s' "$response" | jq -r '
   if .gated == true then "Approval: required (into \(.check.base_branch))"
   elif .gated == false then "Approval: none; the merge into \(.check.base_branch) lands at submission"
@@ -132,7 +144,7 @@ case "$status" in
     if [[ -n "$blocker" ]]; then
       printf 'Publication blocked: %s\n' "$blocker"
     fi
-    [[ "$accounting_refused" == "0" ]]
+    [[ "$accounting_refused" == "0" && "$narrative_refused" == "0" ]]
     exit $?
     ;;
   conflict)

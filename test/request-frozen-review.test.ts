@@ -137,7 +137,7 @@ it("freezes and lands the reviewed merge with a single signature and exact revie
     if (!compared.ok || compared.file.kind !== "text") throw new Error("Narrative file pair is unavailable");
     const { before, after } = compared.file;
     const proposed = resolveNarrativeChange(after.contents, reference.quote, narrativeHunks(before.contents, after.contents)!);
-    expect(proposed && after.contents.slice(proposed.after.start, proposed.after.end)).toBe("Requester change.\n");
+    expect(proposed.kind === "hunks" && after.contents.slice(proposed.section.after.start, proposed.section.after.end)).toBe("Requester change.\n");
     const expected_revision = queue.lifecycleRevision(request.id)!;
     const input = { expected_revision, expected_custody_generation: queue.requestResponsibility(request).custody_generation };
     const answer = (round_id: string, expected_revision: number, verdict: "keep" | "dismiss") =>

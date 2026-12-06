@@ -110,40 +110,6 @@
   border-top: 1px solid rgba(77,163,255,0.18);
 }
 
-/* ── Tab twin (segmented Chat + History button in tab bar) ── */
-
-.tab-twin {
-  display: inline-flex;
-  background: var(--neutral-alpha-04);  /* matches regular .tabs a bg so the pair blends in */
-  border-radius: 999px;                    /* full pill shape */
-  align-self: center;
-  padding: 3px;
-  gap: 3px;
-}
-
-.tab-twin .tab-twin__btn {
-  padding: 8px 14px;
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  font-size: 14px;
-  font-family: var(--font-sans);
-  text-decoration: none;
-  transition: background 0.2s ease, color 0.2s ease;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  border-radius: 999px;
-}
-
-.tab-twin .tab-twin__btn--active {
-  background: var(--bg-card);
-}
-
-.tab-twin .tab-twin__btn:hover:not(.tab-twin__btn--active) {
-  background: var(--neutral-alpha-04);
-}
-
 /* ── Tab overflow (secondary tabs behind a ··· menu) ── */
 
 .tab-overflow { position: relative; align-self: center; }
@@ -158,18 +124,15 @@
 /* ── Header tab display modes — Bug: 914e9d7 ── */
 
 /* Icons-only mode: tighter padding, icon-sized tabs */
-.tabs--icons .tab-twin__btn { padding: 8px 10px; }
 .tabs--icons .tabs > a { padding: 8px 10px; }
 .tabs--icons .tab-overflow__menu a { display: flex; align-items: center; gap: 6px; }
 
 /* Both mode: icon + text with a small gap */
-.tabs--both .tab-twin__btn { gap: 5px; }
 .tabs--both .tabs > a { gap: 5px; }
 .tabs--both .tab-overflow__menu a { display: flex; align-items: center; gap: 6px; }
 
 /* SVG icons inside tabs: ensure vertical centering */
 .tabs .app-icon,
-.tab-twin__btn .app-icon,
 .tab-overflow__menu .app-icon {
   flex-shrink: 0;
   vertical-align: middle;

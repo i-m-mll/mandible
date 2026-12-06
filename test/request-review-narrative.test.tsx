@@ -111,11 +111,19 @@ it('reviews changed Git text beside its reasons and uses the same draft in file 
     const compare = beforeEdit.find(editor => editor.textContent?.includes('Snapshot'));
     expect(compare?.textContent).toContain('Local base');
     expect(beforeEdit.some(editor => editor.textContent?.includes('refresh'))).toBe(true);
-    const groups = screen.getAllByRole('region', { name: /^(second|first)\.md$/ });
-    expect(groups.map(group => within(group).getByRole('link', { name: /^(second|first)\.md$/ }).textContent)).toEqual([second, first, first, first]);
+    const groups = screen.getAllByRole('region', { name: /(second|first)\.md$/ });
+    expect(groups.map(group => group.querySelector('.change-list__path')?.textContent)).toEqual([second, first, first, first]);
+    expect(groups.every(group => within(group).getByRole('link', { name: 'Open in file order' }))).toBe(true);
     expect(within(groups[2]).queryByRole('textbox')).toBeNull();
-    expect(screen.queryByRole('link', { name: '../outside.md' })).toBeNull();
+    expect(screen.queryByRole('region', { name: /outside\.md$/ })).toBeNull();
     expect([...loads].sort()).toEqual([0, 1]);
+
+    const fold = within(groups[0]).getByRole('button', { expanded: true });
+    fireEvent.click(fold);
+    expect(within(groups[0]).queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'File order changes' })).toBeNull();
+    fireEvent.click(fold);
+    await within(groups[0]).findByRole('textbox', { name: second });
 
     fireEvent.click(screen.getByRole('button', { name: 'Keep' }));
     await waitFor(() => expect(db.prepare("SELECT value_json FROM briefing_response_events").get()).toEqual({ value_json: '{"verdict":"keep"}' }));

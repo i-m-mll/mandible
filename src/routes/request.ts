@@ -1,3 +1,4 @@
+import { requestNarrativeProblems } from "../request-narrative-check.js";
 import { BriefingStoreError } from "../feedback/briefing-errors.js";
 import { readChangeEditPatch } from "../feedback/change-edit-git.js";
 import { REVIEW_EDIT_MAX_BYTES } from "../feedback/request-draft-types.js";
@@ -155,8 +156,10 @@ export function registerRequestRoutes(
       const resolved = resolveRequestCheckPayload(db, payload);
       const report = (await requestQueue.checkMergeIndependence(resolved));
       const preview = await requestQueue.previewIssueAccounting(resolved, report, actions);
+      const narrativeProblems = typeof body.narrative === "string" ? await requestCheckNarrativeProblems(db, resolved, body.narrative) : null;
       res.status(200).json({
         check: report,
+        narrative_problems: narrativeProblems,
         gated: requestQueue.mergeGated(resolved.repo, resolved.base_branch, body.approval_required === true),
         issue_accounting: preview?.issue_accounting ?? null,
         issue_accounting_refusal: preview && !preview.ok ? { message: preview.message, refusals: preview.refusals } : null,
@@ -265,6 +268,12 @@ export function registerRequestRoutes(
         res.status(400).json({
           error: error instanceof Error ? error.message : "Invalid merge execution context."
         });
+        return;
+      }
+      const narrativeProblems = typeof payload.narrative === "string" && payload.change_report && payload.target_repo_root
+        ? await requestNarrativeProblems(payload.target_repo_root, payload.change_report, payload.narrative) : [];
+      if (narrativeProblems.length) {
+        res.status(400).json({ error: narrativeProblems.join("\n"), code: "narrative_change_unresolved", narrative_problems: narrativeProblems });
         return;
       }
     }
@@ -1325,6 +1334,12 @@ function passedOverReply(db: Db, requestQueue: RequestQueue, req: RequestLike, r
 function requestActionPayload(body: Record<string, unknown>): Record<string, unknown> {
   const { expected_revision: _revision, expected_custody_generation: _generation, ...payload } = body;
   return payload;
+}
+
+async function requestCheckNarrativeProblems(db: Db, input: RequestMergeCheckInput, narrative: string): Promise<string[]> {
+  const context = await resolveRequestMergeExecutionContext(db, input);
+  const { changeReport } = await computeRequestMergeReviewMetadata(context.targetRepoRoot, context.baseSha, context.headSha);
+  return requestNarrativeProblems(context.targetRepoRoot, changeReport, narrative);
 }
 
 function parseRequestCheckPayload(body: Record<string, unknown>): RequestMergeCheckInput | null {

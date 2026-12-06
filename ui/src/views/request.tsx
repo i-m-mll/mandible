@@ -7,6 +7,7 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect
 import { RequestReviewRejectComposer, RequestReviewMarkdown, RequestReviewTextFile, RequestReviewDetachedDrafts, RequestReviewComments, RequestReviewCommentsButton, requestReviewVersions, RequestReviewComparison,
   useRequestReview, type RequestReviewState } from './RequestReview';
 import { RequestReviewNarrative } from './RequestReviewNarrative';
+import { SegmentedControl } from '../components/shared/SegmentedControl';
 import type { RequestReviewComment } from '../../../src/feedback/request-review';
 import type { SubmissionAttestationView } from '../../../src/feedback/review-attestation';
 import { ChangeList, type DiffTargetReady } from '../components/ChangeList';
@@ -106,6 +107,7 @@ import { requestState, relabel, STATES, stepState, type StatusEntry } from '../c
 import { navigateRequestFile, navigateRequestReviewView, useRequestReviewNavigation, type RequestBreakdownSnapshot, type RequestReviewNavigation, type RequestReviewView } from './request-review-navigation';
 import { DiffStat } from '../components/shared/DiffStat';
 
+const changeOrders = [{ value: 'narrative', label: 'Narrative order' }, { value: 'files', label: 'File order' }] as const;
 const REQUESTS_FILTER_STORAGE_KEY = 'mandible_requests_filter:v1';
 
 function GroupContextDocuments({ documents }: { documents: import('../../../src/contracts').GroupContextDocument[] }) {
@@ -1493,6 +1495,13 @@ function RequestDetail({
           }} />}
           actions={(
             <>
+              {viewMode === 'diff' && hasNarrative && <SegmentedControl label="Change order" options={changeOrders}
+                value={narrativeOrder ? 'narrative' : 'files'} onChange={order => {
+                  review.setNavigation(null);
+                  review.clearSelection();
+                  setChangeOrder(order);
+                  if (order === 'narrative' && navigation.file) setViewMode('diff');
+                }} />}
               {revisionVersions && <RequestReviewComparison review={review} id={fullId} openDiff={() => setViewMode('diff')} />}
               <RequestReviewCommentsButton review={review} />
             </>
@@ -1548,19 +1557,6 @@ function RequestDetail({
               </section>)}
             </GroupContextDisclosure>
           ))}
-          {hasNarrative && <div className="request-review__side" role="group" aria-label="Change order">
-            <button type="button" aria-pressed={narrativeOrder} onClick={() => {
-              review.setNavigation(null);
-              review.clearSelection();
-              setChangeOrder('narrative');
-              if (navigation.file) setViewMode('diff');
-            }}>Narrative order</button>
-            <button type="button" aria-pressed={!narrativeOrder} onClick={() => {
-              review.setNavigation(null);
-              review.clearSelection();
-              setChangeOrder('files');
-            }}>File order</button>
-          </div>}
           {narrativeOrder
             ? <RequestReviewNarrative key={review.data!.round.id} id={fullId} review={review} onFile={selectFile} />
             : reviewedChanges()}

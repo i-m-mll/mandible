@@ -1,0 +1,33 @@
+.segmented-control {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--neutral-alpha-04);
+}
+
+.segmented-control__option {
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: calc(12px + var(--chrome-text-increment, 0px));
+  white-space: nowrap;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.segmented-control__option:hover:not([aria-pressed="true"]) {
+  background: var(--neutral-alpha-04);
+  color: var(--text-primary);
+}
+
+.segmented-control__option[aria-pressed="true"] {
+  background: var(--bg-card);
+  color: var(--text-primary);
+}
