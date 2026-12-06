@@ -100,6 +100,7 @@ export const DOMAIN_EVENTS = Object.freeze({
   SESSION_REGISTERED: "session:registered",
   SESSION_UPDATED: "session:updated",
   SESSION_EXECUTION_UPDATED: "session:execution-updated",
+  SESSION_OVERVIEW_CHANGED: "session:overview-changed",
   WEBHOOK_DELIVERED: "webhook:delivered",
   WEBHOOK_DISMISSED: "webhook:dismissed",
   WEBHOOK_RECEIVED: "webhook:received",
@@ -146,6 +147,12 @@ export const DASHBOARD_BADGE_COUNTS = z.object({
 }).strict();
 export type DashboardBadgeCounts = z.infer<typeof DASHBOARD_BADGE_COUNTS>;
 
+/** An item of a session's overview was added, edited, closed or reopened. */
+export const SESSION_OVERVIEW_CHANGED_PAYLOAD = z.object({
+  provider: z.string().min(1), provider_session_id: z.string().min(1), item_id: z.string().min(1), ordinal: z.number().int().positive(),
+}).strict();
+export type SessionOverviewChanged = z.infer<typeof SESSION_OVERVIEW_CHANGED_PAYLOAD>;
+
 /** A notification-log row was raised, delivered or read. */
 export const NOTIFICATION_CHANGED_PAYLOAD = z.object({ id: z.string().min(1) }).strict();
 export type NotificationChanged = z.infer<typeof NOTIFICATION_CHANGED_PAYLOAD>;
@@ -161,6 +168,7 @@ export type EventPayload<E extends MandibleEventType> =
   : E extends typeof DOMAIN_EVENTS.REPOS_SCAN_COMPLETED ? RepoScanSummary
   : E extends typeof DOMAIN_EVENTS.DASHBOARD_BADGES ? DashboardBadgeCounts
   : E extends typeof DOMAIN_EVENTS.NOTIFICATION_CHANGED ? NotificationChanged
+  : E extends typeof DOMAIN_EVENTS.SESSION_OVERVIEW_CHANGED ? SessionOverviewChanged
   : E extends typeof DOMAIN_EVENTS.INTERFACE_NOTE_CHANGED ? InterfaceNoteChangedPayload
   : E extends typeof DOMAIN_EVENTS.REPOS_REPO_SCANNED ? RepoScan
   : E extends `briefing:group-${string}` ? { group_id: string; [key: string]: unknown }
@@ -859,11 +867,103 @@ export type SessionOverviewFork = {
   provider: string;
 };
 
+/** `ask`: the user's move; `wait`: the agent waits on something Mandible does not track; `note`: for the user to keep in mind. */
+export const OVERVIEW_ITEM_KINDS = ["ask", "wait", "note"] as const;
+export type OverviewItemKind = (typeof OVERVIEW_ITEM_KINDS)[number];
+
+/** Who closed an overview item: an agent, by its exact ref, or the user. */
+export type OverviewItemCloser = { kind: "agent"; agent_ref: string } | { kind: "user" };
+
+export type OverviewItemState =
+  | { status: "open" }
+  | { status: "closed"; outcome: string; closed_at: number; closed_by: OverviewItemCloser };
+
+/** A frozen review submission on one of an item's rounds. */
+export type OverviewItemSubmission = { submission_id: string; round_id: string; ordinal: number; created_at: number };
+
+/**
+ * An entry a session's agent authors in its overview, keyed on the session's
+ * provider session id and numbered within it. The row holds only the current
+ * text; each reviewed version is held by its review round.
+ */
+export type OverviewItem = {
+  id: string;
+  ordinal: number;
+  kind: OverviewItemKind;
+  title: string;
+  /** Markdown; an `ask` body may hold `mandible-briefing.v2` answer directives. */
+  body: string;
+  /** The exact agent ref that added the item. */
+  author_agent_ref: string;
+  created_at: number;
+  updated_at: number;
+  state: OverviewItemState;
+  /** The review round of the current title and body; it is stored once the user first reviews this version. */
+  round_id: string;
+  /** The latest submission on any of the item's rounds. */
+  latest_submission: OverviewItemSubmission | null;
+};
+
+export const OVERVIEW_ITEM_TITLE_MAX = 200;
+export const OVERVIEW_ITEM_BODY_MAX = 64 * 1024;
+const OVERVIEW_ITEM_TITLE = z.string().trim().min(1).max(OVERVIEW_ITEM_TITLE_MAX).refine((value) => !/[\r\n]/.test(value), "a title is one line");
+const OVERVIEW_ITEM_BODY = z.string().max(OVERVIEW_ITEM_BODY_MAX);
+
+/** `POST /api/overview/items`, to the caller's own session. */
+export const OVERVIEW_ITEM_ADD_REQUEST = z.object({
+  kind: z.enum(OVERVIEW_ITEM_KINDS),
+  title: OVERVIEW_ITEM_TITLE,
+  body: OVERVIEW_ITEM_BODY,
+}).strict();
+export type OverviewItemAddRequest = z.infer<typeof OVERVIEW_ITEM_ADD_REQUEST>;
+
+/** `PATCH /api/overview/items/:ordinal`: the fields to replace, at least one. */
+export const OVERVIEW_ITEM_EDIT_REQUEST = z.object({
+  kind: z.enum(OVERVIEW_ITEM_KINDS).optional(),
+  title: OVERVIEW_ITEM_TITLE.optional(),
+  body: OVERVIEW_ITEM_BODY.optional(),
+}).strict().refine((edit) => edit.kind !== undefined || edit.title !== undefined || edit.body !== undefined, "an edit names a field");
+export type OverviewItemEditRequest = z.infer<typeof OVERVIEW_ITEM_EDIT_REQUEST>;
+
+/** `POST /api/overview/items/:ordinal/close`. */
+export const OVERVIEW_ITEM_CLOSE_REQUEST = z.object({
+  outcome: z.string().trim().min(1).max(OVERVIEW_ITEM_TITLE_MAX * 5),
+}).strict();
+
+/** Refusals of an overview item write. */
+export type OverviewItemError =
+  | { code: "agent_identity_required"; error: string }
+  | { code: "item_not_found"; error: string }
+  | { code: "invalid_directives"; error: string }
+  | { code: "item_state_conflict"; error: string };
+
+/** `{ item }` for every item route. */
+export type OverviewItemResponse = { item: OverviewItem };
+
+/** A request awaiting the user's approval, held by the session or a descendant. */
+export type SessionOverviewApproval = {
+  request_id: string;
+  short_id: string;
+  type: string;
+  title: string;
+  created_at: number;
+  /** The exact agent ref responsible for the request. */
+  responsibility_session_id: string;
+};
+
 /** `GET /api/sessions/:id/overview` for a ref naming one session. */
 export type SessionOverview = {
   as_of: number;
   status: "resolved";
   session: SessionSummary;
+  /** The overview page of this session. */
+  url: string;
+  /** Every item of the session, open first, each group by ordinal. */
+  items: OverviewItem[];
+  /** Requests awaiting the user's approval that the session or a descendant answers for, oldest first. */
+  approvals: SessionOverviewApproval[];
+  /** Armed reminders the session or a descendant created, oldest first. */
+  reminders: ManagedReminder[];
   children: { items: SessionDescendant[]; truncated: boolean; depth_limit: number; count_limit: number };
   /** Issues with an open or committed work unit first, then the rest, each group by last activity, newest first. */
   issues: { items: SessionOverviewIssue[] };
@@ -2782,6 +2882,7 @@ const eventPayloadSchemas = new Map<MandibleEventType, z.ZodType>([
   [DOMAIN_EVENTS.REPOS_SCAN_COMPLETED, REPOS_SCAN_PAYLOAD],
   [DOMAIN_EVENTS.DASHBOARD_BADGES, DASHBOARD_BADGE_COUNTS],
   [DOMAIN_EVENTS.NOTIFICATION_CHANGED, NOTIFICATION_CHANGED_PAYLOAD],
+  [DOMAIN_EVENTS.SESSION_OVERVIEW_CHANGED, SESSION_OVERVIEW_CHANGED_PAYLOAD],
   // A source instance of an earlier build sends no `app`; null stands for any app.
   [DOMAIN_EVENTS.INTERFACE_NOTE_CHANGED, z.object({ ids: z.array(z.string().min(1)), app: z.string().min(1).nullable().optional(), issue_id: z.string().min(1).nullable() }).strict()],
   [DOMAIN_EVENTS.REPOS_REPO_SCANNED, REPO_SCAN_PAYLOAD],

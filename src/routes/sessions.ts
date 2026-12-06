@@ -14,87 +14,17 @@ import {
 import type { ResponseLike, RouteRegistrar } from "../server.js";
 import type { SessionStatus } from "../types.js";
 import { checkSessionIdentity } from "../identity/session-mismatch.js";
-import type { Db } from "../db.js";
-import {
-  resolveSessionAlias,
-  type SessionAliasResolution,
-} from "../session-liveness.js";
-import {
-  SESSION_DESCENDANT_COUNT_LIMIT,
-  SESSION_DESCENDANT_DEPTH_LIMIT,
-  sessionDescendants,
-  sessionFamilyAliasIds,
-  sessionForks,
-  summarizeResolvedSession,
-} from "../session-summary.js";
+import { resolveSessionAlias } from "../session-liveness.js";
+import { summarizeResolvedSession } from "../session-summary.js";
 import { readBody, sendJson } from "./http.js";
-import { issueProgressByIssue } from "../ledger/issue-work-state.js";
-import type { SessionOverview, SessionOverviewIssue } from "../contracts.js";
-import { WORK_UNIT_HOLDERS_SQL } from "../work-unit-holders.js";
+import { PRODUCTION_ORIGIN } from "../canonical-origin.js";
+import { sessionOverview } from "../session-overview/overview.js";
 
 function parseStatus(value: string | undefined): SessionStatus | undefined {
   if (value === "active" || value === "ended" || value === "dead") {
     return value;
   }
   return undefined;
-}
-
-type OverviewIssueRow = Omit<SessionOverviewIssue, "work_units" | "claimed" | "children"> & {
-  work_units: string;
-  active: number;
-};
-
-/**
- * The issues `family` held work units for, one row each with its work units
- * nested: issues with an open or committed work unit first, then by last
- * activity, newest first.
- */
-function sessionOverviewIssues(db: Db, family: readonly string[]): SessionOverviewIssue[] {
-  const rows = db.prepare(`
-    WITH units AS (
-      SELECT ledger_issue_id AS issue_id,
-             json_group_array(json_object('id', id, 'repo_id', repo_id, 'branch', branch, 'kind', kind,
-               'state', state, 'created_at', created_at) ORDER BY created_at DESC, id) AS work_units,
-             MAX(state IN ('open', 'committed')) AS active,
-             MAX(MAX(created_at, COALESCE(activated_at, 0), COALESCE(last_commit_at, 0), COALESCE(resolved_at, 0))) AS active_at,
-             MIN(created_at) AS created_at
-        FROM work_units
-       WHERE ledger_issue_id IS NOT NULL
-         AND id IN (SELECT work_unit_id FROM (${WORK_UNIT_HOLDERS_SQL}) WHERE session_key IN (SELECT value FROM json_each(?1)))
-       GROUP BY ledger_issue_id
-    )
-    SELECT i.id AS issue_id, i.short_id, i.title, i.kind, i.status, i.resolution,
-           u.created_at, u.work_units, u.active
-      FROM units u
-      JOIN ledger_issues i ON i.id = u.issue_id AND i.deleted_at IS NULL
-     ORDER BY u.active DESC, u.active_at DESC, i.short_id ASC
-  `).all(JSON.stringify(family)) as OverviewIssueRow[];
-  const progress = issueProgressByIssue(db, rows.map((row) => row.issue_id));
-  return rows.map(({ active: _active, ...row }) => ({
-    ...row,
-    ...progress.get(row.issue_id)!,
-    work_units: JSON.parse(row.work_units) as SessionOverviewIssue["work_units"],
-  }));
-}
-
-function sessionOverview(db: Db, resolution: SessionAliasResolution): SessionOverview {
-  const session = summarizeResolvedSession(db, resolution);
-  const children = sessionDescendants(db, session.id);
-  const issues = sessionOverviewIssues(db, sessionFamilyAliasIds(resolution, children.items));
-
-  return {
-    as_of: Date.now(),
-    status: "resolved",
-    session,
-    children: {
-      items: children.items,
-      truncated: children.truncated,
-      depth_limit: SESSION_DESCENDANT_DEPTH_LIMIT,
-      count_limit: SESSION_DESCENDANT_COUNT_LIMIT,
-    },
-    issues: { items: issues },
-    forks: { items: sessionForks(db, session) },
-  };
 }
 
 // Bug: caa157e — resolve session ID prefix, returning resolved ID or sending error response
@@ -122,6 +52,7 @@ function resolveSessionId(id: string, res: ResponseLike): string | null {
 export function registerSessionRoutes(
   server: RouteRegistrar,
   registry: SessionRegistry = new SessionRegistry(getDb()),
+  publicOrigin: string = PRODUCTION_ORIGIN,
 ): void {
   server.post("/api/sessions/register", async (req, res) => {
     const payload = readBody<SessionInput>(req);
@@ -330,7 +261,7 @@ export function registerSessionRoutes(
         candidates: resolved.candidates.map((resolution) => summarizeResolvedSession(db, resolution)),
       });
     } else {
-      sendJson(res, 200, sessionOverview(db, resolved.resolution));
+      sendJson(res, 200, sessionOverview(db, resolved.resolution, publicOrigin));
     }
   }, { operation: { id: "get:/api/sessions/:id/overview", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 

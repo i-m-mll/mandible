@@ -1,6 +1,7 @@
 import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline } from "./db-baseline.js";
 import { ISSUE_TAG_MIGRATIONS } from "./db-migrations-issue-tags.js";
 import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
+import { OVERVIEW_ITEM_MIGRATIONS } from "./db-migrations-overview-items.js";
 import type { Db } from "./db.js";
 import { takeLedgerBackup } from "./ledger-backups.js";
 import { applyMaintenanceIssueRepair, planMaintenanceIssueRepair } from "./ledger/maintenance-issue-repair.js";
@@ -137,6 +138,7 @@ export const MIGRATIONS: readonly Migration[] = [
       "ALTER TABLE requests ADD COLUMN caveats TEXT CHECK(caveats IS NULL OR (verification IS NOT NULL AND length(trim(caveats)) > 0))",
     ],
   },
+  ...OVERVIEW_ITEM_MIGRATIONS,
 ];
 
 /**
