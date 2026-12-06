@@ -8,6 +8,7 @@ import { SessionAgentList } from '../ui/src/session/SessionAgentList';
 import { SessionOverviewList } from '../ui/src/session/SessionOverviewList';
 import { isOwnOverviewLink } from '../ui/src/session/session-overview-tabs';
 import type { OverviewItem } from '../src/contracts';
+import { overviewItemDirectives } from '../src/session-overview/review';
 
 vi.mock('../ui/src/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../ui/src/api')>(),
@@ -160,4 +161,15 @@ it('recognizes a link to the session\'s own overview, in its short or full form,
   expect(own('http://localhost/overview?session=0123')).toBe(false);
   expect(own('http://elsewhere/overview?session=01234567')).toBe(false);
   expect(own('http://localhost/issue/01234567')).toBe(false);
+});
+
+it('draws an ask item\'s answer fields in its unfolded body, read-only', async () => {
+  const body = 'Which way?\n\n:::spec-item{key="way" type="single_choice" required="true"}\nPick one.\n::option[Left]{key="left"}\n::option[Right]{key="right"}\n:::\n';
+  const ask = { ...item(1, 'ask', body), directives: [] as OverviewItem['directives'] };
+  ask.directives = overviewItemDirectives(ask);
+  render(<SessionOverviewList overview={{ ...overview('root'), items: [ask] }} />);
+  fireEvent.click(screen.getByRole('button', { name: /Item 1/ }));
+  const choices = await screen.findAllByRole('radio');
+  expect(choices.map((choice) => (choice as HTMLInputElement).value)).toEqual(['left', 'right']);
+  expect(choices.every((choice) => (choice as HTMLInputElement).disabled)).toBe(true);
 });
