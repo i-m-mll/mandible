@@ -14,6 +14,7 @@ import { DEFAULT_WAKE_ENVIRONMENT } from "../src/notices/wake/environment.js";
 import { WakeReconciler } from "../src/notices/wake/reconciler.js";
 import { WakeRouteStore } from "../src/notices/wake/routes.js";
 import { registerNoticeRoutes } from "../src/routes/notices.js";
+import { OverviewTurns } from "../src/session-overview/turn-check.js";
 import { encodeHookOutput, HOOK_ADAPTERS } from "../src/parsers/hook-adapters.js";
 import { PRODUCTION_EFFECTS } from "../src/security/effect-policy.js";
 import { Router } from "../src/server.js";
@@ -39,7 +40,7 @@ beforeEach(() => {
     mode: () => "strict", recordUnattributedWrite: () => undefined } });
   const reconciler = new WakeReconciler({ db, routes: new WakeRouteStore(), executors: NO_ROUTE_EXECUTORS,
     environment: DEFAULT_WAKE_ENVIRONMENT, kinds: ["message"], logger: () => undefined });
-  registerNoticeRoutes(router, queue.notices!, db, { reconciler });
+  registerNoticeRoutes(router, queue.notices!, db, { reconciler }, new OverviewTurns());
 });
 afterEach(async () => { await queue.dispose(); db.close(); });
 
@@ -49,7 +50,7 @@ async function send(to: string, text: string, from: Identity | null): Promise<Me
   return (response.body as { message: MessageView }).message;
 }
 async function collect(caller: NoticeCaller): Promise<Array<{ id: string; text: string }>> {
-  const response = await router.invoke({ method: "POST", url: "/api/notices/collect", body: caller });
+  const response = await router.invoke({ method: "POST", url: "/api/notices/collect", body: { ...caller, event: "step" } });
   expect(response.status).toBe(200);
   return (response.body as { notices: Array<{ id: string; text: string }> }).notices;
 }
@@ -131,6 +132,7 @@ describe("verbatim delivery", () => {
   const READ: Record<string, (stdout: string) => string> = {
     UserPromptSubmit: (stdout) => { expect(stdout.endsWith("\n")).toBe(true); return stdout.slice(0, -1); },
     PostToolUse: (stdout) => json(stdout).hookSpecificOutput.additionalContext,
+    SessionStart: (stdout) => json(stdout).hookSpecificOutput.additionalContext,
     Stop: blockReason,
     // The fixed paragraph follows the last end line after a blank line, and is one line.
     SubagentStop: (stdout) => {
@@ -161,7 +163,7 @@ describe("verbatim delivery", () => {
   /** What each registered event of `provider` hands the model for one collect, as bodies. */
   async function deliveredAtEveryEvent(provider: keyof typeof RECIPIENTS): Promise<Array<[string, string[]]>> {
     const texts = (await collect(callers[provider])).map((notice) => notice.text);
-    return Object.entries(HOOK_ADAPTERS[provider].events).map(([event, encoding]) => {
+    return Object.entries(HOOK_ADAPTERS[provider].events).map(([event, { encoding }]) => {
       const read = READ[provider === "antigravity" && event === "Stop" ? "antigravity Stop" : event];
       return [event, bodies(read(encodeHookOutput(encoding, event, texts)))];
     });

@@ -12,6 +12,7 @@ import {
   type OverviewSession,
 } from "../session-overview/items.js";
 import { sessionOverview } from "../session-overview/overview.js";
+import type { OverviewTurns } from "../session-overview/turn-check.js";
 import { broadcast } from "../sse.js";
 import type { Result } from "../tags/tag.js";
 import { readBody, sendJson } from "./http.js";
@@ -72,17 +73,27 @@ function itemWrite(apply: ItemWrite) {
 }
 
 /** The caller's own overview and the items its agents author in it. */
-export function registerOverviewRoutes(server: RouteRegistrar, db: Db, publicOrigin: string): void {
-  server.get("/api/overview", (_req, res) => {
+export function registerOverviewRoutes(server: RouteRegistrar, db: Db, publicOrigin: string, turns: OverviewTurns): void {
+  /** Sends the caller's overview; true when it was sent. */
+  const sendOverview = (res: ResponseLike): boolean => {
     const self = caller();
-    if (!self.ok) { sendJson(res, ERROR_STATUS[self.error.code], self.error); return; }
+    if (!self.ok) { sendJson(res, ERROR_STATUS[self.error.code], self.error); return false; }
     const resolved = resolveSessionRef(db, sessionMainRef(self.value.session));
     if (resolved.status !== "resolved") {
       sendJson(res, 404, { code: "session_not_found", error: "Mandible has not recorded this session yet." });
-      return;
+      return false;
     }
     sendJson(res, 200, sessionOverview(db, resolved.resolution, publicOrigin));
-  }, { operation: { id: "get:/api/overview", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+    return true;
+  };
+
+  server.get("/api/overview", (_req, res) => { sendOverview(res); },
+    { operation: { id: "get:/api/overview", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+
+  // `mandible overview`: the overview as `GET` gives it, recorded as the caller's review in its current turn.
+  server.post("/api/overview/review", (_req, res) => {
+    if (sendOverview(res)) turns.reviewed(currentRequestOrigin()!);
+  }, { operation: { id: "post:/api/overview/review", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   server.post("/api/overview/items", (req, res) => {
     const self = caller();

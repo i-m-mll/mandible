@@ -10,7 +10,7 @@ const fixture = (name: string): Record<string, unknown> => JSON.parse(fs.readFil
 
 // What each provider takes from a hook's stdout, per its documentation and the captured runs.
 const json = (stdout: string) => JSON.parse(stdout) as Record<string, any>;
-const context = (stdout: string) => { const out = json(stdout); return out.hookSpecificOutput.hookEventName === "PostToolUse" ? out.hookSpecificOutput.additionalContext : null; };
+const context = (event: string) => (stdout: string) => { const out = json(stdout); return out.hookSpecificOutput.hookEventName === event ? out.hookSpecificOutput.additionalContext : null; };
 const block = (stdout: string) => { const out = json(stdout); return out.decision === "block" ? out.reason : null; };
 const plain = (stdout: string) => stdout.trimEnd();
 // A subagent's refusal carries the owed text and then an instruction that keeps its report.
@@ -19,18 +19,20 @@ const subagentBlock = (stdout: string) => {
   const [owedText, instruction] = typeof reason === "string" ? reason.split(/\n\n(?=[^\n]*$)/) : [];
   return instruction?.trim() ? owedText : null;
 };
-const CASES: Array<{ provider: string; payload: string; read: (stdout: string) => unknown; agent?: string }> = [
-  { provider: "claude", payload: "claude-UserPromptSubmit", read: plain },
-  { provider: "claude", payload: "claude-PostToolUse", read: context },
-  { provider: "claude", payload: "claude-PostToolUse-subagent", read: context, agent: "a4e1c2b7d9f03a6e" },
-  { provider: "claude", payload: "claude-Stop", read: block },
-  { provider: "claude", payload: "claude-SubagentStop", read: subagentBlock, agent: "ade6b38138887a92d" },
-  { provider: "codex", payload: "codex-UserPromptSubmit", read: plain },
-  { provider: "codex", payload: "codex-PostToolUse", read: context },
-  { provider: "codex", payload: "codex-Stop", read: block },
-  { provider: "codex", payload: "codex-SubagentStop", read: subagentBlock, agent: "01a2050f-4635-7243-8df4-f0885045c92a" },
-  { provider: "antigravity", payload: "antigravity-PreInvocation", read: (stdout) => json(stdout).injectSteps[0].systemMessage.systemMessage },
-  { provider: "antigravity", payload: "antigravity-Stop", read: (stdout) => { const out = json(stdout); return out.decision === "continue" ? out.reason : null; } },
+const CASES: Array<{ provider: string; payload: string; read: (stdout: string) => unknown; event: string; agent?: string }> = [
+  { provider: "claude", payload: "claude-UserPromptSubmit", read: plain, event: "turn_start" },
+  { provider: "claude", payload: "claude-PostToolUse", read: context("PostToolUse"), event: "step" },
+  { provider: "claude", payload: "claude-PostToolUse-subagent", read: context("PostToolUse"), event: "step", agent: "a4e1c2b7d9f03a6e" },
+  { provider: "claude", payload: "claude-Stop", read: block, event: "turn_end" },
+  { provider: "claude", payload: "claude-SubagentStop", read: subagentBlock, event: "turn_end", agent: "ade6b38138887a92d" },
+  { provider: "claude", payload: "claude-SessionStart-compact", read: context("SessionStart"), event: "compacted" },
+  { provider: "codex", payload: "codex-UserPromptSubmit", read: plain, event: "turn_start" },
+  { provider: "codex", payload: "codex-PostToolUse", read: context("PostToolUse"), event: "step" },
+  { provider: "codex", payload: "codex-Stop", read: block, event: "turn_end" },
+  { provider: "codex", payload: "codex-SubagentStop", read: subagentBlock, event: "turn_end", agent: "01a2050f-4635-7243-8df4-f0885045c92a" },
+  { provider: "codex", payload: "codex-SessionStart-compact", read: context("SessionStart"), event: "compacted" },
+  { provider: "antigravity", payload: "antigravity-PreInvocation", read: (stdout) => json(stdout).injectSteps[0].systemMessage.systemMessage, event: "turn_start" },
+  { provider: "antigravity", payload: "antigravity-Stop", read: (stdout) => { const out = json(stdout); return out.decision === "continue" ? out.reason : null; }, event: "turn_end" },
 ];
 const sessionOf = (payload: Record<string, unknown>) => (payload.session_id ?? payload.conversationId) as string;
 
@@ -80,13 +82,13 @@ function runHook(provider: string, payload: unknown, target = socket, extra: Rec
   });
 }
 
-it.each(CASES)("hands owed text to $provider at $payload in the provider's shape and confirms it", async ({ provider, payload, read, agent }) => {
+it.each(CASES)("hands owed text to $provider at $payload in the provider's shape and confirms it", async ({ provider, payload, read, event, agent }) => {
   const input = fixture(payload);
   const result = await runHook(provider, input);
   expect(result).toMatchObject({ code: 0, stderr: "" });
   expect(read(result.stdout)).toBe(TEXT);
   expect(seen).toEqual([
-    { url: "/api/notices/collect", body: { provider, session_id: sessionOf(input), ...(agent ? { agent_id: agent } : {}) } },
+    { url: "/api/notices/collect", body: { provider, session_id: sessionOf(input), event, ...(agent ? { agent_id: agent } : {}) } },
     { url: "/api/notices/delivered", body: { ids: ["n0", "n1"] } },
   ]);
 });
@@ -96,7 +98,7 @@ it("registers the Claude session's inbox route from its environment with the col
   const input = fixture("claude-Stop");
   expect((await runHook("claude", input, socket, { CLAUDE_CODE_MESSAGING_SOCKET: "/tmp/cc-socks/7.sock", CLAUDE_CODE_MESSAGING_TOKEN: "t0k" })).code).toBe(0);
   expect(seen).toEqual([{ url: "/api/notices/collect",
-    body: { provider: "claude", session_id: sessionOf(input), route: { provider: "claude", socket: "/tmp/cc-socks/7.sock", token: "t0k" } } }]);
+    body: { provider: "claude", session_id: sessionOf(input), event: "turn_end", route: { provider: "claude", socket: "/tmp/cc-socks/7.sock", token: "t0k" } } }]);
 });
 
 it.each(CASES)("prints nothing for $payload when nothing is owed, after one request", async ({ provider, payload }) => {
@@ -109,6 +111,17 @@ it.each([["claude", "claude-Stop-continuing"], ["codex", "codex-Stop-continuing"
   "does not refuse a %s Stop a second time in the same turn", async (provider, payload) => {
     expect(await runHook(provider, fixture(payload))).toEqual({ code: 0, stdout: "", stderr: "" });
   });
+
+it("tells the daemon a later model call of an Antigravity turn is a step, and ignores a session start that is not a compaction", async () => {
+  owed = [];
+  expect((await runHook("antigravity", { ...fixture("antigravity-PreInvocation"), invocationNum: 2 })).code).toBe(0);
+  expect(seen).toEqual([{ url: "/api/notices/collect", body: { provider: "antigravity", session_id: sessionOf(fixture("antigravity-PreInvocation")), event: "step" } }]);
+  seen.length = 0;
+  for (const provider of ["claude", "codex"]) {
+    expect(await runHook(provider, { ...fixture(`${provider}-SessionStart-compact`), source: "startup" })).toEqual({ code: 0, stdout: "", stderr: "" });
+  }
+  expect(seen).toEqual([]);
+});
 
 it("fails with a non-blocking exit when the daemon is unreachable or delivery is not confirmed", async () => {
   expect(await runHook("codex", fixture("codex-Stop"), path.join(dir, "absent.sock"))).toMatchObject({ code: 1, stdout: "" });

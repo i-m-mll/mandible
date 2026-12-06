@@ -11,6 +11,12 @@ import { withRequestOrigin } from "../src/request-origin.js";
 import { SessionRegistry } from "../src/registry.js";
 import { registerOverviewRoutes } from "../src/routes/overview.js";
 import { registerSessionRoutes } from "../src/routes/sessions.js";
+import { OverviewTurns } from "../src/session-overview/turn-check.js";
+import { NoticeLog } from "../src/notices/log.js";
+import { DEFAULT_WAKE_ENVIRONMENT } from "../src/notices/wake/environment.js";
+import { WakeReconciler } from "../src/notices/wake/reconciler.js";
+import { WakeRouteStore } from "../src/notices/wake/routes.js";
+import { registerNoticeRoutes } from "../src/routes/notices.js";
 import { Router } from "../src/server.js";
 import { createUser } from "../src/users/store.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
@@ -34,7 +40,12 @@ beforeEach(() => {
   setDb(db);
   router = new Router();
   registerSessionRoutes(router, new SessionRegistry(db), ORIGIN);
-  registerOverviewRoutes(router, db, ORIGIN);
+  const turns = new OverviewTurns();
+  registerOverviewRoutes(router, db, ORIGIN, turns);
+  const noRoute = async () => ({ ok: false as const, error: { code: "no_route" as const } });
+  registerNoticeRoutes(router, new NoticeLog(db, () => null, () => null), db, { reconciler: new WakeReconciler({ db,
+    routes: new WakeRouteStore(), executors: { claude: noRoute, codex: noRoute, antigravity: noRoute },
+    environment: DEFAULT_WAKE_ENVIRONMENT, kinds: ["message"], logger: () => undefined }) }, turns);
   for (const [id, session, agent, parent] of [
     ["main-row", SESSION, null, null], ["sub-row", SESSION, SUBAGENT, "main-row"], ["other-row", OTHER_SESSION, null, null],
   ] as const) {
@@ -134,5 +145,47 @@ describe("overview derived rows", () => {
     const overview = (await call("GET", "/api/overview", main)).body;
     expect(overview.approvals.map((row: any) => [row.request_id, row.responsibility_session_id])).toEqual([["req-sub", ref(subagent)]]);
     expect(overview.reminders.map((reminder: any) => reminder.revision.payload.message)).toEqual(["check the run"]);
+  });
+});
+
+describe("overview turn-end check", () => {
+  const hook = async (event: string, agentId?: string) => (await call("POST", "/api/notices/collect", null,
+    { provider: "claude", session_id: SESSION, event, ...(agentId ? { agent_id: agentId } : {}) })).body.notices as Array<{ text: string }>;
+  const review = (agent: AmbientProviderIdentity) => call("POST", "/api/overview/review", agent);
+
+  it("refuses the main agent's turn end once per unreviewed turn with open items, and never a subagent's", async () => {
+    await add(main, "wait", "Child agent building the tab");
+    await add(main, "note", "Preview on port 4100");
+    await add(main, "note", "Settled already");
+    await call("POST", "/api/overview/items/3/close", main, { outcome: "done" });
+
+    // A turn whose start the daemon did not see is not refused.
+    expect(await hook("turn_end")).toEqual([]);
+    await hook("turn_start");
+    expect(await hook("turn_end", SUBAGENT)).toEqual([]);
+    const [notice, ...rest] = await hook("turn_end");
+    expect(rest).toEqual([]);
+    expect(notice.text).toMatch(/\b1\twait\tChild agent building the tab\t\d+s\n {2}2\tnote\tPreview on port 4100\t/);
+    expect(notice.text).not.toContain("Settled already");
+
+    // A subagent's review does not count for the main agent; the main agent's own does, until its next turn.
+    expect((await review(subagent)).status).toBe(200);
+    expect(await hook("turn_end")).toHaveLength(1);
+    expect((await review(main)).body.items).toHaveLength(3);
+    expect(await hook("turn_end")).toEqual([]);
+    await hook("turn_start");
+    expect(await hook("turn_end")).toHaveLength(1);
+
+    // With every item closed there is nothing to review.
+    await call("POST", "/api/overview/items/1/close", main, { outcome: "merged" });
+    await call("POST", "/api/overview/items/2/close", main, { outcome: "stopped" });
+    expect(await hook("turn_end")).toEqual([]);
+  });
+
+  it("prints the open items after a compaction, and nothing at a step", async () => {
+    expect(await hook("compacted")).toEqual([]);
+    await add(main, "ask", "Stop the idle host?");
+    expect((await hook("compacted")).map((notice) => notice.text.split("\n")[1])).toEqual([expect.stringMatching(/^ {2}1\task\tStop the idle host\?\t/)]);
+    expect(await hook("step")).toEqual([]);
   });
 });
