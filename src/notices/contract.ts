@@ -1,6 +1,7 @@
 import * as z from "zod";
 import type { RequestStatus } from "../contracts.js";
 import type { RequestReturnCause } from "../types.js";
+import { HOOK_EVENT_CLASSES } from "../parsers/hook-adapters.js";
 import type { RegisteredRoute } from "./wake/types.js";
 
 /**
@@ -150,7 +151,9 @@ export interface NoticeCaller extends NoticeRecipient {
   agent_id?: string;
 }
 
-export const NOTIFICATION_SUBJECT_KINDS = ["request", "reminder", "credential_leak", "convergence_failure", "message"] as const;
+export const NOTIFICATION_SUBJECT_KINDS = [
+  "request", "reminder", "credential_leak", "convergence_failure", "message", "overview_submission", "overview_close",
+] as const;
 export type NotificationSubjectKind = (typeof NOTIFICATION_SUBJECT_KINDS)[number];
 
 /** One row of the notification log. */
@@ -190,6 +193,8 @@ export const NOTICE_COLLECT_REQUEST = z.object({
   provider: z.enum(NOTICE_PROVIDERS),
   session_id: z.string().min(1),
   agent_id: z.string().min(1).optional(),
+  /** Where in the turn the hook's event falls. */
+  event: z.enum(HOOK_EVENT_CLASSES),
   /** The session's wake route, from the hook's environment; of the caller's own provider. */
   route: REGISTERED_ROUTE.optional(),
 });

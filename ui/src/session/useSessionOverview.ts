@@ -36,7 +36,8 @@ function initialState(ref: string): SessionOverviewState {
 }
 
 /**
- * The live overview of the session `ref` names: loaded on change, every 15 s, on execution events and window focus.
+ * The live overview of the session `ref` names: loaded on change, every 15 s, on execution, overview and request events
+ * and on window focus.
  * The last good snapshot stays visible while a refresh runs. A null ref loads nothing.
  */
 export function useSessionOverview(ref: string | null): SessionOverviewLoad {
@@ -72,6 +73,8 @@ export function useSessionOverview(ref: string | null): SessionOverviewLoad {
     if (!ref) return undefined;
     const events = acquireSharedSse();
     events.on('session:execution-updated', refresh);
+    events.on('session:overview-changed', refresh);
+    events.on('request:updated', refresh);
     events.connect();
     window.addEventListener('focus', refresh);
     return () => {

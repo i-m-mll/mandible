@@ -13,7 +13,6 @@ import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import {
   getSessionOverview,
   getSessions,
-  type SessionOverview,
   type SessionSummary,
 } from '../api';
 import { currentRoute, replaceRoute, routeWithParams, shortRouteId } from '../routing';
@@ -22,12 +21,14 @@ import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { sessionState } from '../components/shared/status';
-import { SessionAgentList } from '../session/SessionAgentList';
-import { SessionIssueList } from '../session/SessionIssueList';
-import { useSessionOverview } from '../session/useSessionOverview';
+import { TabLine } from '../components/shared/TabLine';
+import { SESSION_OVERVIEW_TAB_IDS, sessionOverviewTabs } from '../session/session-overview-tabs';
+import { useSessionOverview, type SessionOverviewLoad } from '../session/useSessionOverview';
 
 export type SessionOverviewViewProps = {
   initialSessionId: string | null;
+  /** The `show` parameter: which of the overview's tabs is shown. */
+  shownTab?: string | null;
   agentBinding: string | null;
 };
 
@@ -169,33 +170,35 @@ function sessionMetadata(session: SessionSummary, agentBinding: string | null): 
   ];
 }
 
-function OverviewSections({ overview }: { overview: SessionOverview }): JSX.Element {
+/** The overview's tabs at page width; the shown tab is the `show` parameter, the overview tab by default. */
+function OverviewPageTabs({ load, shownTab }: { load: SessionOverviewLoad; shownTab: string | null }): JSX.Element {
+  const tabs = sessionOverviewTabs({ load, presentation: 'page' });
+  const requested = tabs.find(tab => tab.id === shownTab && !tab.empty);
+  const shown = requested ?? tabs.find(tab => !tab.empty) ?? null;
   return (
     <>
-      <section className="session-overview__section" aria-label="Issues">
-        <h3>Issues</h3>
-        <SessionIssueList issues={overview.issues.items} />
-      </section>
-      <section className="session-overview__section" aria-label="Agents">
-        <h3>Agents</h3>
-        <SessionAgentList
-          provider={overview.session.provider}
-          descendants={overview.children.items}
-          truncated={overview.children.truncated}
-          limits={{ depth: overview.children.depth_limit, count: overview.children.count_limit }}
-          forks={overview.forks.items}
-        />
-      </section>
+      <TabLine ariaLabel="Session overview" tabs={tabs} active={shown?.id ?? null} edge="bottom" idPrefix="session-overview"
+        onActivate={(id) => {
+          if (currentRoute().tab !== 'overview') return;
+          replaceRoute(routeWithParams({ kind: 'view', tab: 'overview' }, { show: id === SESSION_OVERVIEW_TAB_IDS[0] ? null : id }));
+        }} />
+      {tabs.map(tab => tab.empty ? null : (
+        <div key={tab.id} id={`session-overview-panel-${tab.id}`} role="tabpanel" aria-labelledby={`session-overview-tab-${tab.id}`}
+          hidden={tab.id !== shown?.id}>
+          {tab.content}
+        </div>
+      ))}
     </>
   );
 }
 
-export function SessionOverviewView({ initialSessionId, agentBinding }: SessionOverviewViewProps): JSX.Element {
+export function SessionOverviewView({ initialSessionId, shownTab = null, agentBinding }: SessionOverviewViewProps): JSX.Element {
   const routeRef = initialSessionId ?? agentBinding;
   const [selection, setSelection] = useState({ routeRef, value: routeRef });
   const selectedRef = selection.routeRef === routeRef ? selection.value : routeRef;
   const setSelectedRef = (value: string | null) => setSelection({ routeRef, value });
-  const { state, refreshError } = useSessionOverview(selectedRef);
+  const load = useSessionOverview(selectedRef);
+  const { state, refreshError } = load;
   const [pickerError, setPickerError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -281,7 +284,7 @@ export function SessionOverviewView({ initialSessionId, agentBinding }: SessionO
             <DetailPaneReadingColumn metadata={metadataItems(
               state.overview.session.provider, overviewBranch(state.overview.session.branch), formatSessionExecution(state.overview.session.execution),
             )}>
-              <OverviewSections overview={state.overview} />
+              <OverviewPageTabs load={load} shownTab={shownTab} />
             </DetailPaneReadingColumn>
           ) : null}
         </div>

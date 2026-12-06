@@ -14,6 +14,7 @@ import { WakeReconciler, WAKE_HOLD_MS } from "../src/notices/wake/reconciler.js"
 import { WakeRouteStore } from "../src/notices/wake/routes.js";
 import type { RegisteredRoute, Result, WakeExecutor, WakeFailure, WakeProvider, WakeTarget } from "../src/notices/wake/types.js";
 import { registerNoticeRoutes } from "../src/routes/notices.js";
+import { OverviewTurns } from "../src/session-overview/turn-check.js";
 import { PRODUCTION_EFFECTS } from "../src/security/effect-policy.js";
 import { applyExecutionEnvelope, SessionExecutionStore } from "../src/session-execution.js";
 import { Router } from "../src/server.js";
@@ -52,7 +53,7 @@ function setup(sendWaitMs?: number): void {
       credential_id: null, effect_ceiling: PRODUCTION_EFFECTS }), mode: () => "strict", recordUnattributedWrite: () => undefined },
     registerWakeRoute: (identity, route) => reconciler.registerFromCommand(identity, route),
   });
-  registerNoticeRoutes(router, queue.notices!, db, { reconciler, ...(sendWaitMs === undefined ? {} : { send_wait_ms: sendWaitMs }) });
+  registerNoticeRoutes(router, queue.notices!, db, { reconciler, ...(sendWaitMs === undefined ? {} : { send_wait_ms: sendWaitMs }) }, new OverviewTurns());
 }
 
 beforeEach(() => { calls = []; answer = { ok: true, value: undefined }; clock = 1_000_000; logs = []; });
@@ -85,7 +86,7 @@ async function status(id: string): Promise<MessageReach> {
 async function collect(provider: string, session: string, route?: RegisteredRoute): Promise<string[]> {
   clock += 1;
   const response = await router.invoke({ method: "POST", url: "/api/notices/collect",
-    body: { provider, session_id: session, ...(route ? { route } : {}) } });
+    body: { provider, session_id: session, event: "step", ...(route ? { route } : {}) } });
   expect(response.status, JSON.stringify(response.body)).toBe(200);
   const ids = (response.body as { notices: Array<{ id: string }> }).notices.map((notice) => notice.id);
   if (ids.length) expect((await router.invoke({ method: "POST", url: "/api/notices/delivered", body: { ids } })).status).toBe(200);
@@ -177,7 +178,7 @@ describe("routes", () => {
       expect((await router.invoke({ method: "GET", url: "/api/messages", wake_route: route, ambient_identity: identity })).status).toBe(400);
     }
     expect((await router.invoke({ method: "POST", url: "/api/notices/collect",
-      body: { provider: "codex", session_id: "t1", route: CLAUDE_ROUTE } })).status).toBe(400);
+      body: { provider: "codex", session_id: "t1", event: "step", route: CLAUDE_ROUTE } })).status).toBe(400);
     expect(routes.get("claude", SESSION)).toBeNull();
   });
 

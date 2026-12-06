@@ -1,6 +1,7 @@
 import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline } from "./db-baseline.js";
 import { ISSUE_TAG_MIGRATIONS } from "./db-migrations-issue-tags.js";
 import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
+import { OVERVIEW_ITEM_MIGRATIONS } from "./db-migrations-overview-items.js";
 import type { Db } from "./db.js";
 import { takeLedgerBackup } from "./ledger-backups.js";
 import { applyMaintenanceIssueRepair, planMaintenanceIssueRepair } from "./ledger/maintenance-issue-repair.js";
@@ -170,6 +171,7 @@ export const MIGRATIONS: readonly Migration[] = [
       "ALTER TABLE briefing_group_review_dispositions DROP COLUMN tracked_snapshot_json",
     ],
   },
+  ...OVERVIEW_ITEM_MIGRATIONS,
 ];
 
 /**

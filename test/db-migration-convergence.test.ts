@@ -444,6 +444,26 @@ describe("v286 bundle members are briefings", () => {
     }
   });
 });
+
+describe("v287 review rounds gain the overview item owner", () => {
+  it("keeps every existing round and the rows that reference it", () => {
+    const db = migrateFixtureThrough(286);
+    try {
+      db.prepare("INSERT INTO review_rounds (id, owner_kind, standing_document_key) VALUES ('round-1', 'standing_document', 'doc')").run();
+      db.prepare(`INSERT INTO review_document_bindings (id, round_id, position, document_key, source_json)
+        VALUES ('binding-1', 'round-1', 0, 'doc', '{"kind":"request_description","text":"x"}')`).run();
+      migrate(db);
+      expect(db.prepare("SELECT id, owner_kind, standing_document_key, overview_item_id FROM review_rounds").all())
+        .toEqual([{ id: "round-1", owner_kind: "standing_document", standing_document_key: "doc", overview_item_id: null }]);
+      expect(db.prepare("SELECT id, round_id FROM review_document_bindings").all()).toEqual([{ id: "binding-1", round_id: "round-1" }]);
+      expect(db.pragma("foreign_key_check")).toEqual([]);
+      expect(() => db.prepare("DELETE FROM review_rounds").run()).toThrow(/immutable/);
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe("supported version range", () => {
   /** A database recording a version outside what this build serves. */
   function databaseRecording(version: number): Db {

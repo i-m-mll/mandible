@@ -2763,6 +2763,88 @@
         ]
       }
     },
+    "overview": {
+      "route": ["overview"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
+    "overview.url": {
+      "route": ["overview", "url"],
+      "grammar": {
+        "kind": "sequence",
+        "items": []
+      }
+    },
+    "overview.add": {
+      "route": ["overview", "add"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "option","names": ["--kind"],"values": [{"kind": "argument","name": "kind","value": {"type": "enum","values": ["ask","wait","note"]}}]},
+          {"kind": "option","names": ["--title"],"values": [{"kind": "argument","name": "title","value": {"type": "string"}}]},
+          {"kind": "optional","item": {"kind": "option","hint": "the body, as Markdown; without -m it is read from stdin","names": ["-m","--message"],"values": [{"kind": "argument","name": "markdown","value": {"type": "string"}}]}},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
+    "overview.show": {
+      "route": ["overview", "show"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "argument","name": "n","value": {"type": "integer","min": 1}},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
+    "overview.edit": {
+      "route": ["overview", "edit"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "argument","name": "n","value": {"type": "integer","min": 1}},
+          {"kind": "optional","item": {"kind": "option","names": ["--kind"],"values": [{"kind": "argument","name": "kind","value": {"type": "enum","values": ["ask","wait","note"]}}]}},
+          {"kind": "optional","item": {"kind": "option","names": ["--title"],"values": [{"kind": "argument","name": "title","value": {"type": "string"}}]}},
+          {"kind": "optional","item": {"kind": "option","hint": "the new body, as Markdown","names": ["-m","--message"],"values": [{"kind": "argument","name": "markdown","value": {"type": "string"}}]}},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
+    "overview.close": {
+      "route": ["overview", "close"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "argument","name": "n","value": {"type": "integer","min": 1}},
+          {"kind": "option","names": ["--outcome"],"values": [{"kind": "argument","name": "text","value": {"type": "string"}}]},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
+    "overview.move": {
+      "route": ["overview", "move"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "option","names": ["--to"],"values": [{"kind": "argument","name": "agent-ref","value": {"type": "string"}}]},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
+    "overview.reopen": {
+      "route": ["overview", "reopen"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "argument","name": "n","value": {"type": "integer","min": 1}},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
     "message.send": {
       "route": ["message", "send"],
       "grammar": {

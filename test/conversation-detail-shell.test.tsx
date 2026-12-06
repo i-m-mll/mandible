@@ -397,7 +397,7 @@ describe('compact detail pane shell', () => {
       expect(shown()).toBe('entity:issue:aaa1111');
     };
     const expectSecond = async () => {
-      await waitFor(() => expect(descriptor?.tabs.map(tab => tab.id)).toEqual(['issues', 'agents']));
+      await waitFor(() => expect(descriptor?.tabs.map(tab => tab.id)).toEqual(['overview', 'issues', 'agents']));
       expect(descriptor!.open).toBe(false);
       expect(shown()).toBe('agents');
     };
@@ -405,7 +405,7 @@ describe('compact detail pane shell', () => {
     await expectFirst();
     const width = descriptor!.width;
     mounted.rerender(view(second.id));
-    await waitFor(() => expect(descriptor?.tabs.map(tab => tab.id)).toEqual(['issues', 'agents']));
+    await waitFor(() => expect(descriptor?.tabs.map(tab => tab.id)).toEqual(['overview', 'issues', 'agents']));
     act(() => descriptor!.onLayoutChange!(activateTab(descriptor!.layout, 'agents')));
     act(() => descriptor!.onOpenChange(false));
     await expectSecond();

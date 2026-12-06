@@ -2,14 +2,20 @@
 import { act, cleanup, fireEvent, screen, waitFor } from './helpers/dom.js';
 import { render } from './helpers/notice-test-render';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ApiError, getSessionOverview, type SessionOverview } from '../ui/src/api';
+import { answerOverviewItem, ApiError, getSessionOverview, submitOverviewReview, type SessionOverview } from '../ui/src/api';
 import { SessionOverviewView } from '../ui/src/views/session-overview';
 import { SessionAgentList } from '../ui/src/session/SessionAgentList';
+import { SessionOverviewList } from '../ui/src/session/SessionOverviewList';
+import { isOwnOverviewLink } from '../ui/src/session/session-overview-tabs';
+import type { OverviewItem } from '../src/contracts';
+import { overviewItemDirectives } from '../src/session-overview/review';
 
 vi.mock('../ui/src/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../ui/src/api')>(),
   getSessionOverview: vi.fn(),
   getSessions: vi.fn(async () => []),
+  answerOverviewItem: vi.fn(async () => undefined),
+  submitOverviewReview: vi.fn(async () => undefined),
 }));
 
 function overview(id: string): SessionOverview {
@@ -20,9 +26,20 @@ function overview(id: string): SessionOverview {
       conversation_id: null, liveness: 'stopped', task: null, agent: null, cwd: null, branch: null,
       started_at: null, ended_at: null, last_activity: null, process: null,
     },
+    url: `http://localhost/overview?session=${id.slice(0, 8)}`,
+    items: [], approvals: [], reminders: [],
     children: { items: [], truncated: false, depth_limit: 4, count_limit: 100 },
     issues: { items: [] },
     forks: { items: [] },
+  };
+}
+
+function item(ordinal: number, kind: OverviewItem['kind'], body = '', closed = false): OverviewItem {
+  return {
+    id: `item-${ordinal}`, ordinal, kind, title: `Item ${ordinal}`, body, directives: [], author_agent_ref: 'agent:claude:s',
+    created_at: 1, updated_at: 1, round_id: 'r', latest_submission: null,
+    review: { binding_id: 'r:0', annotations: [], answers: [], pending: [] },
+    state: closed ? { status: 'closed', outcome: 'Settled', closed_at: 1, closed_by: { kind: 'user' } } : { status: 'open' },
   };
 }
 
@@ -32,7 +49,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-afterEach(() => { cleanup(); vi.resetAllMocks(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { cleanup(); vi.resetAllMocks(); window.history.replaceState(null, '', '/'); window.localStorage.clear(); });
 
 it('keeps missing and failed replacement distinct from the previous resolved session', async () => {
   vi.mocked(getSessionOverview).mockImplementation(async (ref) => {
@@ -116,4 +133,62 @@ it('lists forks under their own group, opening a fork in place, and shows no gro
   expect(onOpen).toHaveBeenCalledWith('fork-row');
   view.rerender(<SessionAgentList {...props} forks={[]} />);
   expect(screen.queryByText('Forks')).toBeNull();
+});
+
+it('groups a request awaiting approval with open asks, folds closed items at first, and keeps fold state across a reload', () => {
+  const value: SessionOverview = {
+    ...overview('root'),
+    approvals: [{ request_id: 'req-1', short_id: 'req1', type: 'merge', title: 'Land the change', created_at: 1, responsibility_session_id: 's' }],
+    items: [item(1, 'ask'), item(2, 'note', 'Keep in mind'), item(3, 'ask', '', true)],
+  };
+  const view = render(<SessionOverviewList overview={value} />);
+  const move = screen.getByRole('region', { name: 'Your move' });
+  expect(move.querySelector('[data-request-id="req-1"]')).toBeTruthy();
+  expect(move.querySelector('[data-overview-item="1"]')).toBeTruthy();
+  expect(screen.getByRole('region', { name: 'Notes' }).querySelector('[data-overview-item="2"]')).toBeTruthy();
+  expect(document.querySelector('[data-overview-item="3"]')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Closed/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Item 2/ }));
+  view.unmount();
+  render(<SessionOverviewList overview={value} />);
+  expect(document.querySelector('[data-overview-item="3"]')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /Item 2/ }).getAttribute('aria-expanded')).toBe('true');
+});
+
+it('recognizes a link to the session\'s own overview, in its short or full form, and no other', () => {
+  const value = overview('0123456789abcdef');
+  const own = (href: string) => isOwnOverviewLink(new URL(href), value, 'http://localhost');
+  expect(own('http://localhost/overview?session=01234567')).toBe(true);
+  expect(own('http://localhost/overview?session=0123456789abcdef&agent_session=x')).toBe(true);
+  expect(own('http://localhost/overview?session=fedcba98')).toBe(false);
+  expect(own('http://localhost/overview?session=0123')).toBe(false);
+  expect(own('http://elsewhere/overview?session=01234567')).toBe(false);
+  expect(own('http://localhost/issue/01234567')).toBe(false);
+});
+
+it('answers an open ask item\'s field against its current round, and sends what is pending across items', async () => {
+  const body = 'Which way?\n\n:::spec-item{key="way" type="single_choice" required="true"}\nPick one.\n::option[Left]{key="left"}\n::option[Right]{key="right"}\n:::\n';
+  const ask = { ...item(1, 'ask', body), round_id: 'round-1', directives: [] as OverviewItem['directives'] };
+  ask.directives = overviewItemDirectives(ask);
+  const noted = { ...item(2, 'note', 'Keep in mind') };
+  noted.review = { ...noted.review, pending: [{ round_id: 'round-2', members: ['comment-1'] }] };
+  render(<SessionOverviewList overview={{ ...overview('root'), items: [ask, noted] }} />);
+  fireEvent.click(screen.getByRole('button', { name: /Item 1/ }));
+  const choices = await screen.findAllByRole('radio');
+  expect(choices.map((choice) => (choice as HTMLInputElement).value)).toEqual(['left', 'right']);
+  fireEvent.click(choices[1]);
+  await waitFor(() => expect(answerOverviewItem).toHaveBeenCalledWith('root', 1, { round_id: 'round-1', key: 'way',
+    mutation: { operation: 'set', expected_response_event_id: null, value: { option_key: 'right' } } }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send (1)' }));
+  await waitFor(() => expect(submitOverviewReview).toHaveBeenCalledWith('root', [{ round_id: 'round-2', members: ['comment-1'] }]));
+});
+
+it('draws a closed item\'s answer fields read-only', async () => {
+  const body = ':::spec-item{key="go" type="verdict" required="true"}\nGo?\n:::\n';
+  const ask = { ...item(1, 'ask', body, true), directives: [] as OverviewItem['directives'] };
+  ask.directives = overviewItemDirectives(ask);
+  render(<SessionOverviewList overview={{ ...overview('root'), items: [ask] }} />);
+  fireEvent.click(screen.getByRole('button', { name: /Closed/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Item 1/ }));
+  expect((await screen.findByRole('button', { name: 'Keep' }) as HTMLButtonElement).disabled).toBe(true);
 });

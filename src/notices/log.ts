@@ -47,7 +47,7 @@ interface LatestRow {
 interface OwedBase { id: string; subject_id: string; recipient_id: string; responsible_agent_ref: string }
 type OwedRow =
   | OwedBase & { subject_kind: "request"; text: string | null; sender_agent_ref: null }
-  | OwedBase & { subject_kind: "reminder"; text: string; sender_agent_ref: null }
+  | OwedBase & { subject_kind: "reminder" | "overview_submission" | "overview_close"; text: string; sender_agent_ref: null }
   | OwedBase & { subject_kind: "message"; text: string; sender_agent_ref: string | null };
 
 /** A delivered notice rendered before bases were stored told an open request with nothing failed or kept. */
@@ -131,21 +131,23 @@ export class NoticeLog {
    * raised: the session's notices when it is the main thread, and the messages
    * addressed to its exact agent, each framed. The rows taken are the longest
    * prefix that fits `MESSAGE_SIZE.hook_call_bytes` once joined, and at least
-   * the first; the rest stay owed to the next call. Nothing owed is one indexed read.
+   * the first; the rest stay owed to the next call. `reserved` bytes of the
+   * call are already taken by text the caller adds after these rows, and then
+   * no row is taken past the limit. Nothing owed is one indexed read.
    */
-  collect(caller: NoticeCaller): Array<{ id: string; text: string }> {
+  collect(caller: NoticeCaller, reserved = 0): Array<{ id: string; text: string }> {
     const ref = exactAgentRef(hookAgentIdentity(caller.provider, caller.session_id, caller.agent_id));
     const main = caller.agent_id === undefined || caller.agent_id === caller.session_id;
     const rows = this.owed.all(caller.provider, caller.session_id, main ? 1 : 0, ref) as OwedRow[];
     if (rows.length === 0) return [];
     return this.db.transaction(() => {
       const taken: Array<{ id: string; text: string }> = [];
-      let bytes = 0;
+      let bytes = reserved;
       for (const row of rows) {
         const text = this.render(row);
         if (text === null) continue;
-        const size = Buffer.byteLength(text, "utf8") + (taken.length > 0 ? NOTICE_SEPARATOR.length : 0);
-        if (taken.length > 0 && bytes + size > MESSAGE_SIZE.hook_call_bytes) break;
+        const size = Buffer.byteLength(text, "utf8") + (bytes > 0 ? NOTICE_SEPARATOR.length : 0);
+        if (bytes > 0 && bytes + size > MESSAGE_SIZE.hook_call_bytes) break;
         taken.push({ id: row.id, text });
         bytes += size;
       }

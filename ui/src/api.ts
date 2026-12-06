@@ -21,7 +21,9 @@ import { browserResourceKeys, browserResourceKeysForEvent, refreshBrowserResourc
 import { TAG_UPDATED_SSE, TAGGED_KIND_READS, tagEventKinds, tagKeys } from './query/tags';
 import { LIST_ENVELOPE_KEYS } from '../../src/contracts';
 import { INTERFACE_NOTE_CHANGED_EVENT } from "../../src/interface-notes/contract";
-import type { ResolveRefResponse, SessionOverview, SessionOverviewAmbiguous } from '../../src/contracts';
+import type {
+  OverviewItemAnnotationRequest, OverviewItemAnswerRequest, OverviewReviewPending, ResolveRefResponse, SessionOverview, SessionOverviewAmbiguous,
+} from '../../src/contracts';
 import type { DiffFilePair, GitChangeFile } from '../../src/contracts';
 import type { RequestReviewDraft, ReviewDraftMutation, ReviewDraftStamp } from "../../src/feedback/request-draft-types";
 import type { RepoCommitDetail, RepoCommitPage, RepoCompareRequest, RepoCompareResult } from '../../src/repo-scanner';
@@ -832,6 +834,31 @@ export async function getSessionOverview(
     `/api/sessions/${encodeURIComponent(sessionRef)}/overview`,
     { ...WARMED_ROUTE_GET_OPTIONS, ...read },
   );
+}
+
+const overviewPath = (sessionRef: string) => `/api/sessions/${encodeURIComponent(sessionRef)}/overview`;
+
+/** The user's comment on, or withdrawal of a comment from, a version of an overview item. */
+export async function annotateOverviewItem(sessionRef: string, ordinal: number,
+  body: OverviewItemAnnotationRequest): Promise<void> {
+  await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/annotations`, body);
+}
+
+/** The user's answer to, or retraction from, a field of an overview item's current version. */
+export async function answerOverviewItem(sessionRef: string, ordinal: number,
+  body: OverviewItemAnswerRequest): Promise<void> {
+  await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/answers`, body);
+}
+
+/** Sends everything unsent across the session's items, as the overview showed it. */
+export async function submitOverviewReview(sessionRef: string,
+  pending: readonly OverviewReviewPending[]): Promise<void> {
+  await apiPost(`${overviewPath(sessionRef)}/submit`, { pending });
+}
+
+/** The user closes an overview item. */
+export async function closeOverviewItem(sessionRef: string, ordinal: number): Promise<void> {
+  await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/close`, {});
 }
 
 /** The last overview of the session read in this page load, however old, without a request. */

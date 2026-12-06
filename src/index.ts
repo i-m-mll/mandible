@@ -42,6 +42,9 @@ import {
   writePidFile,
 } from "./lifecycle.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
+import { registerOverviewRoutes } from "./routes/overview.js";
+import { OverviewTurns } from "./session-overview/turn-check.js";
+import { OVERVIEW_NOTICE_KINDS } from "./session-overview/review-actions.js";
 import { registerRequestRoutes } from "./routes/request.js";
 import { registerNoticeRoutes } from "./routes/notices.js";
 import { DEFAULT_WAKE_ENVIRONMENT } from "./notices/wake/environment.js";
@@ -286,7 +289,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     sessionAuthorityDir: process.env.MANDIBLE_LOCAL_SESSION_AUTHORITY_DIR?.trim() || undefined,
   });
   const wakeReconciler = new WakeReconciler({
-    db, routes: new WakeRouteStore(), executors: WAKE_EXECUTORS, environment: DEFAULT_WAKE_ENVIRONMENT, kinds: ["message"], logger,
+    db, routes: new WakeRouteStore(), executors: WAKE_EXECUTORS, environment: DEFAULT_WAKE_ENVIRONMENT, kinds: ["message", OVERVIEW_NOTICE_KINDS.submission], logger,
   });
   const stopWakeWatch = wakeReconciler.watchExecution();
   // Create router and register all partition routes
@@ -321,7 +324,8 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   });
   const allowGroupContextRetention = operationalMutationsAllowed && instance.allowed_effects.includes("files:production");
   registerRequestRoutes(router, requestQueue, ledgerReader, allowGroupContextRetention);
-  registerNoticeRoutes(router, requestQueue.notices!, db, { reconciler: wakeReconciler });
+  const overviewTurns = new OverviewTurns();
+  registerNoticeRoutes(router, requestQueue.notices!, db, { reconciler: wakeReconciler }, overviewTurns);
   const repoScanner = registerRepoRoutes(router, new RepoScanner({
     config_path: instance.role === "preview"
       ? path.join(instance.preview_root!, "work", "repos.json")
@@ -361,7 +365,9 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   const backupService = registerBackupRoutes(router, new MetadataBackupService(db, logger));
 
   const reaperTimer = new ReaperTimer(sessionRegistry, logger);
-  registerSessionRoutes(router, sessionRegistry);
+  registerSessionRoutes(router, sessionRegistry, instance.public_origin);
+  registerOverviewRoutes(router, db, instance.public_origin, overviewTurns,
+    (session) => wakeReconciler.evaluate(session.provider, session.provider_session_id));
 
   registerGraphRoutes(router, ledgerReader);
   registerProviderRoutes(router, ledgerReader);
