@@ -35,7 +35,7 @@ import { useProjectLabels } from '../../hooks/useProjectLabels';
 import { BRIEFING_DECLARATION, BRIEFING_GROUP_DECLARATION, type EntityDeclaration, type EntityField } from '../../types/entity-metadata';
 
 type TopLevelEntry =
-  | { kind: 'group'; id: string; entry: { group: BriefingGroup; projection: ReturnType<typeof resolveBriefingGroupProjection>; layout: Exclude<BriefingBundleLayoutEntry, { kind: 'tracked' }>[]; groupMatches: boolean } }
+  | { kind: 'group'; id: string; entry: { group: BriefingGroup; projection: ReturnType<typeof resolveBriefingGroupProjection>; layout: BriefingBundleLayoutEntry[]; groupMatches: boolean } }
   | { kind: 'bundle'; id: string; entry: BriefingBundle }
   | { kind: 'briefing'; id: string; entry: FeedbackCollection };
 
@@ -191,16 +191,14 @@ export function CollectionsSidebar({
     const { layoutSource } = projection;
     const groupMatches = group.name.toLocaleLowerCase().includes(searchText)
       && matchesEntityFilter(briefingQuery.model, fieldsOnly(briefingQuery.filter), groupEntry(group));
-    type SidebarEntry = Exclude<BriefingBundleLayoutEntry, { kind: 'tracked' }>;
-    const layout = (layoutSource?.layout ?? []).flatMap((entry): SidebarEntry[] => {
+    const layout = (layoutSource?.layout ?? []).flatMap((entry): BriefingBundleLayoutEntry[] => {
       if (entry.kind === 'briefing') {
         return groupMatches || memberIds.has(entry.briefing.id) ? [entry] : [];
       }
-      if (entry.kind === 'tracked') return [];
-      const briefings = groupMatches
-        ? entry.briefings
-        : entry.briefings.filter((briefing) => memberIds.has(briefing.id));
-      return briefings.length > 0 ? [{ ...entry, briefings }] : [];
+      const members = groupMatches
+        ? entry.members
+        : entry.members.filter((member) => memberIds.has(member.briefing.id));
+      return members.length > 0 ? [{ ...entry, members }] : [];
     });
     return { group, projection, layout, groupMatches };
   }).filter((entry) => entry.layout.length > 0), [
@@ -356,15 +354,15 @@ export function CollectionsSidebar({
         const foldKey = `subgroup:${subgroupKey}`;
         return {
           key: foldKey,
-          children: { foldKey, nodes: entry.briefings.map(briefingNode) },
+          children: { foldKey, nodes: entry.members.map((member) => briefingNode(member.briefing)) },
           render: () => {
             const expanded = fold.expanded(foldKey);
             const props: SidebarGroupNodeHeaderProps = {
               id: `briefing-subgroup-${group.id}-${index}`,
               presentation: 'folder',
               label: entry.name,
-              count: entry.briefings.length,
-              countLabel: `${entry.briefings.length} Briefing${entry.briefings.length === 1 ? '' : 's'} in ${entry.name}`,
+              count: entry.members.length,
+              countLabel: `${entry.members.length} Briefing${entry.members.length === 1 ? '' : 's'} in ${entry.name}`,
               countVisibility: 'interaction',
               expanded,
               onToggle: () => fold.toggle(foldKey),
@@ -391,7 +389,7 @@ export function CollectionsSidebar({
     }
     const props: SidebarGroupNodeHeaderProps = top.kind === 'group' ? (() => {
       const { group, projection, layout } = top.entry;
-      const count = layout.reduce((total, entry) => total + (entry.kind === 'briefing' ? 1 : entry.briefings.length), 0);
+      const count = layout.reduce((total, entry) => total + (entry.kind === 'briefing' ? 1 : entry.members.length), 0);
       return {
         id: `briefing-group-${group.id}`,
         presentation: 'nested',

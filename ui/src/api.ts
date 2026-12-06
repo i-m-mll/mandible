@@ -1,4 +1,4 @@
-import type { BriefingGroupProposalChanges, TrackedBriefingDocument, TrackedBriefingProposal } from "../../src/contracts";
+import type { BriefingGroupProposalChanges, BriefingGroupRequestProposal, BriefingMemberSource } from "../../src/contracts";
 import type { StandingNoteMutation } from '../../src/feedback/standing-notes';
 import type { ReviewRange, StandingNote, StandingNotePresentation } from '../../src/feedback/review-types';
 import type { RequestReview } from '../../src/feedback/request-review';
@@ -772,8 +772,8 @@ export function invalidateDashboardApiCacheForEvent(type: string, data?: unknown
     if (type === DOMAIN_EVENTS.REQUEST_NEW || type === DOMAIN_EVENTS.REQUEST_UPDATED
       || type === DOMAIN_EVENTS.REQUEST_MERGED || type === DOMAIN_EVENTS.REQUEST_RESOLVED || type === DOMAIN_EVENTS.REQUEST_FINALIZED) {
       const sidebar = queryClient.getQueryData<BriefingSidebarSnapshot>(browserResourceKeys.briefingSidebar);
-      if (sidebar?.groups.some(group => group.current?.layout.some(entry => entry.kind === 'tracked'
-        || (entry.kind === 'subgroup' && entry.members?.some(member => member.kind === 'tracked'))))) {
+      if (sidebar?.groups.some(group => group.current?.layout.some(entry => entry.kind === 'subgroup'
+        ? entry.members.some(member => member.source !== null) : entry.source !== null))) {
         invalidateApiGetCache('/api/briefing-groups');
         invalidateApiGetCache('/api/briefing-bundles');
         void refreshBrowserResources(queryClient, [browserResourceKeys.briefingSidebar]);
@@ -3963,18 +3963,16 @@ const BRIEFINGS_PATH = '/api/briefings';
 const BRIEFING_BUNDLES_PATH = '/api/briefing-bundles';
 const BRIEFING_GROUPS_PATH = '/api/briefing-groups';
 
-export type BriefingBundleLeaf =
-  | { kind: 'briefing'; briefing: FeedbackCollection }
-  | { kind: 'tracked'; tracked: TrackedBriefingDocument };
+export type BriefingBundleLeaf = { kind: 'briefing'; briefing: FeedbackCollection; source: BriefingMemberSource | null };
 export type BriefingBundleLayoutEntry = BriefingBundleLeaf
-  | { kind: 'subgroup'; name: string; briefings: FeedbackCollection[]; members?: BriefingBundleLeaf[] };
+  | { kind: 'subgroup'; name: string; members: BriefingBundleLeaf[] };
 
 export type BriefingBundle = {
   id: string;
   name: string;
   createdAt: number;
   updatedAt: number;
-  members: Array<{ position: number; briefing: FeedbackCollection }>;
+  members: Array<{ position: number; briefing: FeedbackCollection; source: BriefingMemberSource | null }>;
   layout: BriefingBundleLayoutEntry[];
 };
 
@@ -3989,7 +3987,7 @@ export type BriefingGroup = {
   updates: BriefingBundle[];
   proposalChanges?: BriefingGroupProposalChanges[];
   draftCommentBriefingIds?: string[];
-  trackedProposals?: TrackedBriefingProposal[];
+  requestProposals?: BriefingGroupRequestProposal[];
   destinations: Array<{ logicalArtifactId: string; publicationMode: 'reviewed-document' | 'published-report' | null;
     routeKeys: string[] }>;
   destinationHistory: Array<{ id: string; logicalArtifactId: string; priorGroupId: string | null;
@@ -4054,21 +4052,18 @@ export type BriefingSidebarSnapshot = {
   invalidBriefings: InvalidBriefingRow[];
 };
 
+function normalizeMemberSource(value: unknown): BriefingMemberSource | null {
+  const source = briefingRecord(value);
+  const project_id = briefingString(source.project_id);
+  const project_key = briefingString(source.project_key);
+  const path = briefingString(source.path);
+  return project_id && project_key && path ? { project_id, project_key, path } : null;
+}
+
 function normalizeBriefingLeaf(entry: unknown, invalid: InvalidBriefingRow[]): BriefingBundleLeaf | null {
   const row = briefingRecord(entry);
-  if (row.kind === 'briefing') {
-    const briefing = normalizeMemberBriefing(row.briefing, invalid);
-    return briefing ? { kind: 'briefing', briefing } : null;
-  }
-  if (row.kind !== 'tracked') return null;
-  const tracked = briefingRecord(row.tracked);
-  const project_id = briefingString(tracked.project_id);
-  const project_key = briefingString(tracked.project_key);
-  const path = typeof tracked.path === 'string' ? tracked.path : '';
-  return project_id && project_key && path ? { kind: 'tracked', tracked: {
-    project_id, project_key, path, commit_sha: briefingOptionalString(tracked.commit_sha),
-    content: typeof tracked.content === 'string' ? tracked.content : null,
-  } } : null;
+  const briefing = normalizeMemberBriefing(row.briefing, invalid);
+  return briefing ? { kind: 'briefing', briefing, source: normalizeMemberSource(row.source) } : null;
 }
 
 function normalizeBriefingBundle(entry: unknown, invalid: InvalidBriefingRow[]): BriefingBundle | null {
@@ -4079,34 +4074,27 @@ function normalizeBriefingBundle(entry: unknown, invalid: InvalidBriefingRow[]):
     const member = briefingRecord(memberEntry);
     const normalized = normalizeMemberBriefing(member.briefing, invalid);
     const position = briefingOptionalNumber(member.position);
-    return normalized && position !== null && position >= 0 ? { position, briefing: normalized } : null;
-  }).filter((member): member is { position: number; briefing: FeedbackCollection } => member !== null)
+    return normalized && position !== null && position >= 0
+      ? { position, briefing: normalized, source: normalizeMemberSource(member.source) } : null;
+  }).filter((member): member is BriefingBundle['members'][number] => member !== null)
     .sort((left, right) => left.position - right.position);
   const layoutRows = briefingOptionalRows(bundle.layout, 'layout');
   const layout = layoutRows.map((layoutEntry): BriefingBundleLayoutEntry | null => {
     const row = briefingRecord(layoutEntry);
     if (row.kind === 'subgroup') {
       const name = briefingString(row.name);
-      const briefings = (briefingOptionalRows(row.briefings, 'subgroup briefings'))
-        .map((entry) => {
-          const member = briefingRecord(entry);
-          return normalizeMemberBriefing(member.briefing ?? entry, invalid);
-        })
-        .filter((briefing): briefing is FeedbackCollection => Boolean(briefing));
-      const members = Array.isArray(row.members)
-        ? row.members.map(member => normalizeBriefingLeaf(member, invalid)).filter((member): member is BriefingBundleLeaf => member !== null)
-        : undefined;
-      return name ? { kind: 'subgroup', name, briefings, members } : null;
+      const members = briefingOptionalRows(row.briefings, 'subgroup briefings')
+        .map(member => normalizeBriefingLeaf(member, invalid))
+        .filter((member): member is BriefingBundleLeaf => member !== null);
+      return name ? { kind: 'subgroup', name, members } : null;
     }
-    return normalizeBriefingLeaf(row, invalid);
+    return row.kind === 'briefing' ? normalizeBriefingLeaf(row, invalid) : null;
   }).filter((layoutEntry): layoutEntry is BriefingBundleLayoutEntry => layoutEntry !== null);
   const canonicalLayout = layout.length > 0
     ? layout
-    : members.map((member): BriefingBundleLayoutEntry => ({ kind: 'briefing', briefing: member.briefing }));
-  const canonicalMembers = canonicalLayout.flatMap((layoutEntry) => layoutEntry.kind === 'briefing'
-    ? [layoutEntry.briefing]
-    : layoutEntry.kind === 'subgroup' ? layoutEntry.briefings : [])
-    .map((briefing, position) => ({ position, briefing }));
+    : members.map((member): BriefingBundleLayoutEntry => ({ kind: 'briefing', briefing: member.briefing, source: member.source }));
+  const canonicalMembers = canonicalLayout.flatMap((layoutEntry) => layoutEntry.kind === 'briefing' ? [layoutEntry] : layoutEntry.members)
+    .map(({ briefing, source }, position) => ({ position, briefing, source }));
   return id && briefingString(bundle.name) ? {
     id,
     name: briefingString(bundle.name),
@@ -4253,7 +4241,7 @@ function normalizeBriefingGroups(payload: unknown, invalid: InvalidBriefingRow[]
       draftCommentBriefingIds: Array.isArray(group.draft_comment_briefing_ids) ? group.draft_comment_briefing_ids.filter(
         (id): id is string => typeof id === 'string',
       ) : [],
-      trackedProposals: Array.isArray(group.tracked_proposals) ? group.tracked_proposals as TrackedBriefingProposal[] : [],
+      requestProposals: Array.isArray(group.request_proposals) ? group.request_proposals as BriefingGroupRequestProposal[] : [],
       destinations,
       destinationHistory,
       reviewCandidates,

@@ -294,17 +294,11 @@ export const BRIEFING_DECLARATION: ProjectEntityDeclaration<FeedbackCollection> 
   defaultSort: 'natural',
 };
 
-/** A group belongs to every project of a member of its current layout, tracked members included. */
+/** A group belongs to every project of a member of its current layout. */
 function briefingGroupProjects(group: BriefingGroup): string[] {
   const projects = new Set<string>();
   for (const entry of group.current?.layout ?? []) {
-    const leaves = entry.kind === 'subgroup'
-      ? entry.members ?? entry.briefings.map((briefing) => ({ kind: 'briefing' as const, briefing }))
-      : [entry];
-    for (const leaf of leaves) {
-      if (leaf.kind === 'briefing') leaf.briefing.projectIds.forEach((id) => projects.add(id));
-      else projects.add(leaf.tracked.project_id);
-    }
+    for (const leaf of entry.kind === 'subgroup' ? entry.members : [entry]) leaf.briefing.projectIds.forEach((id) => projects.add(id));
   }
   return [...projects].sort();
 }

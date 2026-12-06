@@ -6,7 +6,9 @@ import { expect, it } from "vitest";
 import { computeRequestMergeReviewMetadata } from "../src/request-context.js";
 import { executeRequestCommand } from "../src/request-executor.js";
 import { RequestHookManager } from "../src/request-hooks.js";
-import { createBriefingBundle, replaceBriefingBundleLayout } from "../src/feedback/briefing-bundles.js";
+import { createBriefingBundle } from "../src/feedback/briefing-bundles.js";
+import { publishBriefingFromArtifactVersion } from "../src/feedback/briefings.js";
+import { recordArtifactVersion } from "../src/provider-artifacts.js";
 import { createBriefingGroup, readBriefingGroup } from "../src/feedback/briefing-groups.js";
 import { RequestQueue } from "../src/request-queue.js";
 import { verifyMergeCommitSignature } from "../src/request-signature-verification.js";
@@ -91,15 +93,16 @@ it("freezes and lands the reviewed merge with a single signature and exact revie
     git(repo, ["add", "docs/notes.md"]); git(repo, ["commit", "-m", "Independent protected update"]);
     const base = git(repo, ["rev-parse", "main"]);
     registerWorkRepo(db, repo);
-    addProject(db, { project_key: "frozen-fixture" });
+    const project = addProject(db, { project_key: "frozen-fixture" });
     addOrUpdateCheckout(db, "frozen-fixture", { root: repo, default_branch: "main" });
     registerFixtureCheckout(db, repo);
     const credential = configureSigningCredential(db, repo);
     const viewer = { userId: credential.operatorId, operator: true };
-    const bundle = createBriefingBundle(db, { name: "Notes", briefingRefs: [], viewer });
-    replaceBriefingBundleLayout(db, bundle.id, { layout: [
-      { kind: "tracked", project_ref: "frozen-fixture", path: "docs/notes.md" },
-    ] }, viewer);
+    const notes = recordArtifactVersion(db, { source_kind: "tracked_repo", custody_mode: "git",
+      project: project.id, commit: base, path: "docs/notes.md" }).artifact_version;
+    const notesBriefing = publishBriefingFromArtifactVersion(db, { profile: "mandible-briefing.v3", title: "Notes",
+      artifact_version_ref: notes.id, responder_user_ids: [viewer.userId] }).briefing_id!;
+    const bundle = createBriefingBundle(db, { name: "Notes", briefingRefs: [notesBriefing], viewer });
     const group = createBriefingGroup(db, { key: "notes-policy", name: "Notes policy",
       currentBundleRef: bundle.id, bundleRefs: [], viewer });
     const projection = buildProtectedBranchGuardProjection(db);
@@ -124,10 +127,10 @@ it("freezes and lands the reviewed merge with a single signature and exact revie
     const caller = operatorCaller(credential.operatorId);
     const actor = { user_id: credential.operatorId, evidence_method: "local_default", authority_path: "operator" as const };
     const first = await readRequestReview(db, request, actor.user_id);
-    expect(first.tracked_groups[0]?.documents[0]).toMatchObject({ commit_sha: base,
+    expect(first.group_context[0]?.documents[0]).toMatchObject({ commit_sha: base,
       content: requesterText.replace("Requester change.", "Original proposal.")
         .replace("Base wording.", "Independent protected update.") });
-    expect(readBriefingGroup(db, group.id, viewer).tracked_proposals[0]).toMatchObject({ request_id: request.id });
+    expect(readBriefingGroup(db, group.id, viewer).request_proposals[0]).toMatchObject({ request_id: request.id });
     const report = first.narrative_report!;
     const reference = requestNarrativeChanges(first.narrative!, report.files)[0]!;
     const compared = await readGitFilePair(repo, report.comparison, report.files[reference.index]);
@@ -283,9 +286,10 @@ it("freezes and lands the reviewed merge with a single signature and exact revie
     expect(hookManager.getRun(request.id, hook.id)).toMatchObject({ state: "complete" });
     expect(readFileSync(installed, "utf8")).toBe(finalText);
     const currentGroup = readBriefingGroup(db, group.id, viewer);
-    expect(currentGroup.current!.layout[0]).toMatchObject({ kind: "tracked", tracked: { commit_sha: landed, content: finalText } });
-    expect(completed.tracked_group_history[0]?.groups).toEqual(first.tracked_groups);
-    expect(completed.tracked_groups[0]?.documents[0]?.commit_sha).toBe(base);
+    expect(currentGroup.current!.layout[0]).toMatchObject({ kind: "briefing",
+      source: { project_id: project.id, project_key: "frozen-fixture", path: "docs/notes.md" } });
+    expect(completed.group_context_history[0]?.groups).toEqual(first.group_context);
+    expect(completed.group_context[0]?.documents[0]?.commit_sha).toBe(base);
     expect(completed.narrative_questions[0]?.effective_response)
       .toMatchObject({ response_event_id: finalAnswer, value: { verdict: "dismiss" } });
     for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND sql LIKE '%immutable%'").all() as Array<{ name: string }>) {

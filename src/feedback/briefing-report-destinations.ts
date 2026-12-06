@@ -136,7 +136,7 @@ export function placeBriefingReport(
     let targetBaseId = target.current_bundle_id;
     if (targetMatches.length === 0) {
       targetBaseId = successorBundle(db, target.current_bundle_id, [...targetRows, {
-        briefing_id: briefingId, tracked_project_id: null, tracked_path: null, layout_position: targetRows.length
+        briefing_id: briefingId, layout_position: targetRows.length
           ? Math.max(...targetRows.map((row) => row.layout_position)) + 1 : 0,
         entry_kind: "briefing", subgroup_name: null, subgroup_position: 0,
       }], now);
