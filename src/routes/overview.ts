@@ -1,0 +1,119 @@
+import { exactAgentRef } from "../ambient-provider-identity.js";
+import {
+  DOMAIN_EVENTS, OVERVIEW_ITEM_ADD_REQUEST, OVERVIEW_ITEM_CLOSE_REQUEST, OVERVIEW_ITEM_EDIT_REQUEST,
+  type OverviewItem, type OverviewItemError,
+} from "../contracts.js";
+import type { Db } from "../db.js";
+import { resolveSessionRef } from "../entity-refs.js";
+import { currentRequestOrigin } from "../request-origin.js";
+import type { RequestLike, ResponseLike, RouteRegistrar } from "../server.js";
+import {
+  addOverviewItem, closeOverviewItem, editOverviewItem, overviewItem, overviewSessionOf, reopenOverviewItem,
+  type OverviewSession,
+} from "../session-overview/items.js";
+import { sessionOverview } from "../session-overview/overview.js";
+import { broadcast } from "../sse.js";
+import type { Result } from "../tags/tag.js";
+import { readBody, sendJson } from "./http.js";
+
+const ERROR_STATUS: Record<OverviewItemError["code"], number> = {
+  agent_identity_required: 409, item_not_found: 404, invalid_directives: 400, item_state_conflict: 409,
+};
+
+type Caller = { agent_ref: string; session: OverviewSession };
+
+/** The calling agent and the overview it writes to; refused when the caller is not one exact agent. */
+function caller(): Result<Caller, OverviewItemError> {
+  const origin = currentRequestOrigin();
+  const agentRef = exactAgentRef(origin);
+  const session = origin && overviewSessionOf(origin);
+  if (!agentRef || !session) {
+    return { ok: false, error: { code: "agent_identity_required", error: "An overview belongs to a session; run this from an agent session." } };
+  }
+  return { ok: true, value: { agent_ref: agentRef, session } };
+}
+
+/** The exact ref of a session's main agent, which resolves to the session itself. */
+function sessionMainRef(session: OverviewSession): string {
+  const { provider, provider_session_id: id } = session;
+  return exactAgentRef({ provider, agent_id: id, session_id: provider === "codex" ? null : id })!;
+}
+
+function ordinalParam(req: RequestLike): number | null {
+  const ordinal = Number(req.params.ordinal);
+  return Number.isSafeInteger(ordinal) && ordinal > 0 ? ordinal : null;
+}
+
+function sendItem(res: ResponseLike, result: Result<OverviewItem, OverviewItemError>, status = 200): void {
+  if (!result.ok) { sendJson(res, ERROR_STATUS[result.error.code], result.error); return; }
+  sendJson(res, status, { item: result.value });
+}
+
+function changed(session: OverviewSession, result: Result<OverviewItem, OverviewItemError>): void {
+  if (result.ok) broadcast(DOMAIN_EVENTS.SESSION_OVERVIEW_CHANGED, { ...session, item_id: result.value.id, ordinal: result.value.ordinal });
+}
+
+type ItemWrite = (self: Caller, ordinal: number, body: unknown) => Result<OverviewItem, OverviewItemError> | { invalid: string };
+
+const invalid = (error: { issues: Array<{ message: string }> }) => ({ invalid: error.issues.map((issue) => issue.message).join("; ") });
+
+/** The handler of a route that changes the caller's item `:ordinal`. */
+function itemWrite(apply: ItemWrite) {
+  return (req: RequestLike, res: ResponseLike) => {
+    const self = caller();
+    if (!self.ok) { sendJson(res, ERROR_STATUS[self.error.code], self.error); return; }
+    const ordinal = ordinalParam(req);
+    if (ordinal === null) { sendJson(res, 400, { code: "invalid_request", error: "An item number is a positive integer." }); return; }
+    const result = apply(self.value, ordinal, readBody(req));
+    if ("invalid" in result) { sendJson(res, 400, { code: "invalid_request", error: result.invalid }); return; }
+    changed(self.value.session, result);
+    sendItem(res, result);
+  };
+}
+
+/** The caller's own overview and the items its agents author in it. */
+export function registerOverviewRoutes(server: RouteRegistrar, db: Db, publicOrigin: string): void {
+  server.get("/api/overview", (_req, res) => {
+    const self = caller();
+    if (!self.ok) { sendJson(res, ERROR_STATUS[self.error.code], self.error); return; }
+    const resolved = resolveSessionRef(db, sessionMainRef(self.value.session));
+    if (resolved.status !== "resolved") {
+      sendJson(res, 404, { code: "session_not_found", error: "Mandible has not recorded this session yet." });
+      return;
+    }
+    sendJson(res, 200, sessionOverview(db, resolved.resolution, publicOrigin));
+  }, { operation: { id: "get:/api/overview", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+
+  server.post("/api/overview/items", (req, res) => {
+    const self = caller();
+    if (!self.ok) { sendJson(res, ERROR_STATUS[self.error.code], self.error); return; }
+    const body = OVERVIEW_ITEM_ADD_REQUEST.safeParse(readBody(req));
+    if (!body.success) { sendJson(res, 400, { code: "invalid_request", error: invalid(body.error).invalid }); return; }
+    const result = addOverviewItem(db, self.value.session, self.value.agent_ref, body.data, Date.now());
+    changed(self.value.session, result);
+    sendItem(res, result, 201);
+  }, { operation: { id: "post:/api/overview/items", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
+
+  server.get("/api/overview/items/:ordinal", (req, res) => {
+    const self = caller();
+    if (!self.ok) { sendJson(res, ERROR_STATUS[self.error.code], self.error); return; }
+    const ordinal = ordinalParam(req);
+    if (ordinal === null) { sendJson(res, 400, { code: "invalid_request", error: "An item number is a positive integer." }); return; }
+    sendItem(res, overviewItem(db, self.value.session, ordinal));
+  }, { operation: { id: "get:/api/overview/items/:ordinal", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+
+  server.patch("/api/overview/items/:ordinal", itemWrite((self, ordinal, raw) => {
+    const body = OVERVIEW_ITEM_EDIT_REQUEST.safeParse(raw);
+    return body.success ? editOverviewItem(db, self.session, ordinal, body.data, Date.now()) : invalid(body.error);
+  }), { operation: { id: "patch:/api/overview/items/:ordinal", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
+
+  server.post("/api/overview/items/:ordinal/close", itemWrite((self, ordinal, raw) => {
+    const body = OVERVIEW_ITEM_CLOSE_REQUEST.safeParse(raw);
+    return body.success
+      ? closeOverviewItem(db, self.session, ordinal, { kind: "agent", agent_ref: self.agent_ref }, body.data.outcome, Date.now())
+      : invalid(body.error);
+  }), { operation: { id: "post:/api/overview/items/:ordinal/close", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
+
+  server.post("/api/overview/items/:ordinal/reopen", itemWrite((self, ordinal) => reopenOverviewItem(db, self.session, ordinal, Date.now())),
+    { operation: { id: "post:/api/overview/items/:ordinal/reopen", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
+}

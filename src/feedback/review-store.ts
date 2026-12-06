@@ -11,7 +11,8 @@ import type {
 
 export type ReviewRoundOwner = { kind: "briefing"; briefing_id: string }
   | { kind: "request_revision"; request_id: string }
-  | { kind: "standing_document"; document_key: string };
+  | { kind: "standing_document"; document_key: string }
+  | { kind: "overview_item"; item_id: string };
 export type ReviewActor = { roundId: string; owner: ReviewRoundOwner; actorUserId: string };
 
 export function createBriefingReviewRound(
@@ -27,10 +28,12 @@ export function createBriefingReviewRound(
 export function createReviewRound(db: Db, roundId: string, owner: ReviewRoundOwner,
   bindings: readonly ReviewDocumentBinding[],
 ): void {
-  db.prepare(`INSERT INTO review_rounds (id, owner_kind, briefing_round_id, request_id, standing_document_key) VALUES (?, ?, ?, ?, ?)`)
+  db.prepare(`INSERT INTO review_rounds (id, owner_kind, briefing_round_id, request_id, standing_document_key, overview_item_id)
+    VALUES (?, ?, ?, ?, ?, ?)`)
     .run(roundId, owner.kind, owner.kind === "briefing" ? roundId : null,
       owner.kind === "request_revision" ? owner.request_id : null,
-      owner.kind === "standing_document" ? owner.document_key : null);
+      owner.kind === "standing_document" ? owner.document_key : null,
+      owner.kind === "overview_item" ? owner.item_id : null);
   const insert = db.prepare(`INSERT INTO review_document_bindings
     (id, round_id, position, document_key, source_json, comparison_target_json)
     VALUES (?, ?, ?, ?, ?, ?)`);

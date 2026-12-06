@@ -1,0 +1,138 @@
+// Overview items: authored by a session's agents, keyed on the provider
+// session, with answer fields only in an `ask`; and the overview payload's
+// derived rows for the session and its descendants.
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { AmbientProviderIdentity } from "../src/ambient-provider-identity.js";
+import { setDb, type Db } from "../src/db.js";
+import { createManagedReminder } from "../src/managed-reminders.js";
+import { resolveProjectForCheckout } from "../src/ledger/projects.js";
+import { withRequestOrigin } from "../src/request-origin.js";
+import { SessionRegistry } from "../src/registry.js";
+import { registerOverviewRoutes } from "../src/routes/overview.js";
+import { registerSessionRoutes } from "../src/routes/sessions.js";
+import { Router } from "../src/server.js";
+import { createUser } from "../src/users/store.js";
+import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
+
+const ORIGIN = "https://preview-test.mandible.localhost:19421";
+const SESSION = "4be0c2a1-6b44-4a43-9d2e-0d6f1c9a7e21";
+const OTHER_SESSION = "7c1d2e3f-0000-4a43-9d2e-0d6f1c9a7e21";
+const SUBAGENT = "a1b2c3d4e5f6a7b8c";
+const main: AmbientProviderIdentity = { provider: "claude", agent_id: SESSION, session_id: SESSION };
+const subagent: AmbientProviderIdentity = { provider: "claude", agent_id: SUBAGENT, session_id: SESSION };
+const other: AmbientProviderIdentity = { provider: "claude", agent_id: OTHER_SESSION, session_id: OTHER_SESSION };
+const ref = (agent: AmbientProviderIdentity) => `agent:claude:${agent.session_id}:${agent.agent_id}`;
+
+const ANSWER = ':::spec-item{key="go" type="verdict" required="true"}\nStop the idle host?\n:::\n';
+
+let db: Db;
+let router: Router;
+
+beforeEach(() => {
+  db = migratedMemoryDb();
+  setDb(db);
+  router = new Router();
+  registerSessionRoutes(router, new SessionRegistry(db), ORIGIN);
+  registerOverviewRoutes(router, db, ORIGIN);
+  for (const [id, session, agent, parent] of [
+    ["main-row", SESSION, null, null], ["sub-row", SESSION, SUBAGENT, "main-row"], ["other-row", OTHER_SESSION, null, null],
+  ] as const) {
+    db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, session_id,
+        parent_conversation_id, parent_source, parent_session_id, is_sidechain, agent_id)
+      VALUES (?, 'claude_code', 'hash', 0, ?, '2026-10-01T10:00:00Z', ?, ?, ?, ?, ?, ?)`)
+      .run(id, id, session, parent, parent ? "claude_code" : null, parent ? session : null, agent ? 1 : 0, agent);
+  }
+});
+
+afterEach(() => db.close());
+
+async function call(method: string, url: string, agent: AmbientProviderIdentity | null, body?: unknown) {
+  const response = await router.invoke({ method, url, ...(body === undefined ? {} : { body }), ...(agent ? { ambient_identity: agent } : {}) });
+  return { status: response.status, body: response.body as any };
+}
+
+const add = (agent: AmbientProviderIdentity, kind: string, title: string, body = "") =>
+  call("POST", "/api/overview/items", agent, { kind, title, body });
+
+describe("overview items", () => {
+  it("numbers items per provider session, and a subagent writes to its main thread's overview as itself", async () => {
+    expect((await add(main, "note", "Host restarts at noon")).body.item.ordinal).toBe(1);
+    const fromSubagent = await add(subagent, "wait", "Waiting on the nightly run");
+    expect(fromSubagent.status).toBe(201);
+    expect(fromSubagent.body.item).toMatchObject({ ordinal: 2, author_agent_ref: ref(subagent) });
+    expect((await add(other, "note", "Unrelated")).body.item.ordinal).toBe(1);
+
+    const overview = await call("GET", `/api/sessions/${SESSION}/overview`, null);
+    expect(overview.body).toMatchObject({ status: "resolved" });
+    expect(overview.body.items.map((item: any) => [item.ordinal, item.title]))
+      .toEqual([[1, "Host restarts at noon"], [2, "Waiting on the nightly run"]]);
+    expect(overview.body.url).toBe(`${ORIGIN}/overview?session=${SESSION.slice(0, 8)}`);
+    expect((await call("GET", "/api/overview", subagent)).body.items).toHaveLength(2);
+    expect((await call("GET", "/api/overview/items/1", other)).body.item.title).toBe("Unrelated");
+  });
+
+  it("refuses a write from a caller that is not one exact agent", async () => {
+    expect((await call("POST", "/api/overview/items", null, { kind: "note", title: "x", body: "" })).body.code).toBe("agent_identity_required");
+    expect((await call("GET", "/api/overview", { provider: "claude", agent_id: null, session_id: SESSION })).status).toBe(409);
+  });
+
+  it("keeps answer fields to well-formed directives in an ask", async () => {
+    expect((await add(main, "ask", "Stop the host?", ANSWER)).status).toBe(201);
+    expect((await add(main, "note", "Stop the host?", ANSWER)).body.code).toBe("invalid_directives");
+    expect((await add(main, "ask", "Broken", ':::spec-item{key="go" type="essay" required="true"}\nWhy?\n:::\n')).body.code)
+      .toBe("invalid_directives");
+    expect((await call("PATCH", "/api/overview/items/1", main, { kind: "wait" })).body.code).toBe("invalid_directives");
+    expect((await call("GET", "/api/overview/items/1", main)).body.item).toMatchObject({ kind: "ask", body: ANSWER });
+    expect((await add(main, "note", "A time, 10:30, and a ref [issue:abc1234]")).status).toBe(201);
+  });
+
+  it("gives each version of an item its own review round", async () => {
+    const added = (await add(main, "ask", "Stop the host?", ANSWER)).body.item;
+    const retitled = (await call("PATCH", "/api/overview/items/1", main, { title: "Stop the idle host?" })).body.item;
+    const reverted = (await call("PATCH", "/api/overview/items/1", main, { title: "Stop the host?" })).body.item;
+    expect(retitled.round_id).not.toBe(added.round_id);
+    expect(reverted.round_id).toBe(added.round_id);
+    expect((await add(main, "ask", "Stop the host?", ANSWER)).body.item.round_id).not.toBe(added.round_id);
+  });
+
+  it("closes with an outcome and its closer, and reopens", async () => {
+    await add(main, "ask", "Stop the host?");
+    expect((await call("POST", "/api/overview/items/1/close", main, {})).status).toBe(400);
+    const closed = await call("POST", "/api/overview/items/1/close", subagent, { outcome: "Stopped; see [issue:abc1234]" });
+    expect(closed.body.item.state).toMatchObject({ status: "closed", outcome: "Stopped; see [issue:abc1234]",
+      closed_by: { kind: "agent", agent_ref: ref(subagent) } });
+    expect((await call("POST", "/api/overview/items/1/close", main, { outcome: "again" })).status).toBe(409);
+    expect((await call("POST", "/api/overview/items/1/reopen", main)).body.item.state).toEqual({ status: "open" });
+    expect((await call("POST", "/api/overview/items/1/reopen", main)).status).toBe(409);
+    expect((await call("POST", "/api/overview/items/9/close", main, { outcome: "x" })).status).toBe(404);
+  });
+});
+
+describe("overview derived rows", () => {
+  it("lists the session family's requests awaiting approval and armed reminders, and no one else's", async () => {
+    const insertRequest = (id: string, approval: number | null, status: string, holder: string) => {
+      db.prepare(`INSERT INTO requests (id, command, title, status, created_at, updated_at, expires_at, type, approval_required)
+        VALUES (?, 'true', ?, ?, 1, 1, 9999999999999, 'merge', ?)`).run(id, `title ${id}`, status, approval);
+      db.prepare("INSERT INTO request_responsibility (request_id, responsibility_session_id) VALUES (?, ?)").run(id, holder);
+    };
+    insertRequest("req-sub", 1, "pending", ref(subagent));
+    insertRequest("req-self-merge", 0, "pending", ref(main));
+    insertRequest("req-done", 1, "merged", ref(main));
+    insertRequest("req-other", null, "pending", ref(other));
+
+    const userId = createUser(db, { slug: "overview-agent", kind: "agent", display_name: "Overview Agent" }, 1).id;
+    const projectId = resolveProjectForCheckout(db, { root: "/tmp/overview-project", name: "overview-project",
+      remoteUrl: "https://example.test/overview-project.git", defaultBranch: "main" }, 1).project.id;
+    const arm = (agent: AmbientProviderIdentity, message: string) => withRequestOrigin(agent, () => createManagedReminder(db,
+      { schema: "mandible-reminder@1", idempotency_key: message, project: "overview-project", message,
+        predicate: { kind: "at", at: "2099-01-01T00:00:00Z" } } as never,
+      { userId, evidenceMethod: "api_token" }, { now: 1, projectId }));
+    arm(subagent, "check the run");
+    arm(other, "not ours");
+
+    const overview = (await call("GET", "/api/overview", main)).body;
+    expect(overview.approvals.map((row: any) => [row.request_id, row.responsibility_session_id])).toEqual([["req-sub", ref(subagent)]]);
+    expect(overview.reminders.map((reminder: any) => reminder.revision.payload.message)).toEqual(["check the run"]);
+  });
+});

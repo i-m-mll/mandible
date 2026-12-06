@@ -9,6 +9,7 @@
 #   reminder <subcommand>            Create, show, list, and cancel reminders
 #   tag <subcommand>                 Add, remove, list, and merge tags on any taggable entity
 #   message <subcommand>             Send, inspect, and list messages between agents
+#   overview [<subcommand>]          The calling session's overview: link, approvals, reminders, items
 #   issue <subcommand>               Issue operations (close, comment, show, refs, markdown)
 #   changes --project <ref>          Read the bounded ledger change feed
 #   umbrella status <id>             Print coordinator fact packet
@@ -115,6 +116,7 @@ case "${1:-}" in
   reminder) shift; exec "$MANDIBLE_CLI_DIR/reminder.sh" "$@" ;;
   tag)     shift; exec "$MANDIBLE_CLI_DIR/tag.sh" "$@" ;;
   message) shift; exec "$MANDIBLE_CLI_DIR/message.sh" "$@" ;;
+  overview) shift; exec "$MANDIBLE_CLI_DIR/overview.sh" "$@" ;;
   issue)   shift; exec "$MANDIBLE_CLI_DIR/issue.sh" "$@" ;;
   changes) shift; exec "$MANDIBLE_CLI_DIR/changes.sh" "$@" ;;
   umbrella) shift; exec "$MANDIBLE_CLI_DIR/umbrella.sh" "$@" ;;

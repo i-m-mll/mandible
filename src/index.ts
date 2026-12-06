@@ -42,6 +42,7 @@ import {
   writePidFile,
 } from "./lifecycle.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
+import { registerOverviewRoutes } from "./routes/overview.js";
 import { registerRequestRoutes } from "./routes/request.js";
 import { registerNoticeRoutes } from "./routes/notices.js";
 import { DEFAULT_WAKE_ENVIRONMENT } from "./notices/wake/environment.js";
@@ -361,7 +362,8 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   const backupService = registerBackupRoutes(router, new MetadataBackupService(db, logger));
 
   const reaperTimer = new ReaperTimer(sessionRegistry, logger);
-  registerSessionRoutes(router, sessionRegistry);
+  registerSessionRoutes(router, sessionRegistry, instance.public_origin);
+  registerOverviewRoutes(router, db, instance.public_origin);
 
   registerGraphRoutes(router, ledgerReader);
   registerProviderRoutes(router, ledgerReader);

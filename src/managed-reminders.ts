@@ -228,6 +228,20 @@ export function listManagedReminders(
   return rows.map((row) => reminderFromRow(db, row));
 }
 
+/** Armed reminders whose creating agent passes `createdBy`, oldest first. */
+export function armedRemindersCreatedBy(db: Db, createdBy: (origin: RequestOrigin) => boolean): ManagedReminder[] {
+  const rows = db.prepare(`${REMINDER_SELECT} WHERE task.lifecycle = 'armed' ORDER BY task.created_at, task.id`)
+    .all() as ReminderJoinedRow[];
+  const origins = new Map((db.prepare(`SELECT e.task_id, e.payload_json FROM managed_task_events e
+      JOIN managed_tasks t ON t.id = e.task_id WHERE t.lifecycle = 'armed' AND e.event_type = 'created'`)
+    .all() as Array<{ task_id: string; payload_json: string }>)
+    .map(({ task_id, payload_json }) => [task_id, requestOriginFromMetadata(JSON.parse(payload_json))]));
+  return rows.filter((row) => {
+    const origin = origins.get(row.id);
+    return origin != null && createdBy(origin);
+  }).map((row) => reminderFromRow(db, row));
+}
+
 function appendAuditEvent(
   db: Db,
   input: {

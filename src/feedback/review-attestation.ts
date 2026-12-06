@@ -33,11 +33,13 @@ export function reviewedMergeMessage(published: string): string {
 }
 
 function roundOwner(db: Db, roundId: string): ReviewRoundOwner | null {
-  const row = db.prepare("SELECT owner_kind, briefing_round_id, request_id, standing_document_key FROM review_rounds WHERE id = ?")
-    .get(roundId) as { owner_kind: ReviewRoundOwner["kind"]; request_id: string | null; standing_document_key: string | null } | undefined;
+  const row = db.prepare("SELECT owner_kind, briefing_round_id, request_id, standing_document_key, overview_item_id FROM review_rounds WHERE id = ?")
+    .get(roundId) as { owner_kind: ReviewRoundOwner["kind"]; request_id: string | null; standing_document_key: string | null;
+      overview_item_id: string | null } | undefined;
   if (!row) return null;
   if (row.owner_kind === "request_revision") return { kind: "request_revision", request_id: row.request_id! };
   if (row.owner_kind === "standing_document") return { kind: "standing_document", document_key: row.standing_document_key! };
+  if (row.owner_kind === "overview_item") return { kind: "overview_item", item_id: row.overview_item_id! };
   const briefing = db.prepare("SELECT briefing_id FROM briefing_rounds WHERE id = ?").get(roundId) as { briefing_id: string } | undefined;
   return briefing ? { kind: "briefing", briefing_id: briefing.briefing_id } : null;
 }
