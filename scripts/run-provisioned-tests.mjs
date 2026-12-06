@@ -13,6 +13,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { admitWorkers } from "./admit-workers.mjs";
 import { ProcessGroupSupervisor } from "./process-group-supervisor.mjs";
 import { executeTestPhase, sharedProcessTreeRss } from "./test-phase-executor.mjs";
 
@@ -237,7 +238,8 @@ async function main(args) {
   const commandStartedAt = Date.now();
   const units = provisionedUnits(args.length > 0 ? args : undefined);
   if (units.every((unit) => unit.native)) units[0].nativeProofStartedAt = commandStartedAt;
-  const jobs = Math.min(poolSize(), units.length);
+  const idleJobs = Math.min(poolSize(), units.length);
+  const jobs = admitWorkers({ want: idleJobs, mem: `${RSS_LIMIT_KIB}KiB` }) ?? idleJobs;
   process.stdout.write(`provisioned: ${units.length} units, ${jobs} at a time\n`);
   const started = performance.now();
   const { runs, interrupted } = await runUnits(units, { jobs });
