@@ -38,7 +38,9 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
   let nextId = 1;
   const slots: ReaderSlot[] = Array.from({ length: size }, () => ({ worker: null, pending: new Map() }));
   const conversationSlot: ReaderSlot = { worker: null, pending: new Map() };
-  const allSlots = [...slots, conversationSlot];
+  /** Full-text scans run here, so a long scan never queues the ordinary conversation reads behind it. */
+  const searchSlot: ReaderSlot = { worker: null, pending: new Map() };
+  const allSlots = [...slots, conversationSlot, searchSlot];
   interface Mirror {
     key: string;
     update: SearchUpdate;
@@ -76,7 +78,7 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
     if (!mirror)
       return;
     mirror.observers.delete(observer);
-    void workerRun(conversationSlot, mirror.kind, { query: { ...mirror.query, search_id: searchId, observer_token: observer, cancel: "true" } } as LedgerReadParams<typeof mirror.kind>).catch(() => { });
+    void workerRun(searchSlot, mirror.kind, { query: { ...mirror.query, search_id: searchId, observer_token: observer, cancel: "true" } } as LedgerReadParams<typeof mirror.kind>).catch(() => { });
   }
   const leaseTimer = setInterval(() => {
     const now = Date.now();
@@ -148,7 +150,7 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
       if (slot.worker !== worker)
         return;
       slot.worker = null;
-      if (slot === conversationSlot)
+      if (slot === searchSlot)
         for (const [searchId, mirror] of searches) {
           mirror.update = { state: "expired", search_id: searchId, reason: "worker_restarted", coverage: unsettledCoverage(mirror.progress) };
         }
@@ -189,7 +191,7 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
           mirror = { key, update: pendingSearch(searchId, observer), observers: new Map(), query: { ...query }, kind, accessed: Date.now(),progress:{eligible:0,prepared:0,scanned:0,matched:0} };
           searches.set(searchId, mirror);
           searchKeys.set(key, searchId);
-          void workerRun(conversationSlot, kind, { query: { ...query, search_id: searchId, observer_token: observer }, searchStart: true } as LedgerReadParams<K>).then(value => {
+          void workerRun(searchSlot, kind, { query: { ...query, search_id: searchId, observer_token: observer }, searchStart: true } as LedgerReadParams<K>).then(value => {
             const result = value as {
               status: number;
               json: string;
@@ -224,13 +226,13 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
               options?.signal?.addEventListener("abort", () => releaseObserver(searchId, observer), { once: true });
           }
           if (mirror.update.state === "pending") {
-            void workerRun(conversationSlot, kind, { query: { ...query, search_id: searchId, observer_token: observer } } as LedgerReadParams<K>).catch(() => { });
+            void workerRun(searchSlot, kind, { query: { ...query, search_id: searchId, observer_token: observer } } as LedgerReadParams<K>).catch(() => { });
             return Promise.resolve(mirrorResult({ ...mirror.update, observer_token: observer } as FullTextSearchPending) as LedgerReadResult<K>);
           }
           if (mirror.update.state !== "complete")
             return Promise.resolve(mirrorResult(mirror.update) as LedgerReadResult<K>);
         }
-        return workerRun(conversationSlot, kind, { query: { ...query, search_id: searchId, observer_token: observer } } as LedgerReadParams<K>).then(value => {
+        return workerRun(searchSlot, kind, { query: { ...query, search_id: searchId, observer_token: observer } } as LedgerReadParams<K>).then(value => {
           const result = value as {
             json: string;
           };

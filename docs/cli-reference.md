@@ -103,7 +103,8 @@ mandible conversations show <id|session-id> [--json] [--blocks]
 mandible conversations blocks <id|session-id> [--role R] [--type T] [--content TEXT] [--limit N] [--offset N] [--json]
 mandible conversations export <id|session-id> [--format json|markdown]           # NO --json flag here
 mandible conversations search "<query>" [--provider claude|codex|antigravity|all] [--role user|assistant]
-  [--since Nd|ISO] [--limit N] [--title] [--json]   # daemon caps hits at 100; a larger --limit warns
+  [--since Nd|ISO] [--limit N] [--title] [--exact] [--json]   # daemon caps hits at 100; a larger --limit warns
+  # --exact: literal scan with progress on stderr; stops at 20 s with partial results (coverage.stopped: "deadline")
 
 ## ARTIFACT
 mandible artifact ingest <path...> [--project P] [--commit REF] [--artifact REF] [--issue <id>] [--role R] [--managed|--copy|--link]

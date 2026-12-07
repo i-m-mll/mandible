@@ -10,6 +10,7 @@ import { ConversationSourceStore } from "../src/conversations/source-store.js";
 import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from "../src/conversations/source-types.js";
 import { ConversationSearchCache, SourceBackedConversationSearchSourceAdapter } from "../src/conversations/search-cache.js";
 import { CodexParser } from "../src/parsers/codex.js";
+import { getConversationStructureCache } from "../src/conversations/structure-cache.js";
 import { ClientAuthenticator } from "../src/client-auth/authenticator.js";
 import { setupOperator, revokeCredential } from "../src/users/store.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
@@ -71,6 +72,22 @@ describe("verified conversation scans", () => {
     expect(late).toMatchObject({ status: "source", value: { count: 126, complete: false } });
     const absent = await reader.scanBlocks(source.id, () => {});
     expect(absent).toMatchObject({ status: "source", value: { count: 130, complete: true } });
+  });
+
+  it("visits each structural row a bounded number of times over a full scan", async () => {
+    const blocks = 640;
+    const source = await fixture(Array.from({ length: blocks }, (_, index) => `body ${index}`));
+    const reader = new ConversationSourceReader(db);
+    expect(await reader.scanBlocks(source.id, () => {})).toMatchObject({ status: "source", value: { count: blocks, complete: true } });
+    const cache = (getConversationStructureCache(db) as unknown as { cache: { function(name: string, options: object, fn: () => number): void; exec(sql: string): void } }).cache;
+    let visits = 0;
+    cache.function("visit_block", {}, () => { visits += 1; return 1; });
+    cache.exec("CREATE TEMP VIEW cache_blocks AS SELECT * FROM main.cache_blocks WHERE visit_block()");
+    try {
+      expect(await reader.scanBlocks(source.id, () => {})).toMatchObject({ status: "source", value: { count: blocks, complete: true } });
+    } finally { cache.exec("DROP VIEW temp.cache_blocks"); }
+    expect(visits).toBeGreaterThanOrEqual(blocks);
+    expect(visits).toBeLessThan(4 * blocks);
   });
 
   it("publishes first exact masked matches without caching a partial conversation", async () => {

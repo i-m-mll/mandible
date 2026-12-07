@@ -15,7 +15,7 @@ import { Router } from "../src/server.js";
 import { registerConversationRoutes } from "../src/routes/conversations.js";
 import { inlineLedgerReader, workerLedgerReaderPool } from "../src/ledger-reads/index.js";
 import { configureSearchJobRuntime, getFullTextSearchJobs } from "../src/conversations/full-text-search-jobs.js";
-import { getConversationSearchCache } from "../src/conversations/search-cache.js";
+import { getConversationSearchCache, SourceBackedConversationSearchSourceAdapter } from "../src/conversations/search-cache.js";
 let db: Db;
 let root: string;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "search-jobs-")); process.env.MANDIBLE_CONVERSATION_STRUCTURE_DB = path.join(root, "structure.db"); process.env.MANDIBLE_CONVERSATION_CACHE_DB = path.join(root, "cache.db"); db = migratedMemoryDb(); setDb(db); });
@@ -197,6 +197,28 @@ it("stops a dedicated search at its limit, newest first, and scans separately fo
   expect(all.status).toBe(200);
   expect(all.body).toMatchObject({ total: 6, coverage: { complete: true, scanned: 6 } });
   expect((all.body as { results: Array<{ conversation: { id: string } }> }).results.map(row => row.conversation.id)).toEqual(["a", "b", "c", "d", "e", "f"]);
+});
+it("settles an exact search at its deadline with the matches it read, interrupting a stalled transcript and a queued search", async () => {
+  for (const id of ["a", "b", "c"])
+    await conversation(id);
+  const scan = SourceBackedConversationSearchSourceAdapter.prototype.scanMaskedBlocks;
+  vi.spyOn(SourceBackedConversationSearchSourceAdapter.prototype, "scanMaskedBlocks").mockImplementation(function (this: SourceBackedConversationSearchSourceAdapter, id, visitor, options = {}) {
+    if (id !== "b")
+      return scan.call(this, id, visitor, options);
+    return new Promise(resolve => options.signal!.addEventListener("abort", () => resolve({ status: "cancelled", reason: "conversation source read cancelled" }), { once: true }));
+  });
+  const router = new Router();
+  registerConversationRoutes(router, inlineLedgerReader());
+  const started = performance.now();
+  const [running, queued] = await Promise.all([
+    finish(router, "/api/conversations/search?q=needle&exact=true&deadline_ms=300"),
+    finish(router, "/api/conversations/search?q=need&exact=true&deadline_ms=300"),
+  ]);
+  expect(performance.now() - started).toBeLessThan(3000);
+  expect(running.body).toMatchObject({ state: "complete", total: 2, results: [{ conversation: { id: "a" } }, { conversation: { id: "c" } }],
+    coverage: { eligible: 3, scanned: 2, failed: 0, unread: {}, stopped: "deadline", complete: false } });
+  expect(queued.body).toMatchObject({ state: "complete", total: 0, coverage: { eligible: 3, scanned: 0, stopped: "deadline", complete: false } });
+  vi.restoreAllMocks();
 });
 it("skips transcripts gone from disk without repairing them, and still returns the rest", async () => {
   await conversation("gone");

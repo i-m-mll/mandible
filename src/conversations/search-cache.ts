@@ -78,6 +78,7 @@ export interface ConversationSearchSourceAdapter {
   shortlistMaskedBlocks?(
     conversationIds: readonly string[],
     needle: string,
+    signal?: AbortSignal,
   ): Promise<ReadonlySet<string> | null>;
   verifySource?(conversationId: string, sourceVersionId: string, signal?: AbortSignal, onVerification?: (milliseconds: number) => void): Promise<SourceReadResult<void>>;
   redactionEpoch(): string;
@@ -216,7 +217,7 @@ export class SourceBackedConversationSearchSourceAdapter implements Conversation
       role: block.role, position: block.position, content: maskUnverifiedCandidates(block.content).text,
     }), options);
   }
-  async shortlistMaskedBlocks(conversationIds: readonly string[], needle: string): Promise<ReadonlySet<string> | null> {
+  async shortlistMaskedBlocks(conversationIds: readonly string[], needle: string, signal?: AbortSignal): Promise<ReadonlySet<string> | null> {
     const literal = rawShortlistLiteral(needle);
     if (!literal) return null;
     const shortlisted = new Set<string>();
@@ -224,7 +225,7 @@ export class SourceBackedConversationSearchSourceAdapter implements Conversation
       const { sourcePath, sourceVersionId } = readConversationSourceReadiness(this.db, conversationId);
       const version = sourceVersionId ? this.store.resolveVersion(sourceVersionId) : null;
       // An unreadable source stays listed: only the exact scan can report why.
-      const mayMatch = !sourcePath || !version || await logicalSourceMayContain(sourcePath, literal, version).catch(() => true);
+      const mayMatch = signal?.aborted || !sourcePath || !version || await logicalSourceMayContain(sourcePath, literal, version, signal).catch(() => true);
       if (mayMatch) shortlisted.add(conversationId);
     }
     return shortlisted;
@@ -604,6 +605,7 @@ export class ConversationSearchCache {
     const checkpoints = this.completeCheckpoints(redactionEpoch);
     const failures: ConversationSearchFailure[] = [];
     const matches: ConversationSearchMatch[] = [];
+    const settled = new Set<string>();
     try {
       for (let windowStart = 0;
         windowStart < input.conversationIds.length && matches.length < input.limit;
@@ -638,11 +640,13 @@ export class ConversationSearchCache {
           }
         }
         const coldShortlist = coldIds.length > 0 && this.source.shortlistMaskedBlocks
-          ? await this.source.shortlistMaskedBlocks(coldIds, input.needle)
+          ? await this.source.shortlistMaskedBlocks(coldIds, input.needle, input.signal)
           : null;
         metrics.cold_shortlist += coldShortlist?.size ?? 0;
         const pending = work.filter(({ item, hot }) =>
           hot !== null || coldShortlist === null || coldShortlist.has(item.conversationId));
+        const pendingIds = new Set(pending.map(({ item }) => item.conversationId));
+        for (const conversationId of windowIds) if (!pendingIds.has(conversationId)) settled.add(conversationId);
 
         let decided = windowIds.length - pending.length;
         for (let batchStart = 0;
@@ -749,6 +753,8 @@ export class ConversationSearchCache {
               return null;
             });
           });
+          const cancelled = new Set(failures.filter(failure => failure.status === "cancelled").map(failure => failure.conversation_id));
+          for (const { item } of batch) if (!cancelled.has(item.conversationId)) settled.add(item.conversationId);
           for (const match of batchMatches) {
             if (match) matches.push(match);
             if (matches.length >= input.limit) break;
@@ -761,10 +767,12 @@ export class ConversationSearchCache {
     }
     metrics.elapsed_ms = Math.round((performance.now() - started) * 100) / 100;
     if (input.signal?.aborted) {
+      // Every conversation is then accounted for: read to a verdict, failed, or cancelled before one.
       const failed = new Set(failures.map(failure => failure.conversation_id));
       for (const conversationId of input.conversationIds) {
-        if (!failed.has(conversationId)) failures.push({ conversation_id: conversationId, status: "cancelled", reason: "conversation search cancelled" });
+        if (!failed.has(conversationId) && !settled.has(conversationId)) failures.push({ conversation_id: conversationId, status: "cancelled", reason: "conversation search cancelled" });
       }
+      metrics.examined_conversations = input.conversationIds.length;
     }
     return { matches, failures, metrics };
   }
