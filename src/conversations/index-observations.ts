@@ -11,8 +11,8 @@ const enumCode=<T extends string>(values:readonly T[],value:T):number=>{const in
 export const enumEntry=<T extends string>(values:readonly T[],index:number):T=>{const value=values[index];if(value===undefined)throw Error('Invalid observation code');return value;};
 
 export function observationWriter(db:SqliteDatabase,generation:number,conversationId:string,encoder:CacheEncoder=cacheEncoder(db,generation),encode=indexKeyEncoder(db,generation,conversationId,encoder)) {
-  const insert=db.prepare('INSERT INTO cache_fragment_operations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
-  const target=db.prepare('INSERT INTO cache_operation_targets VALUES(?,?,?,?,?,?,?,?,?,?)');
+  const insert=db.statement('INSERT INTO cache_fragment_operations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+  const target=db.statement('INSERT INTO cache_operation_targets VALUES(?,?,?,?,?,?,?,?,?,?)');
   return (position:number,kind:number,part:number,observation:CompactOperationObservation)=>{
     let next=0;
     const write=(value:CompactOperationObservation,parent:number|null)=>{
@@ -31,10 +31,10 @@ export function observationWriter(db:SqliteDatabase,generation:number,conversati
 
 export function readObservations(db:SqliteDatabase,generation:CacheGeneration,positions:readonly number[]):Map<string,CompactOperationObservation> {
   const encoded=JSON.stringify([...new Set(positions)]);
-  const rows=db.prepare(`SELECT o.position,o.part_kind,o.part_ordinal,o.ordinal,o.parent_ordinal,${wordSql('o.operation')} AS operation,${wordSql('o.native_name')} AS native_name,o.subject,
+  const rows=db.statement(`SELECT o.position,o.part_kind,o.part_ordinal,o.ordinal,o.parent_ordinal,${wordSql('o.operation')} AS operation,${wordSql('o.native_name')} AS native_name,o.subject,
     o.execution_state,o.execution_provenance,o.payload_state,o.result_attribution,o.elapsed_seconds,o.timing_scope,o.report_kind
     FROM cache_fragment_operations o WHERE o.cache_conversation_id=? AND o.position<? AND o.position IN(SELECT value FROM json_each(?)) ORDER BY o.position,o.part_kind,o.part_ordinal,o.ordinal`).all(generation.id,generation.count,encoded) as Array<any>;
-  const refs=db.prepare(`SELECT t.position,t.part_kind,t.part_ordinal,t.operation_ordinal,t.ordinal,t.kind,${nativeSql('t','native_id')} AS native_id,t.label_hint,s.provider,s.session_id FROM cache_operation_targets t LEFT JOIN cache_native_scopes s
+  const refs=db.statement(`SELECT t.position,t.part_kind,t.part_ordinal,t.operation_ordinal,t.ordinal,t.kind,${nativeSql('t','native_id')} AS native_id,t.label_hint,s.provider,s.session_id FROM cache_operation_targets t LEFT JOIN cache_native_scopes s
     ON s.cache_conversation_id=t.cache_conversation_id AND s.scope_id=t.scope_id WHERE t.cache_conversation_id=? AND t.position<? AND t.position IN(SELECT value FROM json_each(?)) ORDER BY t.ordinal`).all(generation.id,generation.count,encoded) as Array<any>;
   const targets=new Map<string,ActivityTarget[]>();
   for(const row of refs){const key=`${row.position}:${row.part_kind}:${row.part_ordinal}:${row.operation_ordinal}`;let values=targets.get(key);if(!values)targets.set(key,values=[]);
