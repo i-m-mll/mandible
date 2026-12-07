@@ -26,20 +26,18 @@ Selected conversation preparation uses the existing serialized ingestion owner t
 
 Preview extraction takes a consistent read snapshot and copies only compatible generations matching the projected ledger, with required owned-row closure. It writes a bounded private staging file and atomically publishes it after validation. A compatible existing private cache is retained. There is no copy-the-entire-cache step.
 
-## Incompatible caches and retirement
+## Location and obsolete formats
 
-Formats v18 and v19 cannot supply the enriched observation and provider facts required by v20. The runtime reads and writes v20 only; it does not convert coarse historical display facts into apparently complete new observations. The converter and its ingestion-owned preparation path are removed. Existing v1 conversion receipts remain readable for historical validation, but no new conversion receipts are published.
+`conversationStructureCachePath` (`src/conversations/structure-cache-path.ts`) owns the cache's location:
 
-The existing runtime-handoff cleanup owner may invalidate and retire only the exact ledger-owned v18/v19 files and their recognized sidecars. It first qualifies the accepted runtime receipt, current runtime generation, database and installation, fresh process identities, verified old-process drain and absence of open consumers of the obsolete files. Historical acceptance alone does not prove a current healthy runtime.
+1. `MANDIBLE_CONVERSATION_STRUCTURE_DB`, or an explicit cache path, wins. Previews use it to give each preview its own cache.
+2. The production ledger's cache is `~/.cache/mandible/conversations/structure.v<N>.db`, under the disposable root (`getMandibleCacheDir`), outside the durable root and its backups.
+3. Any other ledger keeps its cache beside itself, as `<ledger>.conversation-structure.db.v<N>`, so distinct ledgers never share a cache file.
 
-Cleanup records an atomic v2 invalidation receipt bound to exact paths, formats and file identities. It revalidates the decision, observation lease, current processes and each obsolete file before unlinking. Interrupted removal resumes from the journal-bound decision. Changed identities, unknown schemas and live consumers defer removal; ownership loss aborts. Runtime readiness can trigger the existing cleanup retry. Independent handoff obligations continue when cache retirement is pending.
-
-This is approved runtime-transition behavior. Tests use private fixtures. Exceptional live ledger repairs still require a fresh consistent full online backup; this transition does not repair or rewrite the ledger or native source files.
+The physical name carries the format, so a runtime never opens another format's file. When the production writer opens the cache, it first adopts a v20 family left beside the ledger by renaming it into place (sidecars before the main file), and then unlinks every family that is not the current format, in both locations, together with historical transition receipts. Adoption costs no rebuild; a family that cannot be renamed, or a generation lost with a WAL, is rebuilt on demand. Formats v18 and v19 cannot supply the enriched observation and provider facts required by v20, so the runtime reads and writes v20 only and never converts older files.
 
 ## Evidence and acceptance
 
-The [v19 transition measurement](cache-transition-evidence.md) records the historical matched-corpus reduction from 4,234,711,040 to 813,387,776 main-file bytes. It is not a v20 size measurement. V20 retains the typed storage design and adds the bounded operation/provider facts above.
-
-Sparse checks cover publication completeness, exact source identity and result ownership, append/late-result reconciliation, selective projection, unknown-schema and changed-file refusal, live-reader deferral and trusted-runtime retirement qualification. Browser acceptance covers cold historical disclosure, ongoing-to-terminal updates, target navigation and scroll continuity. Tests do not pin header copy, icons or component shape.
+Sparse checks cover publication completeness, exact source identity and result ownership, append/late-result reconciliation, selective projection, unknown-schema refusal, the location rule, adoption of a ledger-adjacent family and removal of obsolete families. Browser acceptance covers cold historical disclosure, ongoing-to-terminal updates, target navigation and scroll continuity. Tests do not pin header copy, icons or component shape.
 
 Co-Authored-By: Codex (GPT) <codex@openai.com>

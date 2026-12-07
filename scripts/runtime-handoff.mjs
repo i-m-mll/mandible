@@ -22,8 +22,6 @@ import { assertApprovedRuntimePackage, readAcceptedReleaseReceipt, readAcceptedI
 import { inspectRunConsumersAsync } from './owned-run.mjs';
 import SqliteDatabase from '../src/sqlite.ts';
 import { verifyRuntimeHandoffAuthority } from '../src/runtime-handoff-proof.ts';
-import { assertCacheTransitionFileIdentities, cacheFileIdentity, cacheTransitionReceiptPath, incompatibleConversationCachePaths, OBSOLETE_CACHE_SUFFIXES, publishCacheInvalidationReceipt, validateCacheInvalidationReceipt } from '../src/conversations/cache-transition-receipt.ts';
-import { conversationStructureCachePath } from '../src/conversations/structure-cache-path.ts';
 import { ledgerRequestNames } from './ledger-request-names.mjs';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -997,146 +995,6 @@ function clearOwnPointer(journal) {
   assertObservationLease(journal);
   fs.unlinkSync(active);
 }
-function conversationCacheTransitionPaths(journal) {
-  return journal.database ? incompatibleConversationCachePaths(conversationStructureCachePath(journal.database)) : [];
-}
-function conversationCacheTransitionWake(journal) {
-  const paths = conversationCacheTransitionPaths(journal);
-  const waitingOnProcesses = journal.cleanup?.blockers?.some(blocker => blocker.obligation === 'conversation-cache' && blocker.processes?.length);
-  return paths.map(({ obsolete, current, sourceFormat }) => {
-    let receipt = null;
-    try { receipt = fs.readFileSync(cacheTransitionReceiptPath(current, sourceFormat), 'utf8'); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
-    const currentIdentity = cacheFileIdentity(current);
-    return { receipt, files: waitingOnProcesses ? null : OBSOLETE_CACHE_SUFFIXES.map(suffix => cacheFileIdentity(`${obsolete}${suffix}`)),
-      current: currentIdentity ? { dev: currentIdentity.dev, ino: currentIdentity.ino } : null };
-  });
-}
-async function retireConversationCache(journal) {
-  assertObservationLease(journal);
-  const paths = conversationCacheTransitionPaths(journal).filter(({ obsolete }) => OBSOLETE_CACHE_SUFFIXES.some(suffix => fs.existsSync(`${obsolete}${suffix}`)));
-  if (!paths.length) return;
-  let drain = journal.attempt?.effects?.drain;
-  if (!drain?.completedAt || !drain.processes) {
-    const directory = path.join(path.dirname(journalFile(journal.binding)), 'attempts');
-    for (const name of fs.existsSync(directory) ? fs.readdirSync(directory).filter(name => /^[a-zA-Z0-9_-]{8,128}\.json$/.test(name)).sort().reverse() : []) {
-      const record = JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8'));
-      if (record.schema !== 'mandible-runtime-attempt-history@1' || record.bindingDigest !== journal.bindingDigest
-          || `${record.attempt?.id}.json` !== name) throw new Error('Runtime drain attempt binding changed.');
-      const previous = record.attempt?.effects?.drain;
-      if (previous?.completedAt && previous.processes) { drain = previous; break; }
-    }
-  }
-  if (!drain?.completedAt || !drain.processes) throw new Error('Conversation cache retirement awaits completed runtime drain evidence.');
-  const identities = [journal.binding.oldProcess, ...Object.values(drain.processes)].filter(Boolean);
-  const remaining = live(identities);
-  if (remaining.length) {
-    const error = new Error('Conversation cache retirement awaits the previous runtime processes.');
-    error.processes = remaining;
-    throw error;
-  }
-  let assertCurrentRuntime;
-  try {
-    const verified = await verifyRuntimeHandoffReceipt(journal, { probe: false });
-    const api = await import('./local-runtime.mjs');
-    const context = await ownedNativeContext(journal);
-    const options = { context, assertHeld: () => assertObservationLease(journal), until: Date.now() + 5000 };
-    const observed = api.inspectHandoffProcesses(journal.binding, options);
-    if (observed.pending) throw new RuntimeObservationError('not_ready', observed.pending, observed, 'pending');
-    await api.probeHandoffRuntime(journal.binding, { ...options, processes: observed.processes,
-      generation: verified.receipt.startup.generation });
-    assertCurrentRuntime = () => {
-      const next = api.inspectHandoffProcesses(journal.binding, { ...options, until: Date.now() + 5000, processes: observed.processes });
-      if (next.pending) throw new RuntimeObservationError('not_ready', next.pending, next, 'pending');
-    };
-  } catch (error) {
-    throw cacheRuntimeBlocker(error);
-  }
-  const blocked = [];
-  for (const item of paths) {
-    try { await retireInvalidatedCache(journal, item, assertCurrentRuntime); }
-    catch (error) {
-      if (error instanceof RuntimeObservationError && ['observer_lost', 'observer_busy'].includes(error.code)) throw error;
-      blocked.push(cacheRuntimeBlocker(error));
-    }
-  }
-  if (blocked.length) {
-    const error = new Error(blocked.map(item => item.message).join(' '));
-    const processes = blocked.flatMap(item => item.processes ?? []);
-    if (processes.length) error.processes = processes;
-    const retries = blocked.flatMap(item => item.retryAfter ? [item.retryAfter] : []);
-    if (retries.length) error.retryAfter = Math.min(...retries);
-    throw error;
-  }
-}
-
-function cacheRuntimeBlocker(error) {
-  if (!(error instanceof RuntimeObservationError)) return error;
-  if (['observer_lost', 'observer_busy'].includes(error.code)) return error;
-  const blocker = new Error(`Conversation cache retirement awaits runtime qualification: ${error.message}`, { cause: error });
-  const processes = error.evidence?.processes;
-  if (processes) blocker.processes = Array.isArray(processes) ? processes : Object.values(processes).filter(Boolean);
-  if (error.outcome === 'pending' || error.code === 'process_changed') blocker.retryAfter = Date.now() + 1000;
-  return blocker;
-}
-
-export function assertNoCacheConsumers(obsolete) {
-  const files = OBSOLETE_CACHE_SUFFIXES.map(suffix => `${obsolete}${suffix}`).filter(file => fs.existsSync(file));
-  if (files.length) {
-    const consumers = runRuntimeCommand('/usr/sbin/lsof', ['-t', ...files]);
-    if (consumers.status !== 1 || consumers.stdout.trim() || consumers.stderr.trim()) {
-      const error = new Error('Obsolete conversation cache still has consumers or cannot be qualified.');
-      const pids = consumers.stdout.trim().split('\n').map(Number).filter(Number.isSafeInteger);
-      if (pids.length) error.processes = describeConsumers(pids);
-      throw error;
-    }
-  }
-}
-
-async function retireInvalidatedCache(journal, { obsolete, current, sourceFormat }, assertCurrentRuntime) {
-  const receiptFile = cacheTransitionReceiptPath(current, sourceFormat);
-  const retirement = journal.conversationCacheRetirements?.[obsolete];
-  assertNoCacheConsumers(obsolete);
-  if (!fs.existsSync(receiptFile)) {
-    if (retirement?.state === 'removing') throw new Error('Cache invalidation receipt disappeared during retirement.');
-    publishCacheInvalidationReceipt(journal.database, obsolete, current, sourceFormat);
-  }
-  let bytes = fs.readFileSync(receiptFile, 'utf8');
-  let receipt = JSON.parse(bytes);
-  if (receipt.schema !== 'mandible-conversation-cache-transition@2' || receipt.mode !== 'invalidated'
-      || receipt.state !== 'invalidated' || receipt.targetFormat !== 20 || receipt.sourceFormat !== sourceFormat
-      || receipt.ledger !== path.resolve(journal.database) || receipt.obsolete !== obsolete || receipt.current !== current
-      || !Array.isArray(receipt.files) || receipt.files.length !== OBSOLETE_CACHE_SUFFIXES.length
-      || receipt.files.some((file, index) => file.suffix !== OBSOLETE_CACHE_SUFFIXES[index])) {
-    throw new Error('Conversation cache invalidation receipt does not match this runtime ledger.');
-  }
-  const resuming = retirement?.state === 'removing' && retirement.bindingDigest === journal.bindingDigest
-    && retirement.receiptDigest === hash(bytes) && JSON.stringify(retirement.receipt) === JSON.stringify(receipt);
-  if (retirement?.state === 'removing' && !resuming) throw new Error('Cache invalidation decision changed during retirement.');
-  try {
-    if (!resuming) validateCacheInvalidationReceipt(receipt);
-    assertCacheTransitionFileIdentities(receipt);
-  } catch (error) {
-    if (retirement) throw error;
-    assertCurrentRuntime();
-    assertObservationLease(journal);
-    receipt = publishCacheInvalidationReceipt(journal.database, obsolete, current, sourceFormat);
-    bytes = fs.readFileSync(receiptFile, 'utf8');
-    if (JSON.stringify(JSON.parse(bytes)) !== JSON.stringify(receipt)) throw new Error('Cache invalidation decision changed during requalification.');
-  }
-  assertNoCacheConsumers(obsolete);
-  assertCurrentRuntime();
-  assertObservationLease(journal);
-  if (fs.readFileSync(receiptFile, 'utf8') !== bytes) throw new Error('Conversation cache invalidation receipt changed during retirement.');
-  if (!resuming) save(journal, { conversationCacheRetirements: { ...journal.conversationCacheRetirements,
-    [obsolete]: { state: 'removing', bindingDigest: journal.bindingDigest, receiptDigest: hash(bytes), receipt, qualifiedAt: Date.now() } } });
-  for (const file of receipt.files) {
-    const actual = cacheFileIdentity(`${obsolete}${file.suffix}`);
-    if (!actual) continue;
-    if (JSON.stringify(actual) !== JSON.stringify(file.identity)) throw new Error('Obsolete conversation cache identity changed during retirement.');
-    fs.unlinkSync(`${obsolete}${file.suffix}`);
-  }
-}
 /**
  * A terminal delivery's cleanup is a set of independent obligations. Each one is
  * attempted every time and records its own blocker, so one that waits on a
@@ -1146,7 +1004,6 @@ async function cleanupHandoff(journal) {
   assertObservationLease(journal);
   const b = journal.binding;
   const obligations = [
-    ['conversation-cache', () => retireConversationCache(journal)],
     ...(!journal.helperFencedAt ? [['helper', async () => { await fenceHelper(journal); save(journal, { helperFencedAt: Date.now() }); }]] : []),
     ...(b.acceptedRelease ? [
       ['previous-app', () => removeTerminalRuntimeBundle(journal, 'previous')],
@@ -1301,7 +1158,7 @@ export function runtimeHandoffCleanupWake(journal) {
     : { obligation: blocker.obligation, reason: blocker.reason }));
   // Every process a blocker waited on has exited, so that blocker has already changed.
   if (waits.some(wait => wait.live?.length === 0)) return `due:${randomBytes(8).toString('hex')}`;
-  return hash(JSON.stringify({ helperFenced: Boolean(journal.helperFencedAt), state: journal.cleanup?.state ?? null, conversationCache: conversationCacheTransitionWake(journal), waits }));
+  return hash(JSON.stringify({ helperFenced: Boolean(journal.helperFencedAt), state: journal.cleanup?.state ?? null, waits }));
 }
 export async function cleanupRuntimeHandoff(file) {
   const raw = validateJournal(JSON.parse(fs.readFileSync(file, 'utf8')));
