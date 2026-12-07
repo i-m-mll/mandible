@@ -51,7 +51,7 @@ export async function readJsonlFileRecords<T>(filePath: string, options: ParseOp
     let bytesRead = 0;
     let completeByteLength = 0;
     let completeLineCount = 0;
-    let pending: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+    let pending: Buffer[] = [];
     let completeTail: Buffer<ArrayBufferLike> = Buffer.alloc(0);
     const updateTail = (tail: Buffer, bytes: Buffer): Buffer => {
       if (bytes.length >= 4096) return Buffer.from(bytes.subarray(bytes.length - 4096));
@@ -67,18 +67,20 @@ export async function readJsonlFileRecords<T>(filePath: string, options: ParseOp
         const chunk = rawChunk as Buffer;
         sourceHash.update(chunk);
         bytesRead += chunk.length;
-        const data = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
-        const newline = data.lastIndexOf(0x0a);
-        if (newline >= 0) {
-          const complete = data.subarray(0, newline + 1);
-          completeHash.update(complete);
-          completeByteLength += complete.length;
-          completeLineCount += countNewlines(complete);
-          completeTail = updateTail(completeTail, complete);
-          pending = Buffer.from(data.subarray(newline + 1));
-        } else {
-          pending = Buffer.from(data);
+        // Only the new chunk is searched: a line spanning many chunks is neither rescanned nor recopied.
+        const newline = chunk.lastIndexOf(0x0a);
+        if (newline < 0) {
+          pending.push(Buffer.from(chunk));
+          return;
         }
+        const complete = chunk.subarray(0, newline + 1);
+        for (const piece of [...pending, complete]) {
+          completeHash.update(piece);
+          completeByteLength += piece.length;
+          completeTail = updateTail(completeTail, piece);
+        }
+        completeLineCount += countNewlines(complete);
+        pending = newline + 1 < chunk.length ? [Buffer.from(chunk.subarray(newline + 1))] : [];
       });
       const lines = readline.createInterface({ input, crlfDelay: Infinity });
       let turn = performance.now();
@@ -101,13 +103,14 @@ export async function readJsonlFileRecords<T>(filePath: string, options: ParseOp
       throw new ConversationSourceChangedError("conversation source changed while being parsed");
     }
 
-    const trailingLine = pending.toString("utf8");
+    const trailing = Buffer.concat(pending);
+    const trailingLine = trailing.toString("utf8");
     if (trailingLine.trim()) {
       try {
         JSON.parse(trailingLine);
-        completeHash.update(pending);
-        completeByteLength += pending.length;
-        completeTail = updateTail(completeTail, pending);
+        completeHash.update(trailing);
+        completeByteLength += trailing.length;
+        completeTail = updateTail(completeTail, trailing);
       } catch {
         // The parser ignores an interrupted final row; do not seal its bytes.
       }

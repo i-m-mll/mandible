@@ -103,6 +103,17 @@ function sourceRoot(provider: ConversationSource, filePath: string): AliasRoot {
   throw new Error(`unsupported ${provider} source path outside its allowlisted provider root`);
 }
 
+/** Whether a record is only whitespace; an early ASCII byte settles it without decoding a long record. */
+function blankRecord(pieces: readonly Buffer[]): boolean {
+  for (const piece of pieces) {
+    for (const byte of piece) {
+      if (byte === 0x20 || (byte >= 0x09 && byte <= 0x0d)) continue;
+      return byte < 0x80 ? false : !Buffer.concat(pieces).toString("utf8").trim();
+    }
+  }
+  return true;
+}
+
 async function snapshotJsonl(
   filePath: string,
   expected: RecordConversationSourceInput["sourceSnapshot"] = undefined,
@@ -150,9 +161,16 @@ async function snapshotJsonl(
       ? expected.appendRanges.map(() => createHash("sha256"))
       : [];
     const records: RecordRange[] = [];
-    let carry: Buffer = Buffer.alloc(0);
-    let carryOffset = 0;
+    // The pieces of the record in progress, which starts at `recordStart`; only new chunks are searched for its end.
+    let carry: Buffer[] = [];
+    let recordStart = 0;
     let total = 0;
+    const pushRecord = (pieces: Buffer[], length: number) => {
+      if (blankRecord(pieces)) return;
+      const hash = createHash("sha256");
+      for (const piece of pieces) hash.update(piece);
+      records.push({ ordinal: records.length, offset: recordStart, length, hash: hash.digest("hex") });
+    };
 
     if (size > 0) {
       const stream = expected
@@ -172,35 +190,18 @@ async function snapshotJsonl(
             }
           }
         }
-        const data = carry.length === 0 ? chunk : Buffer.concat([carry, chunk]);
         let start = 0;
-        for (;;) {
-          const newline = data.indexOf(0x0a, start);
-          if (newline < 0) break;
-          const record = data.subarray(start, newline);
-          if (record.toString("utf8").trim()) {
-            records.push({
-              ordinal: records.length,
-              offset: carryOffset + start,
-              length: record.length,
-              hash: createHash("sha256").update(record).digest("hex"),
-            });
-          }
+        for (let newline = chunk.indexOf(0x0a); newline >= 0; newline = chunk.indexOf(0x0a, start)) {
+          pushRecord([...carry, chunk.subarray(start, newline)], total + newline - recordStart);
+          carry = [];
           start = newline + 1;
+          recordStart = total + start;
         }
+        if (start < chunk.length) carry.push(chunk.subarray(start));
         total += chunk.length;
-        carry = data.subarray(start);
-        carryOffset = total - carry.length;
       }
     }
-    if (carry.toString("utf8").trim()) {
-      records.push({
-        ordinal: records.length,
-        offset: carryOffset,
-        length: carry.length,
-        hash: createHash("sha256").update(carry).digest("hex"),
-      });
-    }
+    pushRecord(carry, total - recordStart);
 
     const after = await handle.stat({ bigint: true });
     const afterSize = Number(after.size);

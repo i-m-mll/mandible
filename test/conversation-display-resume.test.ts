@@ -141,3 +141,14 @@ it('gives a window holding only a call the outcome and targets of its later resu
     } finally { built.close(); }
   }
 });
+
+it('publishes a record longer than a read chunk at its byte range, in one pass and appended', async () => {
+  const long = `README.md ${'x'.repeat(200_000)}`;
+  const rows = CLAUDE_ROWS.map(row => (row as { uuid?: string }).uuid === 'u2'
+    ? { ...row, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tool-1', content: long }] } } : row);
+  const fixture = { ...FIXTURES[0], rows };
+  const reference = await facts(fixture, [rows.length]);
+  expect(reference.hydrated).toEqual(reference.blocks.map(block => expectedHydration(block, reference.intents)));
+  expect(reference.hydrated.some(block => block.content.includes(long))).toBe(true);
+  expect(await facts(fixture, [5, rows.length])).toEqual(reference);
+});
