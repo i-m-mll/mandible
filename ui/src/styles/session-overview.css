@@ -49,6 +49,12 @@
   gap: 20px;
 }
 
+.session-overview__tabs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
 .session-overview__path {
   font-family: var(--font-mono, monospace);
   font-size: 12px;

@@ -73,18 +73,18 @@ button.session-list__link:hover .session-list__name {
 .session-list__summary {
   flex: 1;
   color: var(--text-muted);
-  font-size: calc(12px + var(--chrome-text-increment, 0px));
+  font-size: calc(var(--text-sm) + var(--chrome-text-increment, 0px));
 }
 
 .session-list__fact {
   color: var(--text-secondary);
-  font-size: calc(12px + var(--chrome-text-increment, 0px));
+  font-size: calc(var(--text-sm) + var(--chrome-text-increment, 0px));
   white-space: nowrap;
 }
 
 .session-list__meta {
   color: var(--text-muted);
-  font-size: calc(12px + var(--chrome-text-increment, 0px));
+  font-size: calc(var(--text-sm) + var(--chrome-text-increment, 0px));
   font-variant-numeric: tabular-nums;
 }
 
@@ -92,7 +92,7 @@ button.session-list__link:hover .session-list__name {
   flex: none;
   min-width: 1.5ch;
   color: var(--text-muted);
-  font-size: calc(12px + var(--chrome-text-increment, 0px));
+  font-size: calc(var(--text-sm) + var(--chrome-text-increment, 0px));
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -106,7 +106,7 @@ button.session-list__link:hover .session-list__name {
 .session-overview-list__outcome {
   padding-inline-start: calc(1.5ch + 6px);
   color: var(--text-muted);
-  font-size: calc(12px + var(--chrome-text-increment, 0px));
+  font-size: calc(var(--text-sm) + var(--chrome-text-increment, 0px));
 }
 
 .session-overview-list__outcome.rendered-markdown > :is(p, ul, ol) { margin: 0; }

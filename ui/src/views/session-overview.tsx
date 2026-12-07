@@ -1,5 +1,5 @@
 import { FrameHeaderPortal, useFrameHeaderHost } from '../components/shared/FrameHeader';
-import { DetailPaneReadingColumn, DetailPaneRow, metadataItems } from '../components/shared/DetailPaneShell';
+import { DetailPaneReadingColumn, DetailPaneRow } from '../components/shared/DetailPaneShell';
 import { formatSessionExecution } from "../../../src/session-execution-format";
 // Session Overview: one page per agent session, for every provider. The page
 // is keyed on any session alias (a provider session id, a Claude subagent id,
@@ -156,6 +156,8 @@ const NO_SESSION_COMMANDS: readonly RegistryCommand[] = [];
 /** The session's metadata for its header's ellipsis. */
 function sessionMetadata(session: SessionSummary, agentBinding: string | null): { label: string; value: ReactNode }[] {
   return [
+    ...(session.provider ? [{ label: 'Provider', value: session.provider }] : []),
+    { label: 'Branch', value: overviewBranch(session.branch) },
     { label: 'Execution', value: <ExecutionObservation session={session} /> },
     { label: 'Cwd', value: <span className="session-overview__path">{session.cwd ?? '—'}</span> },
     { label: 'Started', value: formatTimestamp(session.started_at) },
@@ -176,7 +178,7 @@ function OverviewPageTabs({ load, shownTab }: { load: SessionOverviewLoad; shown
   const requested = tabs.find(tab => tab.id === shownTab && !tab.empty);
   const shown = requested ?? tabs.find(tab => !tab.empty) ?? null;
   return (
-    <>
+    <div className="session-overview__tabs">
       <TabLine ariaLabel="Session overview" tabs={tabs} active={shown?.id ?? null} edge="bottom" idPrefix="session-overview"
         onActivate={(id) => {
           if (currentRoute().tab !== 'overview') return;
@@ -188,21 +190,23 @@ function OverviewPageTabs({ load, shownTab }: { load: SessionOverviewLoad; shown
           {tab.content}
         </div>
       ))}
-    </>
+    </div>
   );
 }
 
 export function SessionOverviewView({ initialSessionId, shownTab = null, agentBinding }: SessionOverviewViewProps): JSX.Element {
   const routeRef = initialSessionId ?? agentBinding;
   const [selection, setSelection] = useState({ routeRef, value: routeRef });
-  const selectedRef = selection.routeRef === routeRef ? selection.value : routeRef;
+  // A route without a session (the rail's link) returns to the session last shown.
+  const keeps = (current: { routeRef: string | null }) => current.routeRef === routeRef || routeRef === null;
+  const selectedRef = keeps(selection) ? selection.value : routeRef;
   const setSelectedRef = (value: string | null) => setSelection({ routeRef, value });
   const load = useSessionOverview(selectedRef);
   const { state, refreshError } = load;
   const [pickerError, setPickerError] = useState<string | null>(null);
 
   useEffect(() => {
-    setSelection((current) => current.routeRef === routeRef ? current : { routeRef, value: routeRef });
+    setSelection((current) => keeps(current) ? current : { routeRef, value: routeRef });
   }, [routeRef]);
 
   const resolvedSessionId = state.kind === 'resolved' ? state.overview.session.id : null;
@@ -281,9 +285,7 @@ export function SessionOverviewView({ initialSessionId, shownTab = null, agentBi
       ) : (
         <div className="session-overview__body">
           {state.kind === 'resolved' ? (
-            <DetailPaneReadingColumn metadata={metadataItems(
-              state.overview.session.provider, overviewBranch(state.overview.session.branch), formatSessionExecution(state.overview.session.execution),
-            )}>
+            <DetailPaneReadingColumn>
               <OverviewPageTabs load={load} shownTab={shownTab} />
             </DetailPaneReadingColumn>
           ) : null}

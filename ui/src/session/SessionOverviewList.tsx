@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
 import { entityHref } from '../../../src/app-routes';
@@ -96,27 +96,15 @@ function annotationThreads(item: OverviewItem, review: OverviewReview, open: boo
   }));
 }
 
-/** Threads clipped to `span`, in its coordinates. */
-function threadsWithin(threads: readonly DocumentCommentThread[], span?: MarkdownSourceRange): DocumentCommentThread[] {
-  return threads.flatMap(thread => {
-    if (!thread.range) return [];
-    if (!span) return [thread];
-    const start = Math.max(thread.range.start, span.start) - span.start;
-    const end = Math.min(thread.range.end, span.end) - span.start;
-    return end > start ? [{ ...thread, range: { start, end } }] : [];
-  });
-}
-
 const marks = (threads: readonly DocumentCommentThread[]): MarkdownRangeDecoration[] => threads.flatMap(thread => thread.range && !thread.resolved
   ? [{ ...thread.range, id: thread.id, className: 'review-range' }] : []);
 
 /** A selection the user can comment on: a quote of the reviewed text, while the item is open. */
 function commentSelection(item: OverviewItem, review: OverviewReview, text: string, selected: MarkdownSelection | null,
-  span: MarkdownSourceRange | undefined, clear: () => void): DocumentCommentSelection | null {
+  clear: () => void): DocumentCommentSelection | null {
   if (!selected?.quote || text.slice(selected.start, selected.end) !== selected.quote) return null;
-  const offset = span?.start ?? 0;
   return {
-    range: { start: selected.start - offset, end: selected.end - offset },
+    range: { start: selected.start, end: selected.end },
     onComment: item.state.status === 'open' ? body => review.act(() => annotateOverviewItem(review.sessionRef, item.ordinal, {
       round_id: item.round_id,
       mutation: { operation: 'set', kind: 'comment', start_offset: selected.start, end_offset: selected.end, quote: selected.quote, body },
@@ -124,13 +112,11 @@ function commentSelection(item: OverviewItem, review: OverviewReview, text: stri
   };
 }
 
-/** One answer field of an item, in its own comment surface as a request narrative's questions are. */
-function OverviewItemField({ item, directive, text, threads, review }: {
+/** An answer field of an item, drawn by the briefing directive controls; its text is part of the item's comment surface. */
+function OverviewItemField({ item, directive, text, threads, review, documentRef, onSelect }: {
   item: OverviewItem; directive: BriefingDirective; text: string; threads: readonly DocumentCommentThread[]; review: OverviewReview;
+  documentRef: Ref<MarkdownDocumentHandle>; onSelect(selection: MarkdownSelection): void;
 }): JSX.Element {
-  const document = useRef<MarkdownDocumentHandle>(null);
-  const [selected, setSelected] = useState<MarkdownSelection | null>(null);
-  const span = { start: directive.body_start_offset, end: directive.body_end_offset };
   const answer = item.review.answers.find(entry => entry.key === directive.key) ?? null;
   const open = item.state.status === 'open';
   const write = (value: BriefingResponseValue | null) => {
@@ -142,24 +128,20 @@ function OverviewItemField({ item, directive, text, threads, review }: {
   };
   const textField = directive.type === 'short_text' || directive.type === 'long_text';
   return (
-    <DocumentCommentSurface controller={review.comments} threads={threadsWithin(threads, span)} drawer={false} documentRef={document}
-      selection={commentSelection(item, review, text, selected, span, () => setSelected(null))}
-      navigationKey={`overview.${item.id}.${span.start}`}>
-      <BriefingDirectiveControls
-        item={{ id: `${item.review.binding_id}:${directive.key}`, directive, revision: {
-          response_type: directive.type, required: directive.required, options: directive.options, variants: directive.variants,
-        } }}
-        source={text} current={answer?.value ?? null} canInteract={open && !review.busy} decorations={marks(threads)}
-        onDirectiveValue={textField ? undefined : (_id, value) => write(value)}
-        onTextBlur={textField ? (_id, value) => write(value) : undefined}
-        onSelect={setSelected} onDecorationClick={review.comments.select} documentRef={document} />
-    </DocumentCommentSurface>
+    <BriefingDirectiveControls
+      item={{ id: `${item.review.binding_id}:${directive.key}`, directive, revision: {
+        response_type: directive.type, required: directive.required, options: directive.options, variants: directive.variants,
+      } }}
+      source={text} current={answer?.value ?? null} canInteract={open && !review.busy} decorations={marks(threads)}
+      onDirectiveValue={textField ? undefined : (_id, value) => write(value)}
+      onTextBlur={textField ? (_id, value) => write(value) : undefined}
+      onSelect={onSelect} onDecorationClick={review.comments.select} documentRef={documentRef} />
   );
 }
 
 /**
- * An item's reviewed text (its title as a heading, then its body), annotatable, with its answer fields drawn by the
- * briefing directive controls.
+ * An item's reviewed text (its title as a heading, then its body) in one comment surface, as a briefing's document is,
+ * with its answer fields drawn by the briefing directive controls.
  */
 function OverviewItemBody({ item, review }: { item: OverviewItem; review: OverviewReview }): JSX.Element {
   const text = overviewItemReviewText(item);
@@ -180,24 +162,49 @@ function OverviewItemBody({ item, review }: { item: OverviewItem; review: Overvi
     return new Map([['spec-item', render]]);
   }, []);
   const document = useRef<MarkdownDocumentHandle>(null);
+  const fields = useRef(new Map<number, MarkdownDocumentHandle>());
+  const fieldRefs = useRef(new Map<number, (view: MarkdownDocumentHandle | null) => void>());
+  const fieldRef = (start: number) => {
+    let callback = fieldRefs.current.get(start);
+    if (!callback) {
+      callback = view => { if (view) fields.current.set(start, view); else fields.current.delete(start); };
+      fieldRefs.current.set(start, callback);
+    }
+    return callback;
+  };
+  const field = (range: MarkdownSourceRange) => {
+    const directive = item.directives.find(entry => range.start >= entry.body_start_offset && range.end <= entry.body_end_offset);
+    const view = directive && fields.current.get(directive.start_offset);
+    return view && directive ? { view, start: directive.body_start_offset } : null;
+  };
   const [selected, setSelected] = useState<MarkdownSelection | null>(null);
-  const threads = annotationThreads(item, review, item.state.status === 'open');
-  const outside = threadsWithin(threads).filter(thread => !item.directives.some(directive =>
+  const threads = annotationThreads(item, review, item.state.status === 'open').filter(thread => thread.range);
+  const outside = threads.filter(thread => !item.directives.some(directive =>
     thread.range!.start >= directive.body_start_offset && thread.range!.end <= directive.body_end_offset));
   return (
     <div className="session-overview-list__body">
-      <DocumentCommentSurface controller={review.comments} threads={outside} drawer={false} documentRef={document}
-        selection={commentSelection(item, review, text, selected, undefined, () => setSelected(null))}
-        navigationKey={`overview.${item.id}`}>
+      <DocumentCommentSurface controller={review.comments} threads={threads} drawer={false} documentRef={document}
+        selection={commentSelection(item, review, text, selected, () => setSelected(null))}
+        navigationKey={`overview.${item.id}`}
+        position={range => {
+          const target = field(range);
+          return target ? target.view.bounds({ start: range.start - target.start, end: range.end - target.start }) : null;
+        }}
+        onNavigate={range => {
+          const target = field(range);
+          if (target) target.view.reveal({ start: range.start - target.start, end: range.end - target.start });
+          else document.current?.reveal(range);
+        }}>
         <MarkdownDocument value={text} readOnly ariaLabel={item.title} directives={allowlist} previewPolicy={BRIEFING_MARKDOWN_PREVIEW}
           documentRef={document} decorations={marks(outside)} onDecorationClick={review.comments.select} onSelectionChange={setSelected} />
+        {[...hosts].map(([element, start]) => {
+          const directive = directives.get(start);
+          return directive ? createPortal(
+            <OverviewItemField item={item} directive={directive} text={text} threads={threads} review={review}
+              documentRef={fieldRef(start)} onSelect={setSelected} />, element,
+          ) : null;
+        })}
       </DocumentCommentSurface>
-      {[...hosts].map(([element, start]) => {
-        const directive = directives.get(start);
-        return directive ? createPortal(
-          <OverviewItemField item={item} directive={directive} text={text} threads={threads} review={review} />, element,
-        ) : null;
-      })}
     </div>
   );
 }
@@ -219,7 +226,7 @@ function ItemRow({ item, expanded, onToggle, review }: {
   const content = (
     <>
       <span className="session-overview-list__ordinal">{item.ordinal}</span>
-      <FadeText className="session-list__name">{item.title}</FadeText>
+      {expanded ? <span className="sr-only">{item.title}</span> : <FadeText className="session-list__name">{item.title}</FadeText>}
       <DisclosureChevronIcon expanded={expanded} />
     </>
   );

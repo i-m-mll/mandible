@@ -183,6 +183,19 @@ it('answers an open ask item\'s field against its current round, and sends what 
   await waitFor(() => expect(submitOverviewReview).toHaveBeenCalledWith('root', [{ round_id: 'round-2', members: ['comment-1'] }]));
 });
 
+it('retracts a field\'s answer when its selected choice is clicked again', async () => {
+  const body = ':::spec-item{key="way" type="single_choice" required="true"}\nPick one.\n::option[Left]{key="left"}\n::option[Right]{key="right"}\n:::\n';
+  const ask = { ...item(1, 'ask', body), round_id: 'round-1', directives: [] as OverviewItem['directives'] };
+  ask.directives = overviewItemDirectives(ask);
+  ask.review = { ...ask.review, answers: [{ key: 'way', response_event_id: 'answer-1', value: { option_key: 'right' }, sent: false }] };
+  render(<SessionOverviewList overview={{ ...overview('root'), items: [ask] }} />);
+  fireEvent.click(screen.getByRole('button', { name: /Item 1/ }));
+  const choices = await screen.findAllByRole('radio');
+  fireEvent.click(choices[1]);
+  await waitFor(() => expect(answerOverviewItem).toHaveBeenCalledWith('root', 1, { round_id: 'round-1', key: 'way',
+    mutation: { operation: 'retract', expected_response_event_id: 'answer-1' } }));
+});
+
 it('draws a closed item\'s answer fields read-only', async () => {
   const body = ':::spec-item{key="go" type="verdict" required="true"}\nGo?\n:::\n';
   const ask = { ...item(1, 'ask', body, true), directives: [] as OverviewItem['directives'] };

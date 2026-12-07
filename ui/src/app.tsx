@@ -1743,15 +1743,15 @@ function App(): JSX.Element {
   }, [navigate]);
 
   // Issue 037fa85 — first conditional nav item: the Session Overview shortcut
-  // appears when a page-local agent_session binding was delivered at boot.
-  // The view itself stays reachable for any session via /overview links.
+  // appears when a page-local agent_session binding was delivered, or once the
+  // view has been opened in this tab (it is otherwise reached only by links).
   const sessionOverviewNavItem: NavItem = {
     tab: 'overview',
     label: 'Session',
     title: VIEW_TITLES.overview,
     icon: 'sessionOverview',
   };
-  const showSessionOverviewNav = agentPageBinding !== null;
+  const showSessionOverviewNav = agentPageBinding !== null || visitedTabs.has('overview');
 
   const primaryNavItems: NavItem[] = [
     ...(showSessionOverviewNav ? [sessionOverviewNavItem] : []),
