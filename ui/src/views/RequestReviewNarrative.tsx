@@ -119,7 +119,8 @@ export function RequestReviewNarrative({ id, review, briefingGroups, onFile }: {
         const entry = loaded.get(reference.index);
         const hunk = matched.get(reference);
         return createPortal(panel(`change:${reference.start}`, reference.index,
-          entry && hunk && change(entry, reference.index, hunk)), element);
+          entry && hunk ? change(entry, reference.index, hunk)
+            : loaded.has(reference.index) && <UnresolvedQuote quote={reference.quote} />), element);
       }
       if (embed?.kind === 'question') {
         return createPortal(<NarrativeQuestion question={embed.question} review={review} source={source} binding={binding} />, element);
@@ -140,6 +141,13 @@ export function RequestReviewNarrative({ id, review, briefingGroups, onFile }: {
       renderTextFile={(_file, pair, index, view) => <RequestReviewTextFile review={review} pair={pair} index={remainingFiles[index].index} view={view} />}
       ariaLabel="Other request changes" />}
   </div>;
+}
+
+function UnresolvedQuote({ quote }: { quote: string }) {
+  return <figure className="request-review__unresolved-quote">
+    <figcaption>This quote no longer matches the proposed text.</figcaption>
+    <pre>{quote}</pre>
+  </figure>;
 }
 
 function NarrativeQuestion({ question, review, source, binding }: {

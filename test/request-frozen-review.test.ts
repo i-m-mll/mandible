@@ -15,7 +15,8 @@ import { verifyMergeCommitSignature } from "../src/request-signature-verificatio
 import { changeEditRef } from "../src/feedback/change-edit-git.js";
 import { narrativeHunks, requestNarrativeChanges, resolveNarrativeChange } from "../src/feedback/request-narrative.js";
 import { readGitFilePair } from "../src/git-change-review.js";
-import { readRequestReview } from "../src/feedback/request-review.js";
+import { requestSnapshotDigest } from "../src/request-snapshot.js";
+import { readRequestReview, readRequestReviewSource } from "../src/feedback/request-review.js";
 import { frozenOperatorBaseline } from "../src/feedback/request-drafts.js";
 import { reviewSubmissionAnnotations, reviewSubmissionTargets, submittedChangeEdit } from "../src/feedback/review-store.js";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
@@ -166,6 +167,13 @@ it("freezes and lands the reviewed merge with a single signature and exact revie
       .all(freezeEvent.review_submission_id!)).toEqual([{ response_event_id: firstAnswer }]);
     let reviewed = await readRequestReview(db, frozen, actor.user_id);
     expect(reviewed.drafts).toEqual([]);
+    const carried = requestNarrativeChanges(reviewed.narrative!, reviewed.narrative_report!.files)[0]!;
+    const frozenPair = await readGitFilePair(repo, reviewed.narrative_report!.comparison, reviewed.narrative_report!.files[carried.index]!);
+    if (!frozenPair.ok || frozenPair.file.kind !== "text") throw new Error("Frozen narrative file pair is unavailable");
+    const shown = resolveNarrativeChange(frozenPair.file.after.contents, carried.quote,
+      narrativeHunks(frozenPair.file.before.contents, frozenPair.file.after.contents)!);
+    expect(shown.kind === "hunks" && frozenPair.file.after.contents.slice(shown.section.after.start, shown.section.after.end)).toBe("Operator change.\n");
+
     expect(reviewed.versions.map(version => version.head)).toEqual([requester, frozen.merge_candidate_pin_sha]);
     let effective = frozen.merge_effective_head_sha!;
     const ref = changeEditRef(request.id, effective);
@@ -228,6 +236,8 @@ it("freezes and lands the reviewed merge with a single signature and exact revie
     expect(git(repo, ["show", `${returnedEdit.ref}:docs/notes.md`])).toBe(editedText.replace("Operator change.", "Operator returned change.").trimEnd());
     frozen = await supersede(2, editedText.replace("Operator change.", "Operator returned change."));
     const priorHead = frozen.merge_effective_head_sha;
+    const priorNarrative = frozen.narrative!;
+    expect(priorNarrative).toContain("Operator returned change.");
     const priorProof = { proof_digest: queue.reviewApprovalProof(frozen), round_id: (await reviewInput(request.id)).round_id,
       annotation_event_ids: [] };
     const finalText = returnText.replace("returned change.", "returned wording.");
@@ -241,6 +251,9 @@ it("freezes and lands the reviewed merge with a single signature and exact revie
     await expect(queue.approveAsOperator(request.id, caller, revision, priorProof)).rejects.toMatchObject({ code: "lifecycle_conflict" });
     reviewed = await readRequestReview(db, frozen, actor.user_id);
     effective = frozen.merge_effective_head_sha!;
+    expect(requestNarrativeChanges(frozen.narrative!, frozen.change_report!.files)[0]?.quote).toBe("Operator returned wording.");
+    expect(await readRequestReviewSource(db, null, { kind: "request_narrative", request_id: request.id,
+      sha256: requestSnapshotDigest(priorNarrative) })).toBe(priorNarrative);
     expect(effective).not.toBe(priorHead);
     expect(git(repo, ["show", `${effective}:docs/notes.md`])).toBe(editedText.replace("Operator change.", "Operator returned wording.").trimEnd());
     expect(git(repo, ["rev-list", "--parents", "-n", "1", effective])).toBe(`${effective} ${requester}`);

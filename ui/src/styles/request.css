@@ -1257,3 +1257,22 @@
 .request-review__narrative-change {
   margin-block: var(--space-2);
 }
+
+.request-review__unresolved-quote {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.request-review__unresolved-quote figcaption {
+  color: var(--text-muted);
+  margin-bottom: var(--space-1);
+}
+
+.request-review__unresolved-quote pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+}

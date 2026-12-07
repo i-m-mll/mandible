@@ -2,8 +2,10 @@ import { diffLines } from "diff";
 import { leadingMarkdownFrontmatter } from "../markdown-frontmatter.js";
 import { remarkDirectives } from "../presentation/remark-directives.js";
 import type { DiffFilePair, GitChangeFile } from "../contracts.js";
+import { carryReviewRanges } from "./review-ranges.js";
 
-export type NarrativeReference = { start: number; end: number; path: string; quote: string; index: number };
+/** A `:::change` directive: its span in the narrative, its file, and its quote, which starts at `quoteStart`. */
+export type NarrativeReference = { start: number; end: number; path: string; quote: string; quoteStart: number; index: number };
 
 export function requestNarrativeChanges(source: string, files: readonly Pick<GitChangeFile, "old_path" | "new_path">[]): NarrativeReference[] {
   const start = leadingMarkdownFrontmatter(source)?.end ?? 0;
@@ -26,7 +28,7 @@ export function requestNarrativeChanges(source: string, files: readonly Pick<Git
     if (!opening) return [];
     const closer = new RegExp(`(?:\\r\\n|\\r|\\n)${opening[1]}$`).exec(raw);
     if (!closer) return [];
-    return [{ start: from, end: to, path, index, quote: raw.slice(opening[0].length, closer.index) }];
+    return [{ start: from, end: to, path, index, quote: raw.slice(opening[0].length, closer.index), quoteStart: from + opening[0].length }];
   });
 }
 
@@ -76,6 +78,33 @@ export function resolveNarrativeChange(source: string, quote: string, hunks: rea
   return { kind: "hunks", hunks: matches, section: {
     before: { start: first.before.start, end: last.before.end }, after: { start: first.after.start, end: last.after.end },
   } };
+}
+
+/**
+ * The narrative with each `:::change` quote carried, as a span of its file's proposed text, through an edit of that
+ * text. `edit` gives a referenced path's proposed text before and after the edit, or null when it is unavailable.
+ * A quote that does not occur exactly once before the edit, or whose span the edit removes, keeps its wording.
+ */
+export function carryNarrativeQuotes(source: string, files: readonly Pick<GitChangeFile, "old_path" | "new_path">[],
+  edit: (path: string) => { before: string; after: string } | null): string {
+  const carriers = new Map<string, { before: string; carry: ReturnType<typeof carryReviewRanges> } | null>();
+  const carrier = (path: string) => {
+    if (!carriers.has(path)) {
+      const texts = edit(path);
+      carriers.set(path, texts && texts.before !== texts.after ? { before: texts.before, carry: carryReviewRanges(texts.before, texts.after) } : null);
+    }
+    return carriers.get(path)!;
+  };
+  let carried = source;
+  for (const { path, quote, quoteStart } of requestNarrativeChanges(source, files).reverse()) {
+    const file = carrier(path);
+    const start = file && quote ? file.before.indexOf(quote) : -1;
+    if (!file || start === -1 || file.before.indexOf(quote, start + 1) !== -1) continue;
+    const range = file.carry({ start_offset: start, end_offset: start + quote.length, quote });
+    if (range.status === "detached") continue;
+    carried = carried.slice(0, quoteStart) + range.quote + carried.slice(quoteStart + quote.length);
+  }
+  return carried;
 }
 
 /** The `:::change` directives of a narrative that show no change, each named by its line and path. */
