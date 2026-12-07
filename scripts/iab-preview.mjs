@@ -1334,7 +1334,7 @@ function previewIsolationEnv(previewRoot, sourceDb) {
     // paths were missed, so a preview opened the live conversations index
     // read-write and rotated the live daemon's log file.
     MANDIBLE_CONVERSATION_STRUCTURE_DB: path.join(conversationsDir, "structure.db"),
-    MANDIBLE_CONVERSATION_CACHE_DB: path.join(conversationsDir, "search-cache.db"),
+    MANDIBLE_CONVERSATION_CACHE_DIR: conversationsDir,
     MANDIBLE_STDERR_LOG_PATH: path.join(previewRoot, "stderr.log"),
     MANDIBLE_STDOUT_LOG_PATH: path.join(previewRoot, "stdout.log"),
     // Found by watching a real preview's own log: it materialized 38 CLI files

@@ -155,7 +155,6 @@ import {
   type ConversationSidebarFilters,
 } from '../query/conversationKeys';
 import { markSidebarListsStale, startSidebarRefresh } from '../query/conversationSidebarRefresh';
-import { FullTextSearchError, type SearchSnapshot } from '../query/fullTextSearch';
 import { queryClient as appQueryClient } from '../query/client';
 import { useSidebarOrderPreference } from '../hooks/useSidebarOrderPreference';
 import type { SidebarDragSource, SidebarReorderBinding } from '../components/shared/sidebar-order';
@@ -673,7 +672,6 @@ type SidebarPageRequest = {
   sort: ConversationSidebarSort;
   cursor: string | null;
   filters: ConversationSidebarFilters;
-  snapshot?: SearchSnapshot;
 };
 
 function sidebarPageKey(request: SidebarPageRequest) {
@@ -3007,15 +3005,10 @@ export function ConversationsView({
     [registerInitialSidebarLoad, sidebarFilters, chatOrder.groupSorts],
   );
   const sidebarLive = viewActive;
-  const cachedSnapshot = queryClient.getQueryData<import('../api').ConversationSidebarResponse>(sidebarQueryKey)?.snapshot_id;
-  const terminalRead = queryClient.getQueryState(sidebarQueryKey)?.error instanceof FullTextSearchError
-    || continuationRequests.some((request) => JSON.stringify(request.filters) === sidebarFiltersJson
-      && request.snapshot?.snapshot_id === cachedSnapshot
-      && queryClient.getQueryState(sidebarPageKey(request))?.error instanceof FullTextSearchError);
   const sidebarQuery = useQuery({
     queryKey: sidebarQueryKey,
     queryFn: fetchSidebarInitial,
-    enabled: sidebarLive && !terminalRead,
+    enabled: sidebarLive,
     staleTime: ROUTE_DATA_FRESH_MS,
     retry: false,
     retryOnMount: false,
@@ -3034,9 +3027,8 @@ export function ConversationsView({
     }
   }), [queryClient]);
   useEffect(() => {
-    if (!sidebarLive || terminalRead) return undefined;
-    const keys = continuationRequests.filter((request) => JSON.stringify(request.filters) === sidebarFiltersJson
-      && request.snapshot?.snapshot_id === cachedSnapshot).map((request) => {
+    if (!sidebarLive) return undefined;
+    const keys = continuationRequests.filter((request) => JSON.stringify(request.filters) === sidebarFiltersJson).map((request) => {
       const queryKey = sidebarPageKey(request);
       void queryClient.fetchQuery({
         queryKey,
@@ -3045,7 +3037,6 @@ export function ConversationsView({
           group_key: request.group,
           group_sorts: { [request.group]: request.sort },
           cursor: request.cursor ?? undefined,
-          snapshot: request.snapshot,
           signal,
         }),
         staleTime: ROUTE_DATA_FRESH_MS,
@@ -3056,7 +3047,7 @@ export function ConversationsView({
     return () => {
       for (const queryKey of keys) void queryClient.cancelQueries({ queryKey, exact: true });
     };
-  }, [continuationRequests, queryClient, sidebarLive, sidebarFiltersJson, terminalRead, cachedSnapshot]);
+  }, [continuationRequests, queryClient, sidebarLive, sidebarFiltersJson]);
   const completedSidebar = useRef<{
     data: import('../api').ConversationSidebarResponse;
     filters: ConversationSidebarFilters;
@@ -3066,13 +3057,7 @@ export function ConversationsView({
     data: sidebarQuery.data, filters: sidebarFilters, filtersJson: sidebarFiltersJson,
   };
   const completed = completedSidebar.current;
-  const snapshot = completed?.data.search_id && completed.data.snapshot_id
-    ? { search_id: completed.data.search_id, snapshot_id: completed.data.snapshot_id }
-    : undefined;
-  const matchingRequests = continuationRequests.filter((request) => (
-    JSON.stringify(request.filters) === completed?.filtersJson
-    && request.snapshot?.snapshot_id === snapshot?.snapshot_id
-  ));
+  const matchingRequests = continuationRequests.filter((request) => JSON.stringify(request.filters) === completed?.filtersJson);
   const continuationPages = matchingRequests.flatMap((request) => {
     const data = queryClient.getQueryData<import('../api').ConversationSidebarResponse>(sidebarPageKey(request));
     return data ? [{ group: request.group, sort: request.sort, cursor: request.cursor, data }] : [];
@@ -3088,11 +3073,11 @@ export function ConversationsView({
   );
   const sidebarLoaded = completed !== null;
   const loading = sidebarQuery.isFetching;
+  const indexCoverage = searchMode === 'full' && search.trim() ? sidebarQuery.data?.coverage : undefined;
   const pageError = matchingRequests.map((request) => queryClient.getQueryState(
     sidebarPageKey(request),
   )?.error).find(Boolean);
   const searchError = sidebarQuery.error ?? pageError;
-  const terminalSearch = searchError instanceof FullTextSearchError ? searchError : null;
   const showingPriorResults = Boolean(completed && (
     completed.filtersJson !== sidebarFiltersJson || loading || searchError
   ));
@@ -3104,9 +3089,9 @@ export function ConversationsView({
   ))), [continuationCacheRevision, continuationRequests, queryClient]);
 
   useEffect(() => {
-    if (!searchError || terminalSearch) return;
+    if (!searchError) return;
     setSidebarToast({ message: 'Chats could not be refreshed.', type: 'error' });
-  }, [searchError, terminalSearch]);
+  }, [searchError]);
 
   const fetchConversationGroups = useCallback(async () => {
     const filters = sidebarRequestParams(sidebarGroupLimit) as ConversationSidebarFilters;
@@ -3298,12 +3283,12 @@ export function ConversationsView({
     const filters = sidebarRequestParams(sidebarGroupLimit) as ConversationSidebarFilters;
     setContinuationRequests((current) => current.some((request) => request.group === group.key && request.sort === sort && request.cursor === cursor)
       ? current
-      : [...current, { group: group.key, sort, cursor, filters, snapshot }]);
-  }, [serverSortOf, sidebarGroupLimit, sidebarRequestParams, snapshot?.snapshot_id]);
+      : [...current, { group: group.key, sort, cursor, filters }]);
+  }, [serverSortOf, sidebarGroupLimit, sidebarRequestParams]);
 
   const sidebarPaging = useCallback((section: SidebarItemSection<ChatRow>): SidebarSectionPaging | undefined => {
     const group = serverGroupOf.get(section.key);
-    if (!group || terminalSearch) return undefined;
+    if (!group) return undefined;
     const loaded = new Set(group.conversations.map((conversation) => conversation.id));
     const loadedElsewhere = section.rows.filter((row) => !loaded.has(row.id)).length;
     return {
@@ -3311,13 +3296,12 @@ export function ConversationsView({
       loading: resultsForOtherFilters || loadingMoreKeys.has(group.key) || group.sort !== serverSortOf(group),
       onShowMore: () => requestPage(group),
     };
-  }, [loadingMoreKeys, requestPage, resultsForOtherFilters, serverGroupOf, serverSortOf, terminalSearch]);
+  }, [loadingMoreKeys, requestPage, resultsForOtherFilters, serverGroupOf, serverSortOf]);
 
   useEffect(() => {
     if (!sidebarQuery.data || loading || searchError) return;
     setContinuationRequests((current) => {
-      let next = current.filter((request) => JSON.stringify(request.filters) === sidebarFiltersJson
-        && request.snapshot?.snapshot_id === snapshot?.snapshot_id);
+      let next = current.filter((request) => JSON.stringify(request.filters) === sidebarFiltersJson);
       if (next.length === current.length) next = current;
       const ask = (request: SidebarPageRequest) => {
         if (next.some((asked) => asked.group === request.group && asked.sort === request.sort && asked.cursor === request.cursor)) return;
@@ -3328,12 +3312,12 @@ export function ConversationsView({
         const sort = serverSortOf(group);
         if (sort === undefined) continue;
         if (group.sort !== sort) {
-          ask({ group: group.key, sort, cursor: null, filters: sidebarFilters, snapshot });
+          ask({ group: group.key, sort, cursor: null, filters: sidebarFilters });
           continue;
         }
         if (!group.next_cursor) continue;
         if (group.conversations.length >= (loadTargets.current.get(group.key) ?? 0)) continue;
-        ask({ group: group.key, sort, cursor: group.next_cursor, filters: sidebarFilters, snapshot });
+        ask({ group: group.key, sort, cursor: group.next_cursor, filters: sidebarFilters });
       }
       return next;
     });
@@ -3658,16 +3642,14 @@ export function ConversationsView({
               ),
             } : undefined}
           />
-          {terminalSearch ? (
+          {indexCoverage && indexCoverage.unindexed > 0 ? (
             <DetailPaneNotice
               severity="warning"
               density="compact"
-              title={terminalSearch.result.state === 'incomplete' ? 'Search incomplete' : 'Search needs refresh'}
-              actions={<button type="button" className="btn btn--ghost btn--sm" onClick={() => {
-                void sidebarQuery.refetch();
-              }}>{terminalSearch.result.state === 'incomplete' ? 'Retry search' : 'Refresh search'}</button>}
+              title="Search index incomplete"
+              testId="chat-search-coverage-notice"
             >
-              {terminalSearch.message}{completed ? ' Showing previous results.' : ''}
+              {`${indexCoverage.unindexed} of ${indexCoverage.eligible} chats are not searched yet.`}
             </DetailPaneNotice>
           ) : null}
           {sidebarOrder.notice ? (

@@ -3,7 +3,7 @@ import type { ConversationSidebarSort } from '../../../src/conversations/sidebar
 
 type SidebarRequest = Parameters<typeof import('../api').getConversationSidebar>[0];
 
-export type ConversationSidebarFilters = Omit<SidebarRequest, 'cursor' | 'group_key' | 'group_sorts' | 'signal' | 'onPending' | 'snapshot'>;
+export type ConversationSidebarFilters = Omit<SidebarRequest, 'cursor' | 'group_key' | 'group_sorts' | 'signal'>;
 
 function ordered(values: string[] | undefined): string[] {
   return [...new Set(values ?? [])];

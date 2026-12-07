@@ -15,7 +15,7 @@ import type { Db } from "../db.js";
 import type { BlockType, ParserCarry, Role } from "../parsers/types.js";
 import { conversationSourceEpochsMatch, type ConversationSourceEpochs, type ParsedLinks } from "./source-types.js";
 
-import { cacheRootedLedgerDir, conversationStructureCachePath, CONVERSATION_STRUCTURE_CACHE_VERSION, settleConversationStructureCacheFiles } from "./structure-cache-path.js";
+import { conversationStructureCachePath, CONVERSATION_STRUCTURE_CACHE_VERSION } from "./structure-cache-path.js";
 export { CONVERSATION_STRUCTURE_CACHE_VERSION } from "./structure-cache-path.js";
 
 const BLOCK_TYPES: readonly BlockType[] = [
@@ -211,12 +211,7 @@ export class ConversationStructureCache {
     this.cachePath = options.readonly ? options.cachePath! : options.cachePath
       ? conversationStructureCachePath("", options.cachePath)
       : defaultConversationStructureCachePath(mainDb);
-    const cacheRootedDir = options.readonly || options.cachePath || !mainDb ? null
-      : cacheRootedLedgerDir(mainDb.name, process.env.MANDIBLE_CONVERSATION_STRUCTURE_DB);
-    if (cacheRootedDir) settleConversationStructureCacheFiles(mainDb!.name, cacheRootedDir);
-    else if (this.cachePath !== ":memory:") {
-      fs.mkdirSync(path.dirname(this.cachePath), { recursive: true });
-    }
+    if (!options.readonly && this.cachePath !== ":memory:") fs.mkdirSync(path.dirname(this.cachePath), { recursive: true });
     this.cache = new SqliteDatabase(this.cachePath, options.readonly ? { readonly: true, fileMustExist: true } : undefined);
     if (options.readonly) {
       this.validateFormat();
@@ -546,6 +541,28 @@ export class ConversationStructureCache {
     sourceVersionId: string,
     options: { offset: number; limit: number; types?: readonly string[]; epochs?: ConversationSourceEpochs; prefix?: { blockCount: number; byteLength: number; verified?: boolean } },
   ): SparseConversationPage | null {
+    const page = this.selectRows(conversationId, sourceVersionId, options, { offset: options.offset });
+    return page && { rows: page.rows, total: page.total!, offset: options.offset, limit: options.limit };
+  }
+
+  /**
+   * The next `limit` rows after position `after` (exclusive), by keyset, so a
+   * scan over a type-filtered conversation stays linear. It reports no total.
+   */
+  readRowsAfter(
+    conversationId: string,
+    sourceVersionId: string,
+    options: { after: number; limit: number; types?: readonly string[]; epochs?: ConversationSourceEpochs; prefix?: { blockCount: number; byteLength: number; verified?: boolean } },
+  ): SparseConversationBlockRow[] | null {
+    return this.selectRows(conversationId, sourceVersionId, options, { after: options.after })?.rows ?? null;
+  }
+
+  private selectRows(
+    conversationId: string,
+    sourceVersionId: string,
+    options: { limit: number; types?: readonly string[]; epochs?: ConversationSourceEpochs; prefix?: { blockCount: number; byteLength: number; verified?: boolean } },
+    bound: { offset: number } | { after: number },
+  ): { rows: SparseConversationBlockRow[]; total: number | null } | null {
     const conversation = this.cachedConversation(conversationId, sourceVersionId, options.epochs);
     if (!conversation) return null;
     const typeCodes = options.types?.map(blockTypeCode);
@@ -567,18 +584,19 @@ export class ConversationStructureCache {
       params.push(...typeCodes);
     }
     const where = conditions.join(" AND ");
-    const total = filtered
+    const total = "after" in bound ? null : filtered
       ? (this.cache.prepare(`SELECT COUNT(*) AS count FROM cache_blocks WHERE ${where}`)
         .get(...params) as { count: number }).count
       : options.prefix?.blockCount ?? conversation.block_count;
-    // A ready generation holds dense positions 0..n-1, so an unfiltered offset is a position and seeks the primary key.
-    // The seek must be the only lower bound on position: SQLite picks one and would otherwise scan from 0.
-    const rows = this.cache.prepare(`
-      SELECT position, type_code, role_code, parent_position, record_offset,
-             record_length, record_ordinal, sub_block_ordinal, ${wordSql("model")} AS model, client_intent_id
-        FROM cache_blocks WHERE ${where} ${filtered ? "" : "AND position >= ?"}
-       ORDER BY position LIMIT ? ${filtered ? "OFFSET ?" : ""}
-    `).all(...params, ...(filtered ? [options.limit, options.offset] : [options.offset, options.limit])) as CacheBlockRow[];
+    // A ready generation holds dense positions 0..n-1, so an unfiltered offset is a position and seeks the primary key,
+    // as does a keyset bound. The seek must be the only lower bound on position: SQLite picks one and would otherwise scan from 0.
+    const select = `SELECT position, type_code, role_code, parent_position, record_offset,
+             record_length, record_ordinal, sub_block_ordinal, ${wordSql("model")} AS model, client_intent_id FROM cache_blocks WHERE ${where}`;
+    const rows = ("after" in bound
+      ? this.cache.prepare(`${select} AND position > ? ORDER BY position LIMIT ?`).all(...params, bound.after, options.limit)
+      : filtered
+        ? this.cache.prepare(`${select} ORDER BY position LIMIT ? OFFSET ?`).all(...params, options.limit, bound.offset)
+        : this.cache.prepare(`${select} AND position >= ? ORDER BY position LIMIT ?`).all(...params, bound.offset, options.limit)) as CacheBlockRow[];
     const evidence=readProviderEvidence(this.cache,{id:conversation.cache_id,count:conversation.block_count},rows.map(row=>row.position));
     return {
       rows: rows.map((row) => ({
@@ -601,8 +619,6 @@ export class ConversationStructureCache {
         redactionEpoch: conversation.redaction_epoch,
       })),
       total,
-      offset: options.offset,
-      limit: options.limit,
     };
   }
 

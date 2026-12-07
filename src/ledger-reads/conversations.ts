@@ -338,13 +338,19 @@ function selectSearchConversations(db: Db, where: string, params: readonly strin
     FROM conversations ${where} ORDER BY started_at DESC, id ASC`).all(...params) as ConversationRow[];
 }
 
-export function conversationSearchCandidates(db: Db, { source, since, titleOnly, needle, limit }: {
+export interface ConversationSearchCandidate {
+  id: string;
+  started_at: string | null;
+  /** The title contains the whole query, case-insensitively. */
+  title_match: boolean;
+}
+
+/** Conversations the filters admit, newest first, each marked by whether its title contains `needle`. */
+export function conversationSearchCandidates(db: Db, { source, since, needle }: {
   source: string | null;
   since: string | null;
-  titleOnly: boolean;
   needle: string;
-  limit: number;
-}) {
+}): ConversationSearchCandidate[] {
   const conditions: string[] = [];
   const params: string[] = [];
   if (source) {
@@ -356,25 +362,10 @@ export function conversationSearchCandidates(db: Db, { source, since, titleOnly,
     params.push(since);
   }
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
-  const titleMatches: Array<{ conversation: ConversationRow; snippet: string }> = [];
-  if (titleOnly) {
-    for (const conversation of selectSearchConversations(db, where, params)) {
-      if (titleMatches.length >= limit) break;
-      const text = maskUnverifiedCandidates(conversation.title || "").text;
-      const index = text.toLowerCase().indexOf(needle);
-      if (index < 0) continue;
-      const start = Math.max(0, index - 80);
-      const end = Math.min(text.length, index + needle.length + 80);
-      const snippet = text.slice(start, end).replace(/\s+/g, " ").trim();
-      if (snippet) titleMatches.push({
-        conversation,
-        snippet: `${start > 0 ? "..." : ""}${snippet}${end < text.length ? "..." : ""}`,
-      });
-    }
-    return { titleMatches, ids: [] as string[] };
-  }
-  const rows = db.prepare(`SELECT id FROM conversations ${where} ORDER BY started_at DESC, id ASC`).all(...params) as Array<{ id: string }>;
-  return { titleMatches, ids: rows.map(row => row.id) };
+  const rows = db.prepare(`SELECT id, started_at, title FROM conversations ${where} ORDER BY started_at DESC, id ASC`)
+    .all(...params) as Array<{ id: string; started_at: string | null; title: string | null }>;
+  const lowered = needle.toLowerCase();
+  return rows.map(row => ({ id: row.id, started_at: row.started_at, title_match: Boolean(lowered && row.title && maskUnverifiedCandidates(row.title).text.toLowerCase().includes(lowered)) }));
 }
 
 export function conversationSearchRows(db: Db, { ids }: { ids: string[] }) {

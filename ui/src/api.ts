@@ -11,6 +11,7 @@ import { DASHBOARD_BADGE_COUNTS, DOMAIN_EVENTS, isBriefingEvent, OPERATOR_PROOF_
 import { parseAppPath } from '../../src/app-routes';
 import { PRODUCTION_ORIGIN } from '../../src/canonical-origin';
 import type { ConversationSidebarSort } from '../../src/conversations/sidebar-order';
+import type { ProseIndexCoverage } from '../../src/conversations/prose-index';
 import { queryClient } from './query/client';
 import { detailKeys, detailKeysForEvent } from './query/detailKeys';
 import { isSpaceDocumentQuery, projectionAffectedByEvent, spacePacketMatches } from './query/resourceInvalidation';
@@ -47,8 +48,6 @@ import { browserSessionFetch } from './client-auth-token';
 import { INTERFACE_NOTES_EMBED, type EmbedGrant } from '../../src/interface-notes/contract';
 import { ROUTE_DATA_FRESH_MS } from './query/policy';
 import type { Query } from '@tanstack/react-query';
-import type { FullTextSearchPending, FullTextSearchResponse } from '../../src/conversations/full-text-search-contract';
-import { FullTextSearchError, isFullTextSearchTerminal, readFullTextSearch, type SearchReadOptions, type SearchSnapshot } from './query/fullTextSearch';
 import type { ChatAttachment } from '../../src/conversation-control/attachments';
 import type { NotificationDetail, NotificationListItem, NotificationListResponse, ReadAllResult } from '../../src/notices/notification-log';
 import type { NotificationGroupBy, NotificationSubjectKind } from '../../src/notices/contract';
@@ -2016,9 +2015,7 @@ export async function getConversations(params?: {
   session_id?: string;
   tag?: string;
   signal?: AbortSignal;
-  onPending?: (pending: FullTextSearchPending) => void;
-  snapshot?: SearchSnapshot;
-}): Promise<{ conversations: Conversation[]; total: number } & Partial<SearchSnapshot>> {
+}): Promise<{ conversations: Conversation[]; total: number; coverage?: ProseIndexCoverage }> {
   const query = new URLSearchParams();
   if (params?.source) query.set('source', params.source);
   if (params?.starred) query.set('starred', '1');
@@ -2034,29 +2031,8 @@ export async function getConversations(params?: {
   if (params?.session_id) query.set('session_id', params.session_id);
   if (params?.tag) query.set('tag', params.tag);
   const qs = query.toString();
-  return readConversationSearch(`/api/conversations${qs ? '?' + qs : ''}`, params);
-}
-
-async function readConversationSearch<Result extends object>(path: string, options: SearchReadOptions = {}): Promise<Result> {
-  const result = await readFullTextSearch<Result>(async (observer) => {
-    const query = new URLSearchParams(observer ?? options.snapshot);
-    const url = query.size ? `${path}${path.includes('?') ? '&' : '?'}${query}` : path;
-    const response = await browserSessionFetch(url, { headers: DEFAULT_HEADERS, signal: options.signal });
-    if (!response.ok && response.status !== 409) await throwOnError(response, 'GET', path);
-    const body = await parseMaybeJson(response) as Result | FullTextSearchResponse<Result>;
-    if (response.status === 409 && !isFullTextSearchTerminal(body)) {
-      throw new ApiError('Search could not be refreshed.', 409);
-    }
-    return body;
-  }, async (observer) => {
-    const query = new URLSearchParams({ ...observer, cancel: 'true' });
-    const response = await browserSessionFetch(`${path}${path.includes('?') ? '&' : '?'}${query}`, {
-      headers: DEFAULT_HEADERS, signal: AbortSignal.timeout(5_000),
-    });
-    if (!response.ok && response.status !== 409) await throwOnError(response, 'GET', path);
-  }, options);
-  if (isFullTextSearchTerminal(result)) throw new FullTextSearchError(result);
-  return result;
+  const response = await apiGet(`/api/conversations${qs ? '?' + qs : ''}`, { signal: params?.signal });
+  return await parseMaybeJson(response) as { conversations: Conversation[]; total: number; coverage?: ProseIndexCoverage };
 }
 
 export type ConversationSidebarConversation = Conversation & {
@@ -2082,7 +2058,9 @@ export type ConversationSidebarGroup = {
 export type ConversationSidebarResponse = {
   groups: ConversationSidebarGroup[];
   limit: number;
-} & Partial<SearchSnapshot>;
+  /** Present on a full-text search: how much of the corpus the index answers for. */
+  coverage?: ProseIndexCoverage;
+};
 
 export async function getConversationSidebar(params: {
   lifecycle?: 'active' | 'archived';
@@ -2105,8 +2083,6 @@ export async function getConversationSidebar(params: {
   group_key?: string;
   cursor?: string;
   signal?: AbortSignal;
-  onPending?: (pending: FullTextSearchPending) => void;
-  snapshot?: SearchSnapshot;
 }): Promise<ConversationSidebarResponse> {
   const query = new URLSearchParams();
   if (params.lifecycle) query.set('lifecycle', params.lifecycle);
@@ -2128,7 +2104,8 @@ export async function getConversationSidebar(params: {
   query.set('limit', String(limit));
   if (params.group_key) query.set('group_key', params.group_key);
   if (params.cursor) query.set('cursor', params.cursor);
-  return readConversationSearch(`/api/conversations/sidebar?${query.toString()}`, params);
+  const response = await apiGet(`/api/conversations/sidebar?${query.toString()}`, { signal: params.signal });
+  return await parseMaybeJson(response) as ConversationSidebarResponse;
 }
 
 export type ConversationWindowRequest = { expected_position_space_id?: string } & (

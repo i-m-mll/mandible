@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { fullTextQueryKey, isFullTextSearch, pendingSearch, type SearchUpdate, type SearchQuery } from "../conversations/full-text-search-jobs.js";
+import { fullTextQueryKey, isExactSearchJob, pendingSearch, type SearchUpdate, type SearchQuery } from "../conversations/full-text-search-jobs.js";
 import { FULL_TEXT_SEARCH_OBSERVER_LEASE_MS, unsettledCoverage, type FullTextSearchPending, type FullTextSearchProgress } from "../conversations/full-text-search-contract.js";
 import { repairConversationSourceReadiness } from "../ingestion.js";
 import { Worker } from "node:worker_threads";
@@ -29,18 +29,20 @@ interface ReaderSlot {
   worker: Worker | null;
   pending: Map<number, PendingRead>;
 }
-export function workerLedgerReaderPool(dbPath: string, { size }: {
+export function workerLedgerReaderPool(dbPath: string, { size, conversationSize = size }: {
   size: number;
+  conversationSize?: number;
 }): LedgerReader {
-  if (!Number.isInteger(size) || size < 1)
+  if (![size, conversationSize].every(count => Number.isInteger(count) && count >= 1))
     throw new Error("ledger reader pool size must be a positive integer");
   let closing = false;
   let nextId = 1;
   const slots: ReaderSlot[] = Array.from({ length: size }, () => ({ worker: null, pending: new Map() }));
-  const conversationSlot: ReaderSlot = { worker: null, pending: new Map() };
+  /** Conversation reads parse transcripts; their own threads keep them from queueing ordinary reads. */
+  const conversationSlots: ReaderSlot[] = Array.from({ length: conversationSize }, () => ({ worker: null, pending: new Map() }));
   /** Full-text scans run here, so a long scan never queues the ordinary conversation reads behind it. */
   const searchSlot: ReaderSlot = { worker: null, pending: new Map() };
-  const allSlots = [...slots, conversationSlot, searchSlot];
+  const allSlots = [...slots, ...conversationSlots, searchSlot];
   interface Mirror {
     key: string;
     update: SearchUpdate;
@@ -166,7 +168,7 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
       if (closing)
         return Promise.reject(new Error("ledger reader pool is closing"));
       const query = "query" in params ? params.query as SearchQuery : undefined;
-      if (query && isFullTextSearch(kind, query)) {
+      if (query && isExactSearchJob(kind, query)) {
         const key = fullTextQueryKey(kind, query);
         const requested = query.search_id;
         const previousId = searchKeys.get(key);
@@ -242,7 +244,7 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
           return value;
         });
       }
-      const slot = isConversationRead(kind) ? conversationSlot : slots.reduce((best, candidate) => candidate.pending.size < best.pending.size ? candidate : best);
+      const slot = (isConversationRead(kind) ? conversationSlots : slots).reduce((best, candidate) => candidate.pending.size < best.pending.size ? candidate : best);
       return workerRun(slot, kind, params);
     },
     async close() {
