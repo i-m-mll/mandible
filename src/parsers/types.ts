@@ -145,7 +145,7 @@ export interface BlockMetadata {
   /** Bounded native command facts; full output stays in canonical content. */
   display_local_command?:
     | { kind: 'invocation'; name: string; args: string }
-    | { kind: 'output'; stream: 'stdout' | 'stderr'; summary: string; hasBody: boolean; invocationUuid?: string; commandName?: string };
+    | { kind: 'output'; stream: 'stdout' | 'stderr'; summary: string; hasBody: boolean };
   execution_state?: "active" | "settled" | "unknown";
   tool_name?: string;
   tool_kind?: string;
@@ -308,11 +308,18 @@ export interface ParseResult {
    */
   cells: Array<{ cellId: string; position: number | null }>;
   /** The user message still awaiting its client intent event when the batch ends. */
-  awaitingIntent: number | null;
+  carry: ParserCarry;
 }
 
 /** A client intent id addressed to the user message at `position`. */
 export type ClientIntent = { position: number; clientId: string };
+/** Bounded parser state that earlier records leave in effect for the records appended after them. */
+export type ParserCarry = {
+  /** The Codex user message still awaiting its `user_message` event. */
+  awaitingIntent: number | null;
+  /** The model the first Codex turn_context named. */
+  model: string | null;
+};
 
 export interface TranscriptOpening {
   /** Line 1 of the message, classified by the lineage marker grammar. */
@@ -348,8 +355,8 @@ export interface PriorBlockResolver {
   toolCall(toolId: string): Promise<Omit<ConversationBlock, "id" | "conversation_id"> | undefined>;
   /** The earlier call that opened this still-open Codex exec cell. */
   cell(cellId: string): Promise<Omit<ConversationBlock, "id" | "conversation_id"> | undefined>;
-  /** The user message still awaiting its Codex `user_message` event, as of the earlier records. */
-  awaitingIntent?: number;
+  /** The bounded state the earlier records left in effect. */
+  carry?: ParserCarry;
 }
 
 export interface IncrementalParseInput {

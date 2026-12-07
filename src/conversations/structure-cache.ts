@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import SqliteDatabase from "../sqlite.js";
 
 import type { Db } from "../db.js";
-import type { BlockType, Role } from "../parsers/types.js";
+import type { BlockType, ParserCarry, Role } from "../parsers/types.js";
 import { conversationSourceEpochsMatch, type ConversationSourceEpochs, type ParsedLinks } from "./source-types.js";
 
 import { cacheRootedLedgerDir, conversationStructureCachePath, CONVERSATION_STRUCTURE_CACHE_VERSION, settleConversationStructureCacheFiles } from "./structure-cache-path.js";
@@ -168,7 +168,7 @@ function cellKey(cellId: string): Buffer {
   return createHash("sha256").update("codex-cell\0").update(cellId).digest().subarray(0, 16);
 }
 
-const NO_LINKS: ParsedLinks = { intents: [], cells: [], awaitingIntent: null };
+const NO_LINKS: ParsedLinks = { intents: [], cells: [], carry: { awaitingIntent: null, model: null } };
 
 /** How long a superseded version stays readable; a reader admitted earlier holds its own WAL snapshot. */
 export const STRUCTURE_RETENTION_WINDOW_MS = 10 * 60_000;
@@ -182,7 +182,7 @@ export type RetainedStructureVersion = {conversationId:string;sourceVersionId:st
  * Where a version's derivations restart: the display fold's resume position and
  * seed, and the user message still awaiting its client intent event.
  */
-export type VersionResume = {position:number;seed:FoldSeed;awaitingIntent:number|null};
+export type VersionResume = {position:number;seed:FoldSeed;carry:ParserCarry};
 /** The version an append continues: its lineage, block count and resume point. */
 export type AppendBase = {cacheId:number;versionId:string;count:number;resume:VersionResume};
 /** An incoming block at a position, as the overlap check compares it with a stored row. */
@@ -334,14 +334,15 @@ export class ConversationStructureCache {
   }
 
   private insertVersion(cacheId:number,manifest:SourceManifestRow,resume:VersionResume):void {
-    this.cache.prepare('INSERT OR REPLACE INTO cache_versions(cache_conversation_id,source_version_id,block_count,resume_position,resume_turn,awaiting_intent) VALUES(?,?,?,?,?,?)')
-      .run(cacheId,manifest.source_version_id,manifest.block_count,resume.position,cacheEncoder(this.cache,cacheId).native(resume.seed.renderedTurn),resume.awaitingIntent);
+    const encoder=cacheEncoder(this.cache,cacheId);
+    this.cache.prepare('INSERT OR REPLACE INTO cache_versions(cache_conversation_id,source_version_id,block_count,resume_position,resume_turn,awaiting_intent,carry_model) VALUES(?,?,?,?,?,?,?)')
+      .run(cacheId,manifest.source_version_id,manifest.block_count,resume.position,encoder.native(resume.seed.renderedTurn),resume.carry.awaitingIntent,encoder.word(resume.carry.model));
   }
 
   private versionResume(cacheId:number,versionId:string):VersionResume {
-    const row=this.cache.prepare(`SELECT v.resume_position,${nativeSql('v','resume_turn')} AS turn,v.awaiting_intent FROM cache_versions v WHERE v.cache_conversation_id=? AND v.source_version_id=?`).get(cacheId,versionId) as {resume_position:number;turn:string|null;awaiting_intent:number|null}|undefined;
+    const row=this.cache.prepare(`SELECT v.resume_position,${nativeSql('v','resume_turn')} AS turn,v.awaiting_intent,${wordSql('v.carry_model')} AS model FROM cache_versions v WHERE v.cache_conversation_id=? AND v.source_version_id=?`).get(cacheId,versionId) as {resume_position:number;turn:string|null;awaiting_intent:number|null;model:string|null}|undefined;
     if(!row)throw new Error('Structure version is missing');
-    return {position:row.resume_position,seed:row.turn===null?{}:{renderedTurn:row.turn},awaitingIntent:row.awaiting_intent};
+    return {position:row.resume_position,seed:row.turn===null?{}:{renderedTurn:row.turn},carry:{awaitingIntent:row.awaiting_intent,model:row.model}};
   }
 
   appendGeneration(cacheId:number,batch:WriteBatch):void {
@@ -440,7 +441,7 @@ export class ConversationStructureCache {
 
   /** Publishes a first build of `manifest` as a new lineage, written in batches. */
   replaceRows(manifest:SourceManifestRow,rows:readonly BlockWrite[],tools:ReadonlyMap<string,number>,display:DerivedDisplay,links:ParsedLinks=NO_LINKS):void {
-    const id=this.beginGeneration(manifest,{position:display.resume.position??manifest.block_count,seed:display.resume.seed,awaitingIntent:links.awaitingIntent},{replaceReady:true});
+    const id=this.beginGeneration(manifest,{position:display.resume.position??manifest.block_count,seed:display.resume.seed,carry:links.carry},{replaceReady:true});
     try {
       const size=512;
       for(let offset=0;offset<rows.length;offset+=size) {
@@ -468,7 +469,7 @@ export class ConversationStructureCache {
         this.writeBatch(base.cacheId,{rows:rows.filter(row=>row.position>=base.count),display:{...display,positions:display.positions.filter(position=>position.position>=base.count)},tools,links},
           alias=>alias.position>=base.count||alias.owner_position>=resume);
         this.validateRows(base.cacheId,base.count,manifest.block_count);
-        this.insertVersion(base.cacheId,manifest,{position:display.resume.position??manifest.block_count,seed:display.resume.seed,awaitingIntent:links.awaitingIntent});
+        this.insertVersion(base.cacheId,manifest,{position:display.resume.position??manifest.block_count,seed:display.resume.seed,carry:links.carry});
       }
       this.cache.prepare('UPDATE cache_versions SET superseded_at=CASE WHEN source_version_id=? THEN NULL ELSE COALESCE(superseded_at,?) END WHERE cache_conversation_id=?').run(manifest.source_version_id,Date.now(),base.cacheId);
       this.supersedeOtherLineages(base.cacheId,manifest.conversation_id,manifest.source_version_id);
@@ -786,9 +787,10 @@ export class ConversationStructureCache {
   }
 
   /** The user message awaiting its client intent event as of `sourceVersionId`. */
-  awaitingIntent(conversationId: string, sourceVersionId: string, epochs: ConversationSourceEpochs): number | null {
+  /** The parser state the version's records leave in effect. */
+  carry(conversationId: string, sourceVersionId: string, epochs: ConversationSourceEpochs): ParserCarry | null {
     const conversation = this.cachedConversation(conversationId, sourceVersionId, epochs);
-    return conversation ? this.versionResume(conversation.cache_id, sourceVersionId).awaitingIntent : null;
+    return conversation ? this.versionResume(conversation.cache_id, sourceVersionId).carry : null;
   }
 
   findToolPosition(conversationId: string, toolId: string, sourceVersionId?: string, epochs?: ConversationSourceEpochs): number | null {

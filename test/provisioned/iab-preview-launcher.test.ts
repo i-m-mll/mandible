@@ -682,11 +682,11 @@ describe("iab-preview launcher", () => {
       });
       const source = new ConversationStructureCache(undefined, { cachePath: sourceCache });
       try {
-        source.replaceRows(manifest('kept', current.version, current.rows.length), current.rows, new Map(), undefined, current.display);
-        source.replaceRows(manifest('kept', 'version-old', current.rows.length), current.rows, new Map(), undefined, current.display);
+        source.replaceRows(manifest('kept', current.version, current.rows.length), current.rows, new Map(), current.display);
+        source.replaceRows(manifest('kept', 'version-old', current.rows.length), current.rows, new Map(), current.display);
         source.replaceRows({ ...manifest('kept', current.version, current.rows.length), normalization_version: 'outdated' },
-          current.rows, new Map(), undefined, current.display);
-        source.replaceRows(manifest('unrelated', 'version-unrelated', current.rows.length), current.rows, new Map(), undefined, current.display);
+          current.rows, new Map(), current.display);
+        source.replaceRows(manifest('unrelated', 'version-unrelated', current.rows.length), current.rows, new Map(), current.display);
       } finally { source.close(); }
       const physicalSource = source.cachePath;
 

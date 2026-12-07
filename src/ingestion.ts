@@ -59,7 +59,7 @@ import { backfillSubagentSpawnTasksOnce } from "./conversations/spawn-task-backf
 import { backfillClaudeSubagentSpawnersOnce } from "./conversations/subagent-spawner-backfill.js";
 import { backfillConversationEffortOnce } from "./conversations/effort-backfill.js";
 import { backfillConversationForkOriginOnce } from "./conversations/fork-origin-backfill.js";
-import { sparseConversationBlockId, getConversationStructureCache } from "./conversations/structure-cache.js";
+import { sparseConversationBlockId } from "./conversations/structure-cache.js";
 
 // --- Watch configuration ---
 
@@ -2193,7 +2193,7 @@ function mergeAppendConversationMetadata(
     blocks: result.blocks,
     intents: result.intents,
     cells: result.cells,
-    awaitingIntent: result.awaitingIntent,
+    carry: result.carry,
     ...(result.providerTitle ? { providerTitle: result.providerTitle } : {}),
     ...(result.providerTitleSource ? { providerTitleSource: result.providerTitleSource } : {}),
   };
@@ -2218,24 +2218,6 @@ function incrementalParseAnomaly(
     }
   }
   return null;
-}
-
-function resolveIncrementalToolParents(
-  db: ReturnType<typeof getDb>,
-  conversationId: string,
-  result: ParseResult,
-): void {
-  const structureCache = getConversationStructureCache(db);
-  const source = new ConversationSourceStore(db).resolveConversation(conversationId);
-  for (const block of result.blocks) {
-    const toolId = block.metadata.tool_id;
-    if (block.type !== "tool_result" || block.parent_id != null || !toolId?.trim()) continue;
-    const cachedPosition = structureCache.findToolPosition(conversationId, toolId, source?.currentVersionId ?? undefined, source ?? undefined);
-    if (cachedPosition !== null) {
-      block.parent_id = String(cachedPosition);
-      continue;
-    }
-  }
 }
 
 function insertedBlockPayload(
@@ -2672,7 +2654,6 @@ async function ingestFilePass(
           forceFullReingest = true;
           result = await parser.parse(filePath, { cooperate: options.cooperate });
         } else {
-          resolveIncrementalToolParents(db, existing.id, result);
           const anomaly = incrementalParseAnomaly(result, alreadyIngestedCount, result.blocks.length);
           if (anomaly) {
             logger("warn", "ingestion_append_fallback", {
@@ -3003,7 +2984,7 @@ async function ingestFilePass(
       structuralMode: isDeltaAppend ? "append" : "replace",
       blockCount: result.conversation.block_count,
       blocks: newBlocks,
-      links: { intents: result.intents, cells: result.cells, awaitingIntent: result.awaitingIntent },
+      links: { intents: result.intents, cells: result.cells, carry: result.carry },
       ...CURRENT_CONVERSATION_SOURCE_EPOCHS,
     }, options.cooperate);
     let previousVersionId: string | null = null;

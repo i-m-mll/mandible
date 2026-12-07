@@ -458,15 +458,15 @@ describe("CodexParser", () => {
         type: "user_message",
         role: "user",
         content: "Visible prompt",
-        dag_uuid: clientIntentId,
         metadata: expect.objectContaining({
           source_event_type: "user",
           provider_turn_id: providerTurnId,
-          client_intent_id: clientIntentId,
-          chat_item: expect.objectContaining({ identity: expect.objectContaining({ native_item_id: clientIntentId }) }),
         }),
       }),
     ]);
+    // The echo is a later record: it addresses the intent to the prompt's position instead of editing the prompt.
+    expect(result?.blocks[1].metadata.client_intent_id).toBeUndefined();
+    expect(result?.intents).toEqual([{ position: 1, clientId: clientIntentId }]);
   });
 
   it("preserves Codex accounting and capacity without inferring current context", async () => {

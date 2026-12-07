@@ -590,7 +590,7 @@ export class ConversationSourceReader {
         : undefined;
       const intentId = row.client_intent_id ?? receipt?.idempotency_key;
       const withIntent = intentId && item?.type === 'message' && item.role === 'user'
-        ? { ...withCodexModel, metadata: { ...withCodexModel.metadata, client_intent_id: intentId,
+        ? { ...withCodexModel, ...(row.client_intent_id ? { dag_uuid: row.client_intent_id } : {}), metadata: { ...withCodexModel.metadata, client_intent_id: intentId,
             chat_item: { ...item, identity: { ...item.identity, ...(row.client_intent_id ? { native_item_id: row.client_intent_id } : {}) } } } }
         : withCodexModel;
       blocks.push(this.sourceBlock(row, withIntent));

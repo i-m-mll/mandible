@@ -25,7 +25,7 @@ export function installReadingPresentationFixture(sourceFor: (id: string) => Con
       cache.replaceRows({conversation_id:id,source_version_id:payload.source_version_id!,parser_format:epochs.parserFormat,parser_version:epochs.parserVersion,
         normalization_version:epochs.normalizationVersion,redaction_epoch:epochs.redactionEpoch,block_count:payload.total},
       blocks.map(block => ({position:block.position,type:block.type,role:block.role,parentPosition:null,recordOffset:0,recordLength:0,recordOrdinal:block.position,subBlockOrdinal:0})),
-      new Map(),undefined,indexDisplayFragments(blocks,id,()=>null));
+      new Map(),indexDisplayFragments(blocks,id,()=>null));
       index = cache.readPresentationIndex(id,payload.source_version_id!,epochs)!;
     } finally { cache.close(); }
     const contexts = payload.reading_context!.positions.map(position => ({ position: position.position,

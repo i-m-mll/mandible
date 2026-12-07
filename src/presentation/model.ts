@@ -549,11 +549,14 @@ export type ActivityDisplayEntry =
 
 export function toolCallActivity(block:import('./types.js').ToolUseContentBlock,turn:RenderedTurn):ToolCallActivity {
   const result=turn.toolResults.get(block.id)??null;
+  const evidence=result?.source?.toolExecution??block.source?.toolExecution??block.executionEvidence;
+  const executionActive=block.executionActive&&!result;
   return {type:'tool-call-activity',id:block.id,name:block.name,toolKind:block.toolKind,input:block.input,result,
     turnId:block.sourceIdentity?block.sourceIdentity.turnId:turn.assistantEvent.message.id??turn.assistantEvent.uuid,
     sessionId:turn.assistantEvent.session_id,sourceIdentity:block.sourceIdentity,operationContext:block.source?.toolOperation,callSource:block.source,
-    executionEvidence:result?.source?.toolExecution??block.source?.toolExecution??block.executionEvidence,
-    executionActive:block.executionActive&&!result};
+    // A frame that reported itself running is current execution only while the live session confirms it.
+    executionEvidence:evidence?.state==='ongoing'&&!executionActive?{state:'unknown',provenance:'managed-generation'}:evidence,
+    executionActive};
 }
 
 export function expandInlineActivities(nodes: readonly RenderNode[]): RenderNode[] {

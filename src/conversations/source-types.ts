@@ -139,7 +139,7 @@ export interface RecordConversationSourceInput extends ConversationSourceEpochs 
 }
 
 /** What a parse batch addresses to positions beyond its own blocks. */
-export type ParsedLinks = Pick<ParseResult, "intents" | "cells" | "awaitingIntent">;
+export type ParsedLinks = Pick<ParseResult, "intents" | "cells" | "carry">;
 
 export interface RecordConversationSourceAliasInput {
   sourceId: string;
@@ -162,7 +162,7 @@ export interface UpdateConversationSourceCustodyInput {
 
 export const CURRENT_CONVERSATION_SOURCE_EPOCHS: Readonly<ConversationSourceEpochs> = Object.freeze({
   parserFormat: "provider-jsonl",
-  parserVersion: "2",
+  parserVersion: "3",
   normalizationVersion: "2",
   redactionEpoch: 0,
 });

@@ -676,13 +676,15 @@ export class CodexParser implements ConversationParser {
     const cellChanges: ParseResult['cells'] = [];
     const intents: ClientIntent[] = [];
     const chatPartsByBlock = new Map<number, ChatContentPart[]>();
-    let awaitingIntent: number | null = options.resolver?.awaitingIntent ?? null;
+    let awaitingIntent: number | null = options.resolver?.carry?.awaitingIntent ?? null;
+    // The model a block carries is the first one a turn_context has named by its record.
+    let blockModel: string | null = options.resolver?.carry?.model ?? null;
     // Earlier calls and open cells this batch refers to, read through the resolver.
     const priorCalls = new Map<number, Omit<ConversationBlock, "id" | "conversation_id">>();
     if (options.resolver) {
       const payloads = records.flatMap(record => record.type === "response_item" ? [record.payload as CodexResponsePayload] : []);
-      const called = new Set(payloads.flatMap(payload => ["function_call", "custom_tool_call"].includes(payload.type) && payload.call_id ? [payload.call_id] : []));
-      for (const id of new Set(payloads.flatMap(payload => ["function_call_output", "custom_tool_call_output"].includes(payload.type) && payload.call_id && !called.has(payload.call_id) ? [payload.call_id] : []))) {
+      // A call parsed in this batch replaces its resolved entry when its block is pushed, as in one pass.
+      for (const id of new Set(payloads.flatMap(payload => ["function_call_output", "custom_tool_call_output"].includes(payload.type) && payload.call_id ? [payload.call_id] : []))) {
         const call = await options.resolver.toolCall(id);
         if (!call) continue;
         priorCalls.set(call.position, call);
@@ -703,6 +705,7 @@ export class CodexParser implements ConversationParser {
       const firstRecordBlock = blocks.length;
       if (!rec.type) continue;
       const ts = rec.timestamp || startedAt || new Date().toISOString();
+      if (rec.type === "turn_context" && !blockModel) blockModel = (rec.payload as CodexTurnContext).model || null;
 
       if (rec.type === "response_item") {
         const payload = rec.payload as CodexResponsePayload;
@@ -772,7 +775,7 @@ export class CodexParser implements ConversationParser {
               position: position++,
               timestamp: ts,
               parent_id: null,
-              metadata: { model: model || undefined, source_event_type: "assistant" },
+              metadata: { model: blockModel || undefined, source_event_type: "assistant" },
             });
             chatPartsByBlock.set(blocks.length - 1, messageParts);
           }
@@ -787,7 +790,7 @@ export class CodexParser implements ConversationParser {
               timestamp: ts,
               parent_id: null,
               metadata: {
-                model: model || undefined,
+                model: blockModel || undefined,
                 visibility: "default_hidden",
                 source_event_type: "reasoning_summary",
               },
@@ -804,7 +807,7 @@ export class CodexParser implements ConversationParser {
               timestamp: ts,
               parent_id: null,
               metadata: {
-                model: model || undefined,
+                model: blockModel || undefined,
                 visibility: "default_hidden",
                 source_event_type: "reasoning_content",
               },
@@ -1080,7 +1083,7 @@ export class CodexParser implements ConversationParser {
       blocks,
       intents,
       cells: cellChanges,
-      awaitingIntent,
+      carry: { awaitingIntent, model: blockModel },
       ...(options.sourceSnapshot ? { sourceSnapshot: options.sourceSnapshot } : {}),
     };
   }

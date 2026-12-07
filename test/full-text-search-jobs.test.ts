@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { ConversationSourceReader } from "../src/conversations/source-reader.js";
+import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from "../src/conversations/source-types.js";
 import { Worker } from "node:worker_threads";
 import { ClientAuthenticator } from "../src/client-auth/authenticator.js";
 import { setupOperator } from "../src/users/store.js";
@@ -357,7 +358,9 @@ it("pins route ordering after readiness repair rather than before it", async () 
   db.exec("UPDATE conversations SET started_at='2020-01-01' WHERE id='a'; UPDATE conversation_sources SET parser_format='provider-jsonl',parser_version='old',normalization_version='old',redaction_epoch=0 WHERE conversation_id='a'; UPDATE conversation_source_versions SET parser_format='provider-jsonl',parser_version='old',normalization_version='old',redaction_epoch=0 WHERE source_id IN (SELECT id FROM conversation_sources WHERE conversation_id='a')");
   configureSearchJobRuntime(db, { publish() { }, async repair(id) {
       expect(id).toBe("a");
-      db.exec("UPDATE conversation_sources SET parser_format='provider-jsonl',parser_version='2',normalization_version='2',redaction_epoch=0 WHERE conversation_id='a'; UPDATE conversation_source_versions SET parser_format='provider-jsonl',parser_version='2',normalization_version='2',redaction_epoch=0 WHERE source_id IN (SELECT id FROM conversation_sources WHERE conversation_id='a'); UPDATE conversations SET started_at='2027-01-01' WHERE id='a'");
+      const { parserFormat, parserVersion, normalizationVersion, redactionEpoch } = CURRENT_CONVERSATION_SOURCE_EPOCHS;
+      const current = `parser_format='${parserFormat}',parser_version='${parserVersion}',normalization_version='${normalizationVersion}',redaction_epoch=${redactionEpoch}`;
+      db.exec(`UPDATE conversation_sources SET ${current} WHERE conversation_id='a'; UPDATE conversation_source_versions SET ${current} WHERE source_id IN (SELECT id FROM conversation_sources WHERE conversation_id='a'); UPDATE conversations SET started_at='2027-01-01' WHERE id='a'`);
     } });
   const router = new Router();
   registerConversationRoutes(router, inlineLedgerReader());

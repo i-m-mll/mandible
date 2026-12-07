@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import SqliteDatabase from '../src/sqlite';
 import { ConversationStructureCache, STRUCTURE_RETENTION_WINDOW_MS } from '../src/conversations/structure-cache';
-import { indexDisplayFragments } from '../src/conversations/display-indexing';
+import { blockRevision, indexDisplayFragments } from '../src/conversations/display-indexing';
 import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from '../src/conversations/source-types';
 import { testRuntimeRoot } from './helpers/runtime-isolation';
 import type { ChatItem, ConversationBlock } from '../src/parsers/types';
@@ -39,20 +39,26 @@ function transcript(length: number): { blocks: Block[]; parent: Map<number, numb
   return { blocks, parent };
 }
 
-/** Display facts as appends derive them: each from its own blocks, which changes some disclosure prefixes. */
-function display(all: ReturnType<typeof transcript>, cuts: readonly number[]) {
-  const parts = cuts.slice(1).map((to, index) => indexDisplayFragments(all.blocks.slice(cuts[index], to), 'conv', position => all.parent.get(position) ?? null));
-  return { positions: parts.flatMap(part => part.positions), fragments: parts.flatMap(part => part.fragments), aliases: parts.flatMap(part => part.aliases) };
+const rows = (all: ReturnType<typeof transcript>, from: number, to: number) => all.blocks.slice(from, to).map(block => ({ position: block.position, type: block.type, role: block.role,
+  parentPosition: all.parent.get(block.position) ?? null, recordOffset: block.position * 10, recordLength: 10, recordOrdinal: block.position, subBlockOrdinal: 0 }));
+const tools = (all: ReturnType<typeof transcript>, from: number, to: number) =>
+  new Map(all.blocks.slice(from, to).filter(block => block.type === 'tool_use').map(block => [`tool-${block.position}`, block.position]));
+const derive = (all: ReturnType<typeof transcript>, from: number, to: number, seed = {}) =>
+  indexDisplayFragments(all.blocks.slice(from, to), 'conv', position => all.parent.get(position) ?? null, seed);
+
+/** Publishes blocks [0, to) as a first build. */
+function build(cache: ConversationStructureCache, conversation: string, version: string, all: ReturnType<typeof transcript>, to: number): void {
+  cache.replaceRows(manifest(conversation, version, to), rows(all, 0, to), tools(all, 0, to), derive(all, 0, to));
 }
 
-function publish(cache: ConversationStructureCache, conversation: string, version: string, all: ReturnType<typeof transcript>, from: number, to: number, prior?: string,
-  derived = display(all, [from, to])): void {
-  const blocks = all.blocks.slice(from, to);
-  const parentOf = (position: number) => all.parent.get(position) ?? null;
-  const rows = blocks.map(block => ({ position: block.position, type: block.type, role: block.role, parentPosition: parentOf(block.position),
-    recordOffset: block.position * 10, recordLength: 10, recordOrdinal: block.position, subBlockOrdinal: 0 }));
-  const tools = new Map(blocks.filter(block => block.type === 'tool_use').map(block => [`tool-${block.position}`, block.position]));
-  cache.replaceRows(manifest(conversation, version, to), rows, tools, prior, derived);
+/** Publishes blocks [from, to) as an append to ledger version `prior`, the way the source store does; returns the base it continued, or null when it must rebuild. */
+function append(cache: ConversationStructureCache, conversation: string, version: string, all: ReturnType<typeof transcript>, from: number, to: number, prior: string, incoming = all) {
+  const appended = rows(incoming, from, to);
+  const base = cache.appendBase(conversation, prior, epochs, appended.map(row => ({ position: row.position, revision: blockRevision(incoming.blocks[row.position], row.parentPosition),
+    recordOffset: row.recordOffset, recordLength: row.recordLength })));
+  if (!base) return null;
+  cache.appendRows(manifest(conversation, version, to), base, appended, tools(incoming, from, to), derive(incoming, base.resume.position, to, base.resume.seed));
+  return base;
 }
 
 function facts(cache: ConversationStructureCache, conversation: string, version: string) {
@@ -63,35 +69,39 @@ function facts(cache: ConversationStructureCache, conversation: string, version:
     reading: cache.readReadingContext(conversation, version, 0, count - 1, epochs) };
 }
 
-/** The same display facts written in one pass, so only the storage path differs. */
-function onePass(conversation: string, version: string, all: ReturnType<typeof transcript>, cuts: readonly number[]) {
+/** The same transcript built in one pass. */
+function onePass(conversation: string, version: string, all: ReturnType<typeof transcript>, to: number) {
   const cache = new ConversationStructureCache(undefined, { cachePath: ':memory:' });
-  try { publish(cache, conversation, version, all, 0, cuts[cuts.length - 1], undefined, display(all, cuts)); return facts(cache, conversation, version); } finally { cache.close(); }
+  try { build(cache, conversation, version, all, to); return facts(cache, conversation, version); } finally { cache.close(); }
 }
 
-it('decodes a conversation built by appends with late tool results to the facts of a one-pass build', () => {
-  const all = transcript(23);
-  const cache = new ConversationStructureCache(undefined, { cachePath: ':memory:' });
-  try {
-    publish(cache, 'conv', 'v1', all, 0, 4);
-    publish(cache, 'conv', 'v2', all, 4, 9, 'v1');
-    publish(cache, 'conv', 'v3', all, 9, 12, 'v2');
-    publish(cache, 'conv', 'v4', all, 12, 23, 'v3');
-    expect(facts(cache, 'conv', 'v4')).toEqual(onePass('conv', 'v4', all, [0, 4, 9, 12, 23]));
-  } finally { cache.close(); }
-});
-
-it('decodes an append after an abandoned continuation to the facts of a clean build', () => {
+it('continues an unpublished continuation that a longer append matches, writing only the blocks past it', () => {
   const all = transcript(15);
   const cache = new ConversationStructureCache(undefined, { cachePath: ':memory:' });
   try {
-    publish(cache, 'conv', 'v1', all, 0, 4);
-    publish(cache, 'conv', 'abandoned', all, 4, 11, 'v1');
-    publish(cache, 'conv', 'v2', all, 4, 7, 'v1');
-    expect(facts(cache, 'conv', 'abandoned')).toBeNull();
-    publish(cache, 'conv', 'v3', all, 7, 15, 'v2');
-    expect(facts(cache, 'conv', 'v3')).toEqual(onePass('conv', 'v3', all, [0, 4, 7, 15]));
+    build(cache, 'conv', 'v1', all, 4);
+    append(cache, 'conv', 'abandoned', all, 4, 11, 'v1');
+    const base = append(cache, 'conv', 'v2', all, 4, 15, 'v1');
+    expect(base).toMatchObject({ versionId: 'abandoned', count: 11 });
+    expect(facts(cache, 'conv', 'v2')).toEqual(onePass('conv', 'v2', all, 15));
   } finally { cache.close(); }
+});
+
+it('rebuilds when an append disagrees with the unpublished continuation or ends inside it', () => {
+  const all = transcript(15);
+  const changed = transcript(15);
+  changed.blocks[6] = { ...changed.blocks[6], content: 'rewritten' };
+  for (const [incoming, to] of [[changed, 15], [all, 7]] as const) {
+    const cache = new ConversationStructureCache(undefined, { cachePath: ':memory:' });
+    try {
+      build(cache, 'conv', 'v1', all, 4);
+      append(cache, 'conv', 'abandoned', all, 4, 11, 'v1');
+      expect(append(cache, 'conv', 'v2', all, 4, to, 'v1', incoming)).toBeNull();
+      expect(facts(cache, 'conv', 'v1')).toBeNull();
+      build(cache, 'conv', 'v2', incoming, to);
+      expect(facts(cache, 'conv', 'v2')).toEqual(onePass('conv', 'v2', incoming, to));
+    } finally { cache.close(); }
+  }
 });
 
 it('writes the same rows for an append whatever the length of the conversation it extends', () => {
@@ -99,9 +109,9 @@ it('writes the same rows for an append whatever the length of the conversation i
     const all = transcript(length + 20);
     const cache = new ConversationStructureCache(undefined, { cachePath: ':memory:' });
     try {
-      publish(cache, 'conv', 'before', all, 0, length);
+      build(cache, 'conv', 'before', all, length);
       const start = cache.totalChanges();
-      publish(cache, 'conv', 'after', all, length, length + 20, 'before');
+      append(cache, 'conv', 'after', all, length, length + 20, 'before');
       return cache.totalChanges() - start;
     } finally { cache.close(); }
   };
@@ -114,19 +124,19 @@ it('resolves a superseded version to its prefix inside the retention window and 
   const all = transcript(12);
   const cache = new ConversationStructureCache(undefined, { cachePath: ':memory:' });
   try {
-    publish(cache, 'conv', 'v1', all, 0, 6);
-    publish(cache, 'conv', 'v2', all, 6, 12, 'v1');
+    build(cache, 'conv', 'v1', all, 6);
+    append(cache, 'conv', 'v2', all, 6, 12, 'v1');
     const retained = [{ conversationId: 'conv', sourceVersionId: 'v2', epochs }];
     const supersededAt = Date.now();
     cache.sweep(retained, { now: supersededAt + STRUCTURE_RETENTION_WINDOW_MS - 1000 });
-    expect(cache.readPage('conv', 'v1', { offset: 0, limit: 6, epochs })).toEqual(onePass('conv', 'v1', all, [0, 6])!.page);
+    expect(cache.readPage('conv', 'v1', { offset: 0, limit: 6, epochs })).toEqual(onePass('conv', 'v1', all, 6)!.page);
     const coordinates = (index: ReturnType<ConversationStructureCache['readPresentationIndex']>) => ({
       positions: index!.positions.map(position => position.position), fragments: index!.fragments.map(fragment => [fragment.id, fragment.activity_run_id, fragment.paired_source_positions]) });
-    expect(coordinates(cache.readPresentationIndex('conv', 'v1', epochs))).toEqual(coordinates(onePass('conv', 'v1', all, [0, 6])!.presentation));
-    expect(cache.readReadingContext('conv', 'v1', 0, 5, epochs)).toEqual(onePass('conv', 'v1', all, [0, 6])!.reading);
+    expect(coordinates(cache.readPresentationIndex('conv', 'v1', epochs))).toEqual(coordinates(onePass('conv', 'v1', all, 6)!.presentation));
+    expect(cache.readReadingContext('conv', 'v1', 0, 5, epochs)).toEqual(onePass('conv', 'v1', all, 6)!.reading);
     cache.sweep(retained, { now: supersededAt + STRUCTURE_RETENTION_WINDOW_MS + 1000 });
     expect(facts(cache, 'conv', 'v1')).toBeNull();
-    expect(facts(cache, 'conv', 'v2')).toEqual(onePass('conv', 'v2', all, [0, 6, 12]));
+    expect(facts(cache, 'conv', 'v2')).toEqual(onePass('conv', 'v2', all, 12));
   } finally { cache.close(); }
 });
 
@@ -135,10 +145,10 @@ it('refuses a native id whose key collides with a different value in the same ge
   const all = transcript(10);
   const cache = new ConversationStructureCache(undefined, { cachePath: path.join(root, 'cache') });
   try {
-    publish(cache, 'conv', 'v1', all, 0, 4);
+    build(cache, 'conv', 'v1', all, 4);
     const raw = new SqliteDatabase(cache.cachePath);
     try { expect(raw.prepare("UPDATE cache_native_ids SET value = 'colliding ' || value").run().changes).toBeGreaterThan(0); } finally { raw.close(); }
-    expect(() => publish(cache, 'conv', 'v2', all, 4, 10, 'v1')).toThrow('native id collision');
+    expect(() => append(cache, 'conv', 'v2', all, 4, 10, 'v1')).toThrow('native id collision');
     expect(facts(cache, 'conv', 'v2')).toBeNull();
   } finally { cache.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });

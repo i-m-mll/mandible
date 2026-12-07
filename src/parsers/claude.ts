@@ -352,9 +352,9 @@ export class ClaudeParser implements ConversationParser {
     const toolNameMap = new Map<string, string>();
     const agentCalls = new Map<string, {metadata:BlockMetadata; description?:string}>();
     if (options.resolver) {
-      const content = records.flatMap(record => Array.isArray(record.message?.content) ? record.message.content as Array<{type?:string;id?:string;tool_use_id?:string}> : []);
-      const called = new Set(content.flatMap(block => block.type === "tool_use" && block.id ? [block.id] : []));
-      for (const id of new Set(content.flatMap(block => block.type === "tool_result" && block.tool_use_id && !called.has(block.tool_use_id) ? [block.tool_use_id] : []))) {
+      // A call parsed in this batch replaces its resolved entry when its block is pushed, as in one pass.
+      const content = records.flatMap(record => Array.isArray(record.message?.content) ? record.message.content as Array<{type?:string;tool_use_id?:string}> : []);
+      for (const id of new Set(content.flatMap(block => block.type === "tool_result" && block.tool_use_id ? [block.tool_use_id] : []))) {
         const call = await options.resolver.toolCall(id);
         if (!call) continue;
         toolUseMap.set(id, call.position);
@@ -364,7 +364,6 @@ export class ClaudeParser implements ConversationParser {
       }
     }
     const spawnTasks: SpawnTask[] = [];
-    const commands = new Map<string, string>();
     const chatPartsByBlock = new Map<number, ChatContentPart[]>();
 
     for (let recordIndex = 0; recordIndex < records.length; recordIndex += 1) {
@@ -654,11 +653,8 @@ export class ClaudeParser implements ConversationParser {
           const output = claudeCommandOutput(block.content);
           if (invocation) {
             block.metadata.display_local_command = {kind:'invocation', ...invocation};
-            commands.set(rec.uuid, invocation.name);
           } else if (output) {
-            const commandName = rec.commandRun?.command || (rec.parentUuid ? commands.get(rec.parentUuid) : undefined);
-            block.metadata.display_local_command = {kind:'output', stream:output.stream, summary:output.summary, hasBody:!!output.body,
-              ...(rec.parentUuid ? {invocationUuid:rec.parentUuid} : {}), ...(commandName ? {commandName} : {})};
+            block.metadata.display_local_command = {kind:'output', stream:output.stream, summary:output.summary, hasBody:!!output.body};
           }
         }
         const sourceEventType = block.metadata.source_event_type
@@ -733,7 +729,7 @@ export class ClaudeParser implements ConversationParser {
       blocks,
       intents: [],
       cells: [],
-      awaitingIntent: null,
+      carry: { awaitingIntent: null, model: null },
       ...(options.sourceSnapshot ? { sourceSnapshot: options.sourceSnapshot } : {}),
       ...(providerTitle ? { providerTitle: title } : {}),
       ...(providerTitleSource ? { providerTitleSource } : {}),

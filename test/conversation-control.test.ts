@@ -729,10 +729,8 @@ describe("authoritative conversation control", () => {
     const parsed = await new CodexParser().parse(sourcePath);
     expect(parsed).not.toBeNull();
     if (!parsed) return;
-    expect(parsed.blocks[0].metadata).toMatchObject({
-      client_intent_id: "intent-native-turn",
-      chat_item: { type: "message", role: "user" },
-    });
+    expect(parsed.blocks[0].metadata).toMatchObject({ chat_item: { type: "message", role: "user" } });
+    expect(parsed.intents).toEqual([{ position: 0, clientId: "intent-native-turn" }]);
     db.prepare(`UPDATE conversations
       SET source_hash = ?, source_mtime = ?, block_count = ?
       WHERE id = 'conversation-1'`).run(
@@ -745,9 +743,9 @@ describe("authoritative conversation control", () => {
       filePath: sourcePath,
       expectedContentHash: parsed.conversation.source_hash,
       blocks: parsed.blocks,
+      links: { intents: parsed.intents, cells: parsed.cells, carry: parsed.carry },
       ...CURRENT_CONVERSATION_SOURCE_EPOCHS,
     });
-
 
     adapter.emit({ conversation_id: "conversation-1", generation, kind: "turn-started", turn_id: submitted.value.turn_id, at: 3 });
     adapter.emit({ conversation_id: "conversation-1", generation, kind: "turn-completed", turn_id: submitted.value.turn_id, at: 4 });

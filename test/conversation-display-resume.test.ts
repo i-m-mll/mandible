@@ -1,13 +1,10 @@
 import { expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { migratedMemoryDb } from './helpers/ledger-fixtures';
 import { testRuntimeRoot } from './helpers/runtime-isolation';
+import { buildByAppends, expectedHydration, splitFacts } from './helpers/append-split';
 import { setDb } from '../src/db';
-import { ConversationSourceStore } from '../src/conversations/source-store';
-import { getConversationStructureCache } from '../src/conversations/structure-cache';
-import { CURRENT_CONVERSATION_SOURCE_EPOCHS as epochs } from '../src/conversations/source-types';
 import { ClaudeParser } from '../src/parsers/claude';
 import { CodexParser } from '../src/parsers/codex';
 
@@ -24,6 +21,8 @@ const CLAUDE_ROWS = [
   assistant('a2', 'm1', [{ type: 'text', text: 'I will inspect.' }]),
   assistant('a3', 'm1', [{ type: 'tool_use', id: 'tool-1', name: 'Bash', input: { command: 'ls' } }]),
   result('u2', 'tool-1', 'README.md'),
+  // A request record repeats earlier calls without defining them.
+  claude({ type: 'api-request-blob', message: { content: [{ type: 'tool_use', id: 'tool-1', name: 'Bash', input: { command: 'ls' } }] } }),
   assistant('a4', 'm2', [{ type: 'tool_use', id: 'tool-2', name: 'Read', input: { file_path: '/tmp/project/README.md' } }]),
   assistant('a5', 'm2', [{ type: 'tool_use', id: 'tool-3', name: 'Bash', input: { command: 'false' } }]),
   result('u3', 'tool-3', 'exit 1', true),
@@ -34,6 +33,9 @@ const CLAUDE_ROWS = [
   assistant('a8', 'm4', [{ type: 'text', text: 'Waiting.' }]),
   claude({ uuid: 'u6', type: 'user', message: { role: 'user', content: 'Status?' } }),
   result('u7', 'tool-4', 'slept'),
+  assistant('a9', 'm5', [{ type: 'tool_use', id: 'agent-1', name: 'Agent', input: { description: 'Inspect settings', prompt: 'Look around', subagent_type: 'general-purpose' } }]),
+  claude({ uuid: 'u8', type: 'user', toolUseResult: { agentId: 'agent-new', description: 'Inspect settings', status: 'async_launched' },
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'agent-1', content: 'Background agent launched' }] } }),
 ];
 
 const turn = (id: string) => ({ internal_chat_message_metadata_passthrough: { turn_id: id } });
@@ -42,13 +44,16 @@ const codexMessage = (role: string, text: string, turnId: string) =>
 const call = (id: string, name: string, args: string, turnId: string) =>
   ({ type: 'response_item', payload: { type: 'function_call', call_id: id, name, arguments: args, ...turn(turnId) } });
 const output = (id: string, text: string) => ({ type: 'response_item', payload: { type: 'function_call_output', call_id: id, output: text } });
+const yielded = (id: string, type: string, seconds: number) => ({ type: 'response_item', payload: { type, call_id: id, output: `Script running with cell ID 106\nWall time ${seconds} seconds\nOutput:\n` } });
 
 /** A native turn whose assistant output resumes after an activity, results out of call order, and a second turn. */
 const CODEX_SESSION = '019a0000-0000-7000-8000-000000000001';
 const CODEX_ROWS = [
   { type: 'session_meta', payload: { id: CODEX_SESSION, cwd: '/tmp/project' } },
   { type: 'event_msg', payload: { type: 'task_started', turn_id: 't1' } },
+  { type: 'turn_context', payload: { model: 'gpt-fixture', cwd: '/tmp/project' } },
   codexMessage('user', 'Please list files', 't1'),
+  { type: 'event_msg', payload: { type: 'user_message', client_id: 'intent-1', message: 'Please list files' } },
   { type: 'response_item', payload: { type: 'reasoning', summary: [{ type: 'summary_text', text: 'Listing first.' }], ...turn('t1') } },
   codexMessage('assistant', 'I will inspect.', 't1'),
   call('c1', 'shell', '{"command":["ls"]}', 't1'),
@@ -64,6 +69,12 @@ const CODEX_ROWS = [
   call('c3', 'shell', '{"command":["sleep","1"]}', 't2'),
   codexMessage('assistant', 'Waiting.', 't2'),
   output('c3', 'slept'),
+  { type: 'response_item', payload: { type: 'custom_tool_call', call_id: 'origin', name: 'exec', input: 'text(await sleep(90));' } },
+  yielded('origin', 'custom_tool_call_output', 31),
+  { type: 'response_item', payload: { type: 'function_call', call_id: 'continuation', name: 'wait', arguments: '{"cell_id":"106"}' } },
+  yielded('continuation', 'function_call_output', 61),
+  { type: 'response_item', payload: { type: 'function_call', call_id: 'terminal', name: 'wait', arguments: '{"cell_id":"106"}' } },
+  output('terminal', 'Script completed\nWall time 12.3 seconds\nOutput:\nslept'),
 ].map((row, index) => ({ timestamp: `2026-07-02T00:00:${String(index).padStart(2, '0')}.000Z`, ...row }));
 
 type Fixture = { provider: 'claude_code' | 'codex'; rows: readonly unknown[]; file: (root: string) => string; parser: () => ClaudeParser | CodexParser; session: string };
@@ -74,58 +85,50 @@ const FIXTURES: Fixture[] = [
     file: root => path.join(root, '.codex', 'sessions', `rollout-2026-07-02T00-00-00-${CODEX_SESSION}.jsonl`) },
 ];
 
-/**
- * Publishes the transcript's records in the given slices through the ingestion append path and decodes the cached facts of the last version.
- * Each slice carries the one-pass parser's blocks for its records, so only storage and display derivation differ from one pass.
- */
 async function build(fixture: Fixture, cuts: readonly number[]) {
   const root = fs.mkdtempSync(path.join(testRuntimeRoot, 'display-resume-'));
   const db = migratedMemoryDb();
   setDb(db);
-  try {
-    const file = fixture.file(root);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const lines = fixture.rows.map(row => `${JSON.stringify(row)}\n`);
-    fs.writeFileSync(file, lines.join(''));
-    const parsedAll = (await fixture.parser().parse(file))!.blocks;
-    fs.writeFileSync(file, '');
-    let blocks = 0;
-    let snapshot: { byteLength: number } & Record<string, unknown> | undefined;
-    let version = '';
-    let written = 0;
-    for (const to of cuts) {
-      fs.appendFileSync(file, lines.slice(written, to).join(''));
-      written = to;
-      const bytes = fs.readFileSync(file);
-      const hash = createHash('sha256').update(bytes).digest('hex');
-      const first = !version;
-      const parsed = { blocks: parsedAll.filter(block => (block.metadata.source_record_ordinal ?? -1) < to && block.position >= blocks) };
-      if (!parsed.blocks.length) continue;
-      const count = blocks + parsed.blocks.length;
-      const sourceSnapshot = first ? (await fixture.parser().parse(file))!.sourceSnapshot! : { ...snapshot!, kind: 'append' as const, byteLength: bytes.length, completeLineCount: to,
-        tailHash: createHash('sha256').update(bytes.subarray(Math.max(0, bytes.length - 4096))).digest('hex'),
-        appendRanges: [{ byteStart: snapshot!.byteLength, byteEnd: bytes.length, contentHash: createHash('sha256').update(bytes.subarray(snapshot!.byteLength)).digest('hex') }] };
-      if (first) db.prepare(`INSERT INTO conversations(id,source,source_hash,source_mtime,title,started_at,session_id,block_count,created_at,updated_at)
-        VALUES('conv',?,?,0,'Resume','2026-11-01',?,?,'2026-11-01','2026-11-01')`).run(fixture.provider, hash, fixture.session, count);
-      version = await new ConversationSourceStore(db).recordConversation({ conversationId: 'conv', provider: fixture.provider, nativeSessionId: fixture.session,
-        filePath: file, blocks: parsed.blocks, sourceSnapshot, ...(first ? {} : { structuralMode: 'append' as const, blockCount: count }), ...epochs });
-      db.prepare("UPDATE conversations SET block_count = ?, source_hash = ? WHERE id = 'conv'").run(count, hash);
-      blocks = count;
-      snapshot = sourceSnapshot as typeof snapshot;
-    }
-    const cache = getConversationStructureCache(db);
-    return { page: cache.readPage('conv', version, { offset: 0, limit: blocks, epochs }), presentation: cache.readPresentationIndex('conv', version, epochs),
-      reading: cache.readReadingContext('conv', version, 0, blocks - 1, epochs) };
-  } finally { db.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  const built = await buildByAppends(db, 'conv', { ...fixture, lines: fixture.rows.map(row => `${JSON.stringify(row)}\n`), file: fixture.file(root) }, cuts);
+  return { ...built, close: () => { db.close(); fs.rmSync(root, { recursive: true, force: true }); } };
+}
+
+async function facts(fixture: Fixture, cuts: readonly number[]) {
+  const built = await build(fixture, cuts);
+  try { return splitFacts(built); } finally { built.close(); }
 }
 
 for (const fixture of FIXTURES) {
-  it(`decodes ${fixture.provider} transcripts built by appends at every record boundary to the facts of one pass`, async () => {
+  it(`parses and decodes ${fixture.provider} transcripts appended at every record boundary to the blocks and facts of one pass`, async () => {
     const records = fixture.rows.length;
-    const reference = await build(fixture, [records]);
-    expect(reference.page?.rows.length).toBeGreaterThan(records / 2);
+    const reference = await facts(fixture, [records]);
+    expect(reference.facts?.page?.rows.length).toBeGreaterThan(records / 2);
+    expect(reference.hydrated).toEqual(reference.blocks.map(block => expectedHydration(block, reference.intents)));
+    if (fixture.provider === 'codex') {
+      expect(reference.intents).toHaveLength(1);
+      expect(reference.blocks.filter(block => block.type === 'assistant_message').every(block => block.metadata.model === 'gpt-fixture')).toBe(true);
+    }
     const splits = [Array.from({ length: records }, (_, index) => index + 1),
       ...Array.from({ length: records - 1 }, (_, index) => [index + 1, records])];
-    for (const cuts of splits) expect(await build(fixture, cuts), `cuts ${cuts.join(',')}`).toEqual(reference);
-  }, 60_000);
+    for (const cuts of splits) expect(await facts(fixture, cuts), `cuts ${cuts.join(',')}`).toEqual(reference);
+  });
 }
+
+it('gives a window holding only a call the outcome and targets of its later result', async () => {
+  for (const fixture of FIXTURES) {
+    const built = await build(fixture, [fixture.rows.length]);
+    try {
+      const call = (id: string) => built.blocks.find(block => block.type === 'tool_use' && block.metadata.tool_id === id)!.position;
+      if (fixture.provider === 'claude_code') {
+        expect((await built.window(call('tool-3')))?.execution.state).toBe('failed');
+        expect((await built.window(call('agent-1')))?.targets).toEqual([expect.objectContaining({ kind: 'subagent', agentId: 'agent-new' })]);
+      } else {
+        expect((await built.window(call('c1')))?.execution).toEqual({ state: 'completed', provenance: 'paired-result' });
+        // Each continuation keeps its own frame's state: the origin yielded a running cell, which is not current execution without the live session,
+        // and the terminal wait completed it.
+        expect((await built.window(call('origin')))?.execution.state).toBe('unknown');
+        expect((await built.window(call('terminal')))?.execution.state).toBe('completed');
+      }
+    } finally { built.close(); }
+  }
+});
