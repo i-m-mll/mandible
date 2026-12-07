@@ -321,8 +321,9 @@ conversation_search_failure_text() {
     | "Search \(.state) (\(.reason)): \(if .detail then "the daemon failed: \(.detail)" else $text[.reason] end)"'
 }
 
-conversation_search_coverage_warning() {
-  jq -r '
+# jq definitions shared by the search renderers: the coverage warning and one result line.
+CONVERSATION_SEARCH_JQ='
+  def coverage_warning:
     {
       source_unavailable: "transcript no longer on disk",
       source_changed: "transcript changed during the search",
@@ -339,8 +340,21 @@ conversation_search_coverage_warning() {
           then "Stopped at the deadline: searched \(.coverage.scanned) of \(.coverage.eligible) conversations."
           else "Searched \(.coverage.scanned) of \(.coverage.eligible) conversations. Not searched:" end,
           (.coverage.unread | to_entries[] | "  \(.value.count) \($text[.key] // "transcript not indexed yet") (\(.key)), e.g. \(.value.examples | join(", "))")
-      end'
-}
+      end;
+  def limit_warning($requested):
+    select(.limit < $requested) | "Warning: --limit \($requested) exceeds the server cap; at most \(.limit) hits are returned.";
+  def result_lines:
+    .results[] |
+    .conversation as $c |
+    ($c.source | sub("claude_code"; "claude")) as $source |
+    ($c.started_at[0:10] // "?") as $date |
+    ($c.title // "" | if length > 60 then .[0:60] + "..." else . end) as $title |
+    if .block then
+      "[\($source)] \($date) | \"\($title)\" | \(.block.role): \(.snippet)"
+    else
+      "[\($source)] \($date) | \"\(.snippet)\""
+    end;
+'
 
 conversation_search() {
   local query="" provider="all" role="" since="" limit=20 title=0 exact=0 json=0 source request response
@@ -353,33 +367,29 @@ conversation_search() {
   if [[ -n "$role" ]]; then request="${request}&role=$(urlencode "$role")"; fi
   if [[ -n "$since" ]]; then request="${request}&since=$(urlencode "$since")"; fi
   if (( title )); then request="${request}&title=true"; fi
-  if (( exact )); then request="${request}&exact=true"; fi
-  response=$(conversation_search_read "$request" "$exact") || return $?
-  local state
-  state=$(printf '%s\n' "$response" | jq -r '.state // "complete"')
-  if [[ "$state" != complete ]]; then
-    if (( json )); then printf '%s\n' "$response" | jq .; fi
-    printf '%s\n' "$response" | conversation_search_failure_text >&2
-    return 1
-  fi
-  printf '%s\n' "$response" | conversation_search_coverage_warning >&2
-  printf '%s\n' "$response" | jq -r --argjson requested "$limit" \
-    'select(.limit < $requested) | "Warning: --limit \($requested) exceeds the server cap; at most \(.limit) hits are returned."' >&2
-  if (( json )); then
-    printf '%s\n' "$response" | jq .
+  if (( exact )); then
+    request="${request}&exact=true"
+    response=$(conversation_search_read "$request" 1) || return $?
+    if [[ "$(printf '%s\n' "$response" | jq -r '.state // "complete"')" != complete ]]; then
+      if (( json )); then printf '%s\n' "$response" | jq .; fi
+      printf '%s\n' "$response" | conversation_search_failure_text >&2
+      return 1
+    fi
   else
-    printf '%s\n' "$response" | jq -r '
-      .results[] |
-      .conversation as $c |
-      ($c.source | sub("claude_code"; "claude")) as $source |
-      ($c.started_at[0:10] // "?") as $date |
-      ($c.title // "" | if length > 60 then .[0:60] + "..." else . end) as $title |
-      if .block then
-        "[\($source)] \($date) | \"\($title)\" | \(.block.role): \(.snippet)"
-      else
-        "[\($source)] \($date) | \"\(.snippet)\""
-      end'
+    response=$(api_get "$request") || return $?
   fi
+  if (( json )); then
+    printf '%s\n' "$response" | jq -r --argjson requested "$limit" "$CONVERSATION_SEARCH_JQ coverage_warning, limit_warning(\$requested)" >&2
+    printf '%s\n' "$response" | jq .
+    return 0
+  fi
+  # One jq pass renders everything; lines bound for stderr carry a leading \x01.
+  local line
+  printf '%s\n' "$response" | jq -r --argjson requested "$limit" \
+    "$CONVERSATION_SEARCH_JQ (coverage_warning, limit_warning(\$requested) | \"\\u0001\" + .), result_lines" |
+    while IFS= read -r line; do
+      if [[ "$line" == $'\x01'* ]]; then printf '%s\n' "${line:1}" >&2; else printf '%s\n' "$line"; fi
+    done
 }
 
 # Issue 71a287e — on-demand credential-leak sweep over the normalized index.

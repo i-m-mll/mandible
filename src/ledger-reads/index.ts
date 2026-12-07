@@ -37,10 +37,11 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
   let closing = false;
   let nextId = 1;
   const slots: ReaderSlot[] = Array.from({ length: size }, () => ({ worker: null, pending: new Map() }));
-  const conversationSlot: ReaderSlot = { worker: null, pending: new Map() };
+  /** Conversation reads parse transcripts; their own threads keep them from queueing ordinary reads. */
+  const conversationSlots: ReaderSlot[] = Array.from({ length: size }, () => ({ worker: null, pending: new Map() }));
   /** Full-text scans run here, so a long scan never queues the ordinary conversation reads behind it. */
   const searchSlot: ReaderSlot = { worker: null, pending: new Map() };
-  const allSlots = [...slots, conversationSlot, searchSlot];
+  const allSlots = [...slots, ...conversationSlots, searchSlot];
   interface Mirror {
     key: string;
     update: SearchUpdate;
@@ -242,7 +243,7 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
           return value;
         });
       }
-      const slot = isConversationRead(kind) ? conversationSlot : slots.reduce((best, candidate) => candidate.pending.size < best.pending.size ? candidate : best);
+      const slot = (isConversationRead(kind) ? conversationSlots : slots).reduce((best, candidate) => candidate.pending.size < best.pending.size ? candidate : best);
       return workerRun(slot, kind, params);
     },
     async close() {

@@ -125,6 +125,16 @@ export async function conversationSidebar(db: Db, input: {
     }
   });
 }
+const SNIPPET_BUDGET_MS = 250;
+
+async function withinBudget<T>(work: Promise<T>, deadline: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<null>(resolve => { timer = setTimeout(resolve, Math.max(0, deadline - performance.now()), null); });
+  work.catch(() => {});
+  try { return await Promise.race([work, expired]); }
+  finally { clearTimeout(timer); }
+}
+
 interface RankedConversation {
   id: string;
   hit: ProseHit | null;
@@ -186,33 +196,36 @@ export async function conversationSearch(db: Db, input: {
     return { ranked, rows: conversationSearchRows(db, { ids }), tags: conversationTags(db, ids) };
   });
   const needles = proseQueryNeedles(text);
-  const reader = new ConversationSourceReader(db);
-  const results = [];
-  let accepted = 0;
-  for (const entry of blockType ? ranked : ranked.slice(offset, offset + limit)) {
-    if (results.length >= limit) break;
+  // A cold compressed transcript decodes whole before its block can be read, and decodes run two
+  // at a time. Without a role filter, a snippet that misses the budget shows the title instead;
+  // its decode continues and warms the cache.
+  const snippetDeadline = performance.now() + SNIPPET_BUDGET_MS;
+  const shown = async (entry: RankedConversation) => {
     const conversation = rows.get(entry.id);
-    if (!conversation) continue;
-    let block: Record<string, unknown> | null = null;
-    let snippet: string | null = null;
+    if (!conversation) return null;
     if (entry.hit?.positions.length) {
-      const read = await reader.readPositions(entry.id, entry.hit.positions);
-      if (read.status === "source") {
-        const byPosition = new Map(read.value.map(value => [value.position, value]));
-        const chosen = entry.hit.positions.map(position => byPosition.get(position)).find(value => value && (!blockType || value.type === blockType));
-        if (chosen) {
-          block = { ...chosen, content: "" };
-          snippet = proseSnippet(maskUnverifiedCandidates(chosen.content).text, needles);
-        }
-      }
+      const positions = blockType ? entry.hit.positions : entry.hit.positions.slice(0, 1);
+      const reading = new ConversationSourceReader(db).readPositions(entry.id, positions);
+      const read = blockType ? await reading : await withinBudget(reading, snippetDeadline);
+      const byPosition = read?.status === "source" ? new Map(read.value.map(value => [value.position, value])) : new Map();
+      const chosen = positions.map(position => byPosition.get(position)).find(value => value && (!blockType || value.type === blockType));
+      if (chosen)
+        return { conversation, block: { ...chosen, content: "" } as Record<string, unknown>, snippet: proseSnippet(maskUnverifiedCandidates(chosen.content).text, needles) };
     }
-    if (!block) {
-      if (blockType) continue;
-      const title = maskUnverifiedCandidates(conversation.title || "").text;
-      snippet = (entry.titleMatch ? snippetFor(title, phrase) : null) ?? title;
+    if (blockType) return null;
+    const title = maskUnverifiedCandidates(conversation.title || "").text;
+    return { conversation, block: null, snippet: (entry.titleMatch ? snippetFor(title, phrase) : null) ?? title };
+  };
+  const results = [];
+  let skipped = 0;
+  const pending = blockType ? ranked : ranked.slice(offset, offset + limit);
+  for (let start = 0; start < pending.length && results.length < limit; start += limit) {
+    for (const [index, item] of (await Promise.all(pending.slice(start, start + limit).map(shown))).entries()) {
+      if (!item || results.length >= limit) continue;
+      if (blockType && skipped++ < offset) continue;
+      const id = pending[start + index].id;
+      results.push({ conversation: mapSearchConversation(item.conversation, tags.get(id)!), block: item.block, snippet: item.snippet });
     }
-    if (blockType && accepted++ < offset) continue;
-    results.push({ conversation: mapSearchConversation(conversation, tags.get(entry.id)!), block, snippet });
   }
   return response(200, { results, total: ranked.length, limit, ...(prose ? { coverage: prose.coverage } : {}) });
 }
