@@ -2,8 +2,9 @@
 /**
  * Checks the append contract over real provider transcripts: for a sample of the user's Claude and Codex transcripts, publishing
  * the records in slices ending at random record boundaries must reproduce the one-pass build's parsed blocks, addressed intents,
- * hydrated blocks and decoded cache facts. It also reports native turn ids that recur after another turn began, which the fold's
- * resume seed assumes never happens.
+ * hydrated blocks and decoded cache facts. It also reports native turn ids that recur after another turn began (a resumed fold
+ * keys such a block differently when it is an assistant segment), and per append the blocks re-derived from its resume position
+ * and its publication time.
  *
  *   scripts/bun-runtime.sh --exec scripts/append-split-check.ts [--modulus 16] [--splits 3] [--seed 1] [--max-bytes N] [--only <text> [--cuts a,b,...]]
  *
@@ -71,11 +72,13 @@ if (!process.argv.includes("--isolated-child")) {
     return { at, actual, expected };
   };
   /** Builds one copy of the transcript under its own conversation and path, then releases the native identity for the next build. */
+  const appends: Array<{ resumed: number; ms: number }> = [];
   const build = async (input: (typeof sources)[number] & { session: string; lines: string[] }, cuts: number[]) => {
     const id = `split-${conversation++}`;
     // Decoded facts name their conversation and source version; each build has its own, so compare them under one name.
     try {
       const built = await buildByAppends(db, id, { ...input, file: path.join(root, id, input.file) }, cuts);
+      appends.push(...built.appends);
       return JSON.parse(JSON.stringify(splitFacts(built)).replaceAll(id, "conversation").replaceAll(built.version, "version")) as ReturnType<typeof splitFacts>;
     }
     finally { db.prepare("UPDATE conversations SET session_id = '' WHERE id = ?").run(id); }
@@ -121,6 +124,9 @@ if (!process.argv.includes("--isolated-child")) {
     }
   }
   db.close();
-  console.log(JSON.stringify({ ...report, seconds: (Date.now() - started) / 1000, sampled: sources.length, modulus, splits }, null, 2));
+  const quantiles = (values: number[]) => { const sorted = [...values].sort((a, b) => a - b); const at = (q: number) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+    return sorted.length ? { p50: at(0.5), p95: at(0.95), max: sorted.at(-1) } : null; };
+  const appendCost = { appends: appends.length, resumedBlocks: quantiles(appends.map(append => append.resumed)), ms: quantiles(appends.map(append => append.ms)) };
+  console.log(JSON.stringify({ ...report, appendCost, seconds: (Date.now() - started) / 1000, sampled: sources.length, modulus, splits }, null, 2));
   process.exitCode = report.mismatches.length || report.failures.length ? 1 : 0;
 }

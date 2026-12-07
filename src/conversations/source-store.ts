@@ -481,7 +481,7 @@ export class ConversationSourceStore {
     return {
       toolCall: async toolId => read(cache.findToolPosition(conversationId, toolId, versionId, epochs)),
       cell: async cellId => read(cache.findCellPosition(conversationId, cellId, versionId, epochs)),
-      carry: cache.carry(conversationId, versionId, epochs) ?? undefined,
+      carry: cache.resume(conversationId, versionId, epochs)?.carry,
     };
   }
 

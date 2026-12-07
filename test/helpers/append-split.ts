@@ -28,6 +28,8 @@ export async function buildByAppends(db: Db, conversationId: string, source: Spl
   let version = '';
   let written = 0;
   let consumed = 0;
+  /** Each append's blocks re-derived from its base's resume position, and its publication time. */
+  const appends: Array<{ resumed: number; ms: number }> = [];
   for (const to of cuts) {
     fs.appendFileSync(source.file, source.lines.slice(written, to).join(''));
     written = to;
@@ -47,9 +49,12 @@ export async function buildByAppends(db: Db, conversationId: string, source: Spl
       appendRanges: [{ byteStart: snapshot!.byteLength, byteEnd: bytes.length, contentHash: createHash('sha256').update(bytes.subarray(snapshot!.byteLength)).digest('hex') }] };
     if (first) db.prepare(`INSERT INTO conversations(id,source,source_hash,source_mtime,title,started_at,session_id,block_count,created_at,updated_at)
       VALUES(?,?,?,0,'Split','2026-11-01',?,?,'2026-11-01','2026-11-01')`).run(conversationId, source.provider, hash, source.session, count);
+    const resumed = first ? null : published.length - getConversationStructureCache(db).resume(conversationId, version, epochs)!.position;
+    const started = performance.now();
     version = await store.recordConversation({ conversationId, provider: source.provider, nativeSessionId: source.session,
       filePath: source.file, blocks: parsed.blocks, sourceSnapshot, links: { intents: parsed.intents, cells: parsed.cells, carry: parsed.carry },
       ...(first ? {} : { structuralMode: 'append' as const, blockCount: count }), ...epochs });
+    if (resumed !== null) appends.push({ resumed, ms: performance.now() - started });
     db.prepare('UPDATE conversations SET block_count = ?, source_hash = ? WHERE id = ?').run(count, hash, conversationId);
     published.push(...parsed.blocks);
     intents.push(...parsed.intents);
@@ -73,7 +78,7 @@ export async function buildByAppends(db: Db, conversationId: string, source: Spl
   };
   const hydrated = (read?.value ?? []).map(block => ({ position: block.position, type: block.type, role: block.role, content: block.content, dag_uuid: block.dag_uuid,
     timestamp: block.timestamp, metadata: JSON.parse(block.metadata_json) }));
-  return { blocks: published, intents, hydrated, facts, window, version };
+  return { blocks: published, intents, hydrated, facts, window, version, appends };
 }
 
 /** What every split must reproduce: parsed blocks, their addressed intents, hydrated blocks and the decoded cache facts. */

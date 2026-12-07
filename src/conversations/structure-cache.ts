@@ -820,11 +820,10 @@ export class ConversationStructureCache {
       .get(conversation.cache_id, cellKey(cellId), conversation.block_count) as { position: number } | undefined)?.position ?? null;
   }
 
-  /** The user message awaiting its client intent event as of `sourceVersionId`. */
-  /** The parser state the version's records leave in effect. */
-  carry(conversationId: string, sourceVersionId: string, epochs: ConversationSourceEpochs): ParserCarry | null {
+  /** Where an append to `sourceVersionId` resumes the fold, and the parser state the version's records leave in effect. */
+  resume(conversationId: string, sourceVersionId: string, epochs: ConversationSourceEpochs): VersionResume | null {
     const conversation = this.cachedConversation(conversationId, sourceVersionId, epochs);
-    return conversation ? this.versionResume(conversation.cache_id, sourceVersionId).carry : null;
+    return conversation ? this.versionResume(conversation.cache_id, sourceVersionId) : null;
   }
 
   findToolPosition(conversationId: string, toolId: string, sourceVersionId?: string, epochs?: ConversationSourceEpochs): number | null {
