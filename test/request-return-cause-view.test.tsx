@@ -21,9 +21,10 @@ const request = (fields: Partial<MandibleRequest>): MandibleRequest => ({
 });
 const reviewFixtures = [
   { name: 'request actions', method: 'GET' as const, path: `/api/requests/${id}/actions`, respond: () => jsonFixture([]) },
+  { name: 'request briefing groups', method: 'GET' as const, path: `/api/requests/${id}/briefing-groups`, respond: () => jsonFixture({ briefing_groups: [] }) },
   { name: 'request review', method: 'GET' as const, path: `/api/requests/${id}/review`, respond: () => jsonFixture({
     round: { id: 'round', owner: { kind: 'request_revision', request_id: id }, bindings: [] },
-    versions: [], annotations: [], drafts: [], editable_files: [], group_context: [], group_context_history: [],
+    versions: [], annotations: [], drafts: [], editable_files: [],
     narrative: null, narrative_report: null, narrative_questions: [],
     active_answer_event_ids: [], active_annotation_event_ids: [], frozen_head: null, comparison_head: null,
     returned: null, status: 'pending', precondition: { expected_revision: 1, expected_custody_generation: 0 },

@@ -8,8 +8,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { commitArtifactSourceMove, getArtifactCurrentSource, planArtifactSourceMove, sourceKey,
   type ArtifactLifecycleErrorCode } from "./artifact-source.js";
-import { CommittedSourceUnavailableError, readCommittedReviewFiles, readCommittedReviewPath } from "./artifact-commit-source.js";
-import { decodeArtifactUtf8 } from "./artifact-content.js";
+import { readCommittedReviewFiles, readCommittedReviewPath } from "./artifact-commit-source.js";
 import type { CanonicalArtifactVersionRecord } from "./contracts.js";
 import type { Db } from "./db.js";
 import { isGitObjectId } from "./git-change-review.js";
@@ -197,31 +196,3 @@ export function moveReviewedRenames(db: Db, merge: { project_id: string; branch:
   });
 }
 
-/**
- * Repository files pinned at a protected head, read back by their pinned
- * commit. A request review round stores the references and reads the bytes
- * whenever it is shown, so its documents never follow the branch.
- */
-export function readPinnedRepositoryFiles<Reference extends { project_id: string; commit_sha: string | null; path: string }>(
-  db: Db, references: readonly Reference[],
-): Array<Reference & { content: string | null }> {
-  const key = (project: string, commit: string) => JSON.stringify([project, commit]);
-  const sources = new Map<string, { project: string; commit: string; paths: Set<string> }>();
-  for (const { project_id, commit_sha, path } of references) {
-    if (!commit_sha) continue;
-    const source = sources.get(key(project_id, commit_sha)) ?? { project: project_id, commit: commit_sha, paths: new Set<string>() };
-    source.paths.add(path);
-    sources.set(key(project_id, commit_sha), source);
-  }
-  const content = new Map<string, Map<string, string | null>>();
-  for (const [sourceKey, { paths, ...source }] of sources) {
-    try {
-      const files = readCommittedReviewFiles(db, { ...source, paths: [...paths], maxFileBytes: 1024 * 1024 });
-      content.set(sourceKey, new Map(files.map(file => [file.path, decodeArtifactUtf8(file.bytes)])));
-    } catch (error) {
-      if (!(error instanceof CommittedSourceUnavailableError)) throw error;
-    }
-  }
-  return references.map(reference => ({ ...reference,
-    content: reference.commit_sha ? content.get(key(reference.project_id, reference.commit_sha))?.get(reference.path) ?? null : null }));
-}

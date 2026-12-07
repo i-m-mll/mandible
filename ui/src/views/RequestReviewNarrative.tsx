@@ -8,11 +8,12 @@ import {
 import { getRequestDiffFile, type RequestReviewProjection } from '../api';
 import { ChangeFilePanel, ChangeList } from '../components/ChangeList';
 import { Icon } from '../components/icons/Icon';
+import type { RequestBriefingGroup } from '../../../src/contracts';
 import { appTip } from '../components/shared/AppHoverTips';
 import { usePersistedViewState } from '../hooks/usePersistedViewState';
 import { DocumentCommentSurface, type DocumentCommentSelection } from '../components/shared/DocumentComments';
 import type { MarkdownDirective, MarkdownDirectiveRenderer, MarkdownDocumentHandle, MarkdownSelection } from '../components/MarkdownDocument';
-import { RequestReviewMarkdown, RequestReviewTextFile, requestReviewDocumentThreads, requestReviewMarkdownMarks, type RequestReviewBinding, type RequestReviewState } from './RequestReview';
+import { RequestFileBriefingLinks, RequestReviewMarkdown, RequestReviewTextFile, requestReviewDocumentThreads, requestReviewMarkdownMarks, type RequestReviewBinding, type RequestReviewState } from './RequestReview';
 import { BRIEFING_MARKDOWN_PREVIEW, BriefingDirectiveControls } from './feedback/BriefingDirectiveControls';
 import { requestReviewHref } from './request-review-navigation';
 
@@ -25,9 +26,10 @@ const noFiles: RequestChangeReport['files'] = [];
 const foldState = (value: unknown): Record<string, boolean> => value && typeof value === 'object'
   ? Object.fromEntries(Object.entries(value).filter(([, expanded]) => typeof expanded === 'boolean')) : {};
 
-export function RequestReviewNarrative({ id, review, onFile }: {
+export function RequestReviewNarrative({ id, review, briefingGroups, onFile }: {
   id: string;
   review: RequestReviewState;
+  briefingGroups: readonly RequestBriefingGroup[];
   onFile: (index: number) => void;
 }) {
   const data = review.data!;
@@ -91,7 +93,7 @@ export function RequestReviewNarrative({ id, review, onFile }: {
   const panel = (key: string, index: number, children: ReactNode) => <ChangeFilePanel file={files[index]}
     className="request-review__narrative-change" expanded={folds[key] ?? true}
     onExpandedChange={expanded => setFolds(current => ({ ...current, [key]: expanded }))}
-    trailingActions={openInFileOrder(index)}>{children}</ChangeFilePanel>;
+    trailingActions={<><RequestFileBriefingLinks groups={briefingGroups} index={index} />{openInFileOrder(index)}</>}>{children}</ChangeFilePanel>;
   const remainingFiles = files.flatMap((file, index) => loaded.get(index) || indices.includes(index) && !loaded.has(index)
     ? [] : [{ file, index }]);
   function openInFileOrder(index: number) {
@@ -117,7 +119,8 @@ export function RequestReviewNarrative({ id, review, onFile }: {
         const entry = loaded.get(reference.index);
         const hunk = matched.get(reference);
         return createPortal(panel(`change:${reference.start}`, reference.index,
-          entry && hunk && change(entry, reference.index, hunk)), element);
+          entry && hunk ? change(entry, reference.index, hunk)
+            : loaded.has(reference.index) && <UnresolvedQuote quote={reference.quote} />), element);
       }
       if (embed?.kind === 'question') {
         return createPortal(<NarrativeQuestion question={embed.question} review={review} source={source} binding={binding} />, element);
@@ -138,6 +141,10 @@ export function RequestReviewNarrative({ id, review, onFile }: {
       renderTextFile={(_file, pair, index, view) => <RequestReviewTextFile review={review} pair={pair} index={remainingFiles[index].index} view={view} />}
       ariaLabel="Other request changes" />}
   </div>;
+}
+
+function UnresolvedQuote({ quote }: { quote: string }) {
+  return <pre className="request-review__unresolved-quote">{quote}</pre>;
 }
 
 function NarrativeQuestion({ question, review, source, binding }: {

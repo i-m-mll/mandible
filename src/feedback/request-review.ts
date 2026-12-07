@@ -3,7 +3,6 @@ import { appendDirectiveAnswer, readDirectiveAnswer } from "./review-answers.js"
 import { BriefingStoreError } from "./briefing-errors.js";
 import { canEditRequestFile, canEditRequestFiles, requestDrafts } from "./request-drafts.js";
 import type { ReviewChangeEdit } from "./request-draft-types.js";
-import { readGroupContext, requestGroupContext, storedGroupContext } from "./briefing-group-context.js";
 import { canonicalJson } from "../canonical-json.js";
 import { requestSnapshotDigest } from "../request-snapshot.js";
 import type { Db } from "../db.js";
@@ -68,24 +67,6 @@ export function ensureRequestReviewRound(db: Db, round: RequestReviewRound): voi
   if (!db.prepare("SELECT 1 FROM review_rounds WHERE id = ?").get(round.id)) {
     createReviewRound(db, round.id, round.owner, round.bindings);
   }
-}
-
-function pinRequestGroupContext(db: Db, request: MandibleRequest, round: RequestReviewRound, retain: boolean) {
-  const stored = storedGroupContext(db, round.id);
-  if (stored !== null) return stored;
-  if (request.status !== "pending") return [];
-  const captured = requestGroupContext(db, request);
-  if (!captured?.references.length) return [];
-  if (!retain) return readGroupContext(db, captured.references);
-  return db.transaction(() => {
-    const existing = storedGroupContext(db, round.id);
-    if (existing !== null) return existing;
-    captured.retain();
-    ensureRequestReviewRound(db, round);
-    db.prepare("INSERT INTO briefing_request_group_snapshots (round_id, snapshot_json) VALUES (?, ?)")
-      .run(round.id, JSON.stringify(captured.references));
-    return readGroupContext(db, captured.references);
-  }).immediate();
 }
 
 function requestQuestions(db: Db, request: MandibleRequest, round: RequestReviewRound, reviewerId: string | null) {
@@ -277,7 +258,10 @@ export async function readRequestReviewSource(db: Db, root: string | null, sourc
   if ("text" in source) return source.text;
   if (source.kind === "request_narrative") {
     const row = db.prepare("SELECT narrative FROM requests WHERE id = ?").get(source.request_id) as { narrative: string | null } | null;
-    return row?.narrative != null && requestSnapshotDigest(row.narrative) === source.sha256 ? row.narrative : null;
+    if (row?.narrative != null && requestSnapshotDigest(row.narrative) === source.sha256) return row.narrative;
+    const revised = db.prepare("SELECT narrative FROM request_narrative_revisions WHERE request_id = ? AND sha256 = ?")
+      .get(source.request_id, source.sha256) as { narrative: string } | null;
+    return revised?.narrative ?? null;
   }
   if (!root || source.format === "binary" || !source.path || !source.blob) return null;
   const result = await readGitFilePair(root, { merge_base_sha: source.commit, head_sha: source.commit },
@@ -320,9 +304,8 @@ export function resolveRequestReviewComment(db: Db, request: MandibleRequest, re
   return matches.length === 1 ? matches[0] : null;
 }
 
-export async function readRequestReview(db: Db, request: MandibleRequest, reviewerId: string | null, retainGroupContext = true) {
-  const { round, versions, returned, approved, revised, notes, prior, active } = requestReviewRoots(db, request, reviewerId);
-  const group_context = reviewerId ? pinRequestGroupContext(db, request, round, retainGroupContext) : [];
+export async function readRequestReview(db: Db, request: MandibleRequest, reviewerId: string | null) {
+  const { round, versions, returned, approved, notes, prior, active } = requestReviewRoots(db, request, reviewerId);
   const drafts = reviewerId ? requestDrafts(db, request.id, reviewerId) : [];
   const editable_files = canEditRequestFiles(request) ? request.change_report!.files.flatMap((file, index) =>
     canEditRequestFile(file) ? [{ index, path: file.new_path }] : []) : [];
@@ -371,12 +354,8 @@ export async function readRequestReview(db: Db, request: MandibleRequest, review
   }
   const questions = requestQuestions(db, request, round, request.status === "pending" ? reviewerId : null);
   const submitted = returned ?? approved;
-  const group_context_history = reviewerId ? revised.flatMap(({ round_id, revision }) => {
-    const groups = storedGroupContext(db, round_id);
-    return groups?.length ? [{ round_id, revision, groups }] : [];
-  }) : [];
   return {
-    round, versions, annotations, drafts, editable_files, group_context, group_context_history,
+    round, versions, annotations, drafts, editable_files,
     narrative: request.narrative ?? null, narrative_report: request.narrative ? request.change_report ?? null : null,
     narrative_questions: questions.map(question => ({ ...question,
       effective_response: submitted?.answers.find(answer => answer.directive_key === question.directive.key) ?? question.effective_response,

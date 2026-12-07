@@ -1,3 +1,4 @@
+import { requestBriefingGroups } from "../feedback/briefing-group-context.js";
 import { requestNarrativeProblems } from "../request-narrative-check.js";
 import { BriefingStoreError } from "../feedback/briefing-errors.js";
 import { readChangeEditPatch } from "../feedback/change-edit-git.js";
@@ -68,7 +69,6 @@ export function registerRequestRoutes(
   app: RouteRegistrar,
   requestQueue: RequestQueue,
   reader: LedgerReader,
-  allowGroupContextRetention = true,
 ): RequestQueue {
   const db = requestQueue.db;
   const outcomeReport = createOutcomeReporter(db);
@@ -490,15 +490,13 @@ export function registerRequestRoutes(
         expected_custody_generation: requestQueue.requestResponsibility(request).custody_generation };
       const viewer = requireAttribution(db, req);
       const proof_digest = requestQueue.reviewApprovalProof(request);
-      const retainGroupContext = allowGroupContextRetention && requestQueue.externalEffectsAllowed
-        && req.client_identity?.effect_ceiling.includes("files:production");
       const [review, review_candidate_blocker] = await Promise.all([
-        readRequestReview(db, request, isUserRequest(db, req) ? viewer.user_id : null, Boolean(retainGroupContext)),
+        readRequestReview(db, request, isUserRequest(db, req) ? viewer.user_id : null),
         requestQueue.reviewCandidateBlocker(request),
       ]);
       res.json({ ...review, precondition, status: request.status, proof_digest, review_candidate_blocker });
     } catch (error) { handleQueueError(error, res); }
-  }, { operation: { id: "get:/api/requests/:id/review", effects: ["ledger:read", "ledger:write", "process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
+  }, { operation: { id: "get:/api/requests/:id/review", effects: ["ledger:read", "process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   app.get("/api/requests/:id/review/returned", async (req, res) => {
     const resolved = resolveId(db, "request", req.params.id);
@@ -593,6 +591,12 @@ export function registerRequestRoutes(
       res.json({ request_id: request.id, status: request.status, submission_id });
     } catch (error) { handleQueueError(error, res); }
   }, { authenticated: true }), { operation: { id: "post:/api/requests/:id/return", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write"] : ["request:protected"], requestSchema: null, reportingCategory: "request" }, fileRpc: "deny" });
+
+  app.get("/api/requests/:id/briefing-groups", async (req, res) => {
+    const request = await requestQueue.getRequest(req.params.id);
+    if (!request) { res.status(404).json({ error: "Request not found." }); return; }
+    res.json({ briefing_groups: requestBriefingGroups(db, request) });
+  }, { operation: { id: "get:/api/requests/:id/briefing-groups", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:read"] : ["request:protected"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   app.get("/api/requests/:id/actions", (req, res) => {
     try {

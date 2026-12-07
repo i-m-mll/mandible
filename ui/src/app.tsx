@@ -2503,6 +2503,7 @@ function App(): JSX.Element {
               instance={instanceInfo}
               entityRef={tabRoute.entity?.ref ?? null}
               initialGroupKey={tabRoute.params.group ?? null}
+              initialRequestRef={tabRoute.params.request ?? null}
               initialRoundId={tabRoute.params.round ?? null}
               sidebarHidden={hiddenViewSidebars.has('briefing')}
             />

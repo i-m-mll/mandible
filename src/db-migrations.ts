@@ -1,4 +1,4 @@
-import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline } from "./db-baseline.js";
+import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline, REQUEST_NARRATIVE_REVISIONS_TABLE } from "./db-baseline.js";
 import { ISSUE_TAG_MIGRATIONS } from "./db-migrations-issue-tags.js";
 import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
 import { OVERVIEW_ITEM_MIGRATIONS } from "./db-migrations-overview-items.js";
@@ -172,6 +172,21 @@ export const MIGRATIONS: readonly Migration[] = [
     ],
   },
   ...OVERVIEW_ITEM_MIGRATIONS,
+  {
+    version: 288,
+    name: "drop_briefing_request_group_snapshots",
+    backup: "drop-briefing-request-group-snapshots",
+    statements: ["DROP TABLE briefing_request_group_snapshots"],
+  },
+  {
+    version: 289,
+    name: "request_effective_narrative",
+    // An operator edit carries the narrative's quotes into a revised narrative; earlier rounds read theirs by digest.
+    statements: [
+      "ALTER TABLE requests ADD COLUMN effective_narrative TEXT CHECK(effective_narrative IS NULL OR merge_effective_head_sha IS NOT NULL)",
+      REQUEST_NARRATIVE_REVISIONS_TABLE,
+    ],
+  },
 ];
 
 /**
