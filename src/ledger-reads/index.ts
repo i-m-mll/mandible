@@ -29,16 +29,17 @@ interface ReaderSlot {
   worker: Worker | null;
   pending: Map<number, PendingRead>;
 }
-export function workerLedgerReaderPool(dbPath: string, { size }: {
+export function workerLedgerReaderPool(dbPath: string, { size, conversationSize = size }: {
   size: number;
+  conversationSize?: number;
 }): LedgerReader {
-  if (!Number.isInteger(size) || size < 1)
+  if (![size, conversationSize].every(count => Number.isInteger(count) && count >= 1))
     throw new Error("ledger reader pool size must be a positive integer");
   let closing = false;
   let nextId = 1;
   const slots: ReaderSlot[] = Array.from({ length: size }, () => ({ worker: null, pending: new Map() }));
   /** Conversation reads parse transcripts; their own threads keep them from queueing ordinary reads. */
-  const conversationSlots: ReaderSlot[] = Array.from({ length: size }, () => ({ worker: null, pending: new Map() }));
+  const conversationSlots: ReaderSlot[] = Array.from({ length: conversationSize }, () => ({ worker: null, pending: new Map() }));
   /** Full-text scans run here, so a long scan never queues the ordinary conversation reads behind it. */
   const searchSlot: ReaderSlot = { worker: null, pending: new Map() };
   const allSlots = [...slots, ...conversationSlots, searchSlot];

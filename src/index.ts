@@ -223,7 +223,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   const ledgerWarm = instance.role === "main"
     ? warmLedger(db.name, (level, event, details) => logger(level, event, details))
     : null;
-  const ledgerReader = workerLedgerReaderPool(db.name, { size: 2 });
+  const ledgerReader = workerLedgerReaderPool(db.name, { size: 2, conversationSize: 4 });
   let operationalLogStore: OperationalLogStore | null = null;
   let operationalLogOpenError: unknown = null;
   if (operationalMutationsAllowed) {
