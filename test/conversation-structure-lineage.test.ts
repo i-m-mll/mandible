@@ -209,3 +209,18 @@ it('applies a client intent in the overlap of a matched continuation once', () =
     expect(facts(cache, 'conv', 'v2')).toEqual(onePass('conv', 'v2', all, 15, links));
   } finally { cache.close(); }
 });
+
+it('keeps a first build that the ledger has not published yet through a sweep, while it is written and after it completes', () => {
+  const all = transcript(1200);
+  const cache = new ConversationStructureCache(undefined, { cachePath: ':memory:' });
+  try {
+    const batches = cache.replaceRowsInBatches(manifest('conv', 'v1', 1200), rows(all, 0, 1200), tools(all, 0, 1200), derive(all, 0, 1200));
+    batches.next();
+    cache.sweep([]);
+    for (const _ of batches) cache.sweep([]);
+    cache.sweep([]);
+    expect(facts(cache, 'conv', 'v1')).toEqual(onePass('conv', 'v1', all, 1200));
+    cache.sweep([], { now: Date.now() + STRUCTURE_RETENTION_WINDOW_MS + 1000 });
+    expect(facts(cache, 'conv', 'v1')).toBeNull();
+  } finally { cache.close(); }
+});

@@ -522,7 +522,7 @@ export class ConversationStructureCache {
    * Keeps what a reader can still ask for: every `retained` version, versions
    * superseded less than `windowMs` ago, and the lineages holding them. Versions
    * outside `retained` are superseded as of `now`; conversations absent from it
-   * lose every lineage.
+   * lose every lineage not written within the window.
    */
   sweep(retained: readonly RetainedStructureVersion[], options: { now?: number; windowMs?: number } = {}): { versions: number; lineages: number } {
     if (this.activeReaders > 0) return { versions: 0, lineages: 0 };
@@ -539,7 +539,8 @@ export class ConversationStructureCache {
         AND r.parser_format=c.parser_format AND r.parser_version=c.parser_version AND r.normalization_version=c.normalization_version AND r.redaction_epoch=c.redaction_epoch
         WHERE c.cache_id=cache_versions.cache_conversation_id AND r.source_version_id=cache_versions.source_version_id
         AND (r.block_count IS NULL OR r.block_count=cache_versions.block_count))`;
-      let lineages = this.cache.prepare("DELETE FROM cache_conversations WHERE conversation_id NOT IN (SELECT conversation_id FROM sweep_retained)").run().changes;
+      // A conversation the ledger has not published yet is absent from `retained` while its first build runs or awaits publication.
+      let lineages = this.cache.prepare("DELETE FROM cache_conversations WHERE conversation_id NOT IN (SELECT conversation_id FROM sweep_retained) AND updated_at<=?").run(cutoff).changes;
       this.cache.prepare(`UPDATE cache_versions SET superseded_at=? WHERE superseded_at IS NULL AND NOT ${isRetained}`).run(now);
       const versions = this.cache.prepare(`DELETE FROM cache_versions WHERE superseded_at<=? AND NOT ${isRetained}`).run(cutoff).changes;
       lineages += this.cache.prepare(`DELETE FROM cache_conversations WHERE (ready=1 AND NOT EXISTS(SELECT 1 FROM cache_versions WHERE cache_conversation_id=cache_conversations.cache_id))
