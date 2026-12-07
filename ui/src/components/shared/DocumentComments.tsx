@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, type RefObject, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FadeText } from '@window-shell/react/indicators';
 import { ArrowUp, Check, History, Link, MessageSquare, Pencil, Trash2, UserRound } from 'lucide-react';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
@@ -224,9 +224,16 @@ function CommentInput({ initial = '', label, autoFocus, onSend, onCancel }: {
   </form>;
 }
 
-export function DocumentCommentCard({ controller, thread }: { controller: CommentController; thread: DocumentCommentThread }) {
+export function DocumentCommentCard({ controller, thread, onEdited }: {
+  controller: CommentController;
+  thread: DocumentCommentThread;
+  /** Called once an edit is saved; the edited thread usually returns under a new id. */
+  onEdited?: (thread: DocumentCommentThread) => void;
+}) {
   const [reply, setReply] = useState(false);
   const [edit, setEdit] = useState(false);
+  const card = useRef<HTMLElement>(null);
+  const saved = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   function act(action: ThreadAction) {
@@ -258,12 +265,23 @@ export function DocumentCommentCard({ controller, thread }: { controller: Commen
     </div>
     <div className="document-comment__body">{entry.body}</div>
   </>;
-  return <article className="document-comment contextual-action-owner"
+  return <article ref={card} className="document-comment contextual-action-owner"
     data-selected={controller.selected === thread.id} data-hovered={controller.hovered === thread.id}
     data-draft={Boolean(thread.draft)} aria-label="Comment thread" tabIndex={0}
     onPointerEnter={() => controller.hover(thread.id)} onPointerLeave={() => controller.hover(null)}>
     {edit && thread.onEdit && typeof thread.body === 'string'
-      ? <CommentInput initial={thread.body} label="Add a comment…" autoFocus onSend={thread.onEdit} onCancel={() => setEdit(false)} />
+      ? <CommentInput initial={thread.body} label="Add a comment…" autoFocus
+        onSend={async body => {
+          saved.current = false;
+          await thread.onEdit!(body);
+          saved.current = true;
+          onEdited?.(thread);
+        }}
+        onCancel={() => {
+          setEdit(false);
+          // A cancelled edit keeps focus on its card; a saved one hands it to the surface.
+          if (!saved.current) card.current?.focus({ preventScroll: true });
+        }} />
       : message(thread, actions)}
     {thread.replies?.map(entry => <div key={entry.id} className="document-comment__reply">{message(entry)}</div>)}
     {thread.onReply && (reply
@@ -459,6 +477,28 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
     active: new Set([controller.selected, controller.hovered].filter((id): id is string => id !== null)),
   }), [shownIds, controller.selected, controller.hovered]);
   const focusTarget = useRef<{ kind: 'card' | 'highlight'; id: string } | null>(null);
+  // After an edit is saved, focus goes to the edited thread's highlight once the thread returns, under its new id,
+  // as a sent comment returns focus to its text.
+  const editedFocus = useRef<{ range: MarkdownSourceRange; replaced: string } | null>(null);
+  const onEdited = (thread: DocumentCommentThread) => {
+    if (thread.range) editedFocus.current = { range: thread.range, replaced: thread.id };
+  };
+  useEffect(() => {
+    const moved = (event: FocusEvent) => { if (event.target !== document.body) editedFocus.current = null; };
+    document.addEventListener('focusin', moved);
+    return () => document.removeEventListener('focusin', moved);
+  }, []);
+  useLayoutEffect(() => {
+    const edited = editedFocus.current;
+    const content = documentContent.current;
+    if (!edited || !content) return;
+    const thread = shown.find(item => item.id !== edited.replaced
+      && item.range?.start === edited.range.start && item.range.end === edited.range.end);
+    const control = thread && findCommentHighlightControl(content, thread.id);
+    if (!control) return;
+    editedFocus.current = null;
+    control.focus({ preventScroll: true });
+  });
   useLayoutEffect(() => {
     const target = focusTarget.current;
     if (!target) return;
@@ -612,7 +652,7 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
           lowerEdge = top + (footprints[item.key] ?? 0);
           return <div key={item.key} data-margin-item={item.key} data-thread={item.thread?.id} style={{ marginBlockStart: gap }}>
             {item.thread
-              ? <DocumentCommentCard controller={controller} thread={item.thread} />
+              ? <DocumentCommentCard controller={controller} thread={item.thread} onEdited={onEdited} />
               : <div className="sidebar-search-filter__panel document-comments__composer">
                 <CommentInput label="Add a comment…" autoFocus onSend={composer!.send} onCancel={closeComposer} />
               </div>}
@@ -637,7 +677,7 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
       }}>{actions}</div>}
     {activeThread && popup && !composer && <div className="sidebar-search-filter__panel sidebar-search-filter__panel--popover document-comments__popover document-comments__thread-popover"
       style={{ '--comment-x': `${popup.center}px`, '--comment-y': `${popup.bottom}px` }} onKeyDown={closeToHighlight}>
-      <DocumentCommentCard key={activeThread.id} controller={controller} thread={activeThread} />
+      <DocumentCommentCard key={activeThread.id} controller={controller} thread={activeThread} onEdited={onEdited} />
     </div>}
     {drawer && <DocumentCommentsDrawer key={controller.scopeKey} controller={controller} threads={threads} onNavigate={navigation} />}
   </div>

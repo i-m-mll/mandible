@@ -123,4 +123,31 @@ describe('document comment overlays', () => {
     const text = (await page.locator('.document-comment-surface__text').boundingBox())!;
     expect(composer.x).toBeGreaterThanOrEqual(text.x + text.width);
   });
+
+  it('returns focus to the edited thread\'s highlight once it comes back under a new id, and to the card on cancel', async () => {
+    await page.setViewportSize({ width: 900, height: 700 });
+    await page.goto('http://fixture.test/?layout=edit');
+    const focused = () => page.evaluate(() => {
+      const element = document.activeElement as HTMLElement | null;
+      return { id: element?.dataset.markdownRangeId ?? null, card: element?.matches('.document-comment') ?? false };
+    });
+    const open = async () => {
+      await page.getByRole('button', { name: 'Open comment' }).focus();
+      await page.keyboard.press('Enter');
+      await waitUntil(async () => (await focused()).card, 'focus on the card');
+    };
+
+    // The hover action is pressed directly: the card's hover styles are not part of this fixture.
+    const edit = () => page.locator('.document-comments__thread-popover').getByRole('button', { name: 'Edit' })
+      .evaluate(button => (button as HTMLButtonElement).click());
+    await open();
+    await edit();
+    await page.keyboard.press('Escape');
+    await waitUntil(async () => (await focused()).card, 'focus back on the card after a cancelled edit');
+
+    await edit();
+    await page.getByRole('textbox', { name: 'Add a comment…' }).fill('An edited draft.');
+    await page.keyboard.press('Enter');
+    await waitUntil(async () => (await focused()).id === 'draft-2', 'focus on the edited thread\'s highlight');
+  });
 });
