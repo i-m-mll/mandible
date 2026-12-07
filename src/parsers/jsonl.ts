@@ -27,6 +27,12 @@ function parseJsonlLine<T>(line: string, records: T[]): void {
  * multiple ordered passes over them, but raw source bytes are released by the
  * stream as soon as each line is decoded.
  */
+export function countNewlines(bytes: Buffer): number {
+  let count = 0;
+  for (let index = bytes.indexOf(0x0a); index >= 0; index = bytes.indexOf(0x0a, index + 1)) count += 1;
+  return count;
+}
+
 export async function readJsonlFileRecords<T>(filePath: string, options: ParseOptions = {}): Promise<JsonlFileRecords<T>> {
   const records: T[] = [];
   const handle = await openLogicalSource(filePath);
@@ -67,7 +73,7 @@ export async function readJsonlFileRecords<T>(filePath: string, options: ParseOp
           const complete = data.subarray(0, newline + 1);
           completeHash.update(complete);
           completeByteLength += complete.length;
-          for (const byte of complete) if (byte === 0x0a) completeLineCount += 1;
+          completeLineCount += countNewlines(complete);
           completeTail = updateTail(completeTail, complete);
           pending = Buffer.from(data.subarray(newline + 1));
         } else {

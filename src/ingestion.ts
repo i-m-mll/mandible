@@ -21,6 +21,7 @@ import { createRelocationCandidateFinder, sourcePathRespelling } from "./convers
 import { loadClaudeTranscriptIdentity } from "./parsers/claude.js";
 import { broadcast } from "./sse.js";
 import { getParserForFile } from "./parsers/index.js";
+import { countNewlines } from "./parsers/jsonl.js";
 import {
   getCodexSessionIndexPath,
   locateCodexRollout,
@@ -1612,9 +1613,7 @@ export async function countCompleteLines(filePath: string): Promise<number> {
   const logical = await openLogicalSource(filePath);
   try {
     for await (const chunk of logical.createReadStream({ autoClose: false })) {
-      for (const byte of chunk as Buffer) {
-        if (byte === 0x0a) count += 1;
-      }
+      count += countNewlines(chunk as Buffer);
     }
     return count;
   } finally {
