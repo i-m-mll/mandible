@@ -1001,15 +1001,18 @@ export function selectedConversationSourceEpochIsCurrent(db: Db, sourceId: strin
   return readiness.status === "ready" && readiness.sourceId === sourceId;
 }
 
-/** Repair native metadata through the serialized writer, never on the request thread. */
+/**
+ * Repair native metadata through the serialized writer, never on the request thread.
+ * Inside the ingestion worker `actor` is the worker's own request service.
+ */
 export async function repairConversationSourceReadiness(
   db: Db,
   conversationId: string,
-  options: { priority?: boolean } = {},
+  options: { priority?: boolean; actor?: Pick<IngestionActor, "ingest"> } = {},
 ): Promise<ConversationSourceReadiness> {
   const readiness = readConversationSourceReadiness(db, conversationId);
   if (readiness.status !== "repair_needed") return readiness;
-  const actor = ingestionActor;
+  const actor = options.actor ?? ingestionActor;
   if (!ingestionActive || !actor || !readiness.sourcePath || !getParserForFile(readiness.sourcePath)) {
     return { ...readiness, status: "unavailable", reason: "repair_unavailable" };
   }

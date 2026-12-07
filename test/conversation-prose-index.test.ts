@@ -6,6 +6,7 @@ import path from "node:path";
 import { setDb, type Db } from "../src/db.js";
 import { configureIngestionWorker, configureProseIndexWriter, ingestBatchForWorker } from "../src/ingestion.js";
 import { ProseIndexSearch, ProseIndexWriter } from "../src/conversations/prose-index.js";
+import { readConversationSourceReadiness } from "../src/conversations/source-readiness.js";
 import { addCredential, createUser } from "../src/users/store.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 
@@ -94,6 +95,33 @@ it("indexes a live append through the ingestion publication without a backfill",
   const result = await search.search({ text: "axolotl", mode: "words", limit: 10 });
   expect(result.hits.map(hit => hit.conversationId)).toEqual([conversationFor(file)]);
   expect(result.coverage).toMatchObject({ eligible: 1, indexed: 1, unindexed: 0 });
+});
+
+it("prepares conversations without a ready structure generation before indexing them, and counts failed ones as unindexed", async () => {
+  const repairable = writeSession("55555555-5555-4555-8555-555555555555", [["user", "Spot the okapi"], ["assistant", "Done"]]);
+  const broken = writeSession("66666666-6666-4666-8666-666666666666", [["user", "Spot the okapi too"], ["assistant", "Done"]]);
+  await ingestBatchForWorker([repairable, broken], true);
+  const ids = [conversationFor(repairable), conversationFor(broken)];
+  const blockCounts = ids.map(id => (db.prepare("SELECT block_count FROM conversations WHERE id = ?").get(id) as { block_count: number }).block_count);
+  for (const id of ids) db.prepare("UPDATE conversations SET block_count = block_count + 1 WHERE id = ?").run(id);
+  expect(ids.map(id => readConversationSourceReadiness(db, id).status)).toEqual(["repair_needed", "repair_needed"]);
+
+  const prepared: string[] = [];
+  writer.close();
+  writer = new ProseIndexWriter(db, {
+    prepare: async id => {
+      prepared.push(id);
+      if (id === ids[0]) db.prepare("UPDATE conversations SET block_count = ? WHERE id = ?").run(blockCounts[0], id);
+      const readiness = readConversationSourceReadiness(db, id);
+      return readiness.status === "ready" ? readiness : { ...readiness, status: "unavailable", reason: "repair_failed" };
+    },
+  });
+  await writer.backfill();
+
+  expect(prepared.sort()).toEqual([...ids].sort());
+  const result = await search.search({ text: "okapi", mode: "words", limit: 10 });
+  expect(result.hits.map(hit => hit.conversationId)).toEqual([ids[0]]);
+  expect(result.coverage).toMatchObject({ eligible: 2, indexed: 1, unindexed: 1 });
 });
 
 it("reindexes into a new file when the redaction epoch changes", async () => {

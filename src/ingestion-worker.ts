@@ -8,6 +8,7 @@ import {
   ingestBatchForWorker,
   ingestedPathNeedsFollowup,
   reconcileForWorker,
+  repairConversationSourceReadiness,
   triggerFullIngestForWorker,
 } from "./ingestion.js";
 import type { IngestionWorkerRequest, IngestionWorkerResponse } from "./ingestion-worker-protocol.js";
@@ -39,9 +40,6 @@ const logger: Logger = (level, message, details) => send({
   details,
 });
 configureIngestionWorker(logger, (event, data) => send({ kind: "broadcast", event, data }));
-const proseIndex = new ProseIndexWriter(db);
-const proseIndexStop = new AbortController();
-configureProseIndexWriter(proseIndex);
 
 const checkpointIntervalMs = (workerData as { checkpointIntervalMs?: number }).checkpointIntervalMs ?? 10_000;
 const checkpointTimer = setInterval(() => {
@@ -66,6 +64,20 @@ const service = new IngestionWorkerService({
   reconcile: (startup, cooperate, ingest) => withBusyRetry(() => reconcileForWorker(startup, cooperate, ingest)),
   fullIngest: (cooperate, ingest) => withBusyRetry(() => triggerFullIngestForWorker(cooperate, ingest)),
 });
+// The backfill prepares structure through this worker's own queue as a
+// non-priority request, so selected reads are served ahead of it.
+const proseIndex = new ProseIndexWriter(db, {
+  prepare: (conversationId) => repairConversationSourceReadiness(db, conversationId, {
+    priority: false,
+    actor: {
+      ingest: async (paths, forceFull = false, bypassSameMtimeUnchanged = false, priority = false) => {
+        await service.execute({ kind: "ingest", paths, forceFull, bypassSameMtimeUnchanged, priority });
+      },
+    },
+  }),
+});
+const proseIndexStop = new AbortController();
+configureProseIndexWriter(proseIndex);
 port.on("message", (request: IngestionWorkerRequest) => {
   void handle(request);
 });
