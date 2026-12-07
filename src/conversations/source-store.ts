@@ -1,4 +1,4 @@
-import { blockRevision, indexDisplayFragments } from './display-indexing.js';
+import { blockRevision, deriveDisplayFragments } from './display-indexing.js';
 import { preparePositionSpace, type PositionSpacePublication } from './position-space.js';
 import { openLogicalSource, canonicalSourcePath, type LogicalSourceHandle } from "./logical-source.js";
 import { createHash } from "node:crypto";
@@ -101,6 +101,20 @@ function sourceRoot(provider: ConversationSource, filePath: string): AliasRoot {
     }
   }
   throw new Error(`unsupported ${provider} source path outside its allowlisted provider root`);
+}
+
+/** Runs `steps` to completion, letting other work run at each step; if that work throws, `steps` is closed so it can clean up. */
+async function stepped<T>(steps: Generator<void, T, void>, cooperate: (() => Promise<void>) | undefined): Promise<T> {
+  let done = false;
+  try {
+    for (;;) {
+      const step = steps.next();
+      if (step.done) { done = true; return step.value; }
+      await cooperate?.();
+    }
+  } finally {
+    if (!done) steps.return(undefined as T);
+  }
 }
 
 /** Whether a record is only whitespace; an early ASCII byte settles it without decoding a long record. */
@@ -617,9 +631,9 @@ export class ConversationSourceStore {
       };
       await cooperate?.();
       if (!priorId) {
-        const display = indexDisplayFragments(input.blocks, input.conversationId, position => parents.get(position) ?? null);
+        const display = await stepped(deriveDisplayFragments(input.blocks, input.conversationId, position => parents.get(position) ?? null), cooperate);
         await cooperate?.();
-        for (const _ of cache.replaceRowsInBatches(manifest, rows, tools, display, input.links)) await cooperate?.();
+        await stepped(cache.replaceRowsInBatches(manifest, rows, tools, display, input.links), cooperate);
       } else {
         const byPosition = new Map(input.blocks.map(block => [block.position, block]));
         const base = cache.appendBase(input.conversationId, priorId, input, rows.map(row => ({ position: row.position,
@@ -627,9 +641,9 @@ export class ConversationSourceStore {
         if (!base) throw new ConversationSourceChangedError("append diverges from the cached continuation; rebuild the conversation");
         const resumed = await this.readPublishedBlocks(input.conversationId, base.resume.position, priorCount);
         for (const block of resumed) parents.set(block.position, block.parentPosition);
-        const display = indexDisplayFragments(
+        const display = await stepped(deriveDisplayFragments(
           [...resumed, ...input.blocks.filter(block => block.position >= Math.max(base.resume.position, priorCount))],
-          input.conversationId, position => parents.get(position) ?? null, base.resume.seed);
+          input.conversationId, position => parents.get(position) ?? null, base.resume.seed), cooperate);
         await cooperate?.();
         cache.appendRows(manifest, base, rows, tools, display, input.links);
       }

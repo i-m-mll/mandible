@@ -24,18 +24,36 @@ export function blockRevision(block: Omit<ConversationBlock, 'id' | 'conversatio
 /** Display facts derived from a run of blocks, and where the next derivation over a longer transcript restarts. */
 export type DerivedDisplay = IndexWriteBatch & { resume: FoldResume };
 
+/** `deriveDisplayFragments` run to completion in one call. */
+export function indexDisplayFragments(blocks: readonly Omit<ConversationBlock, 'id' | 'conversation_id'>[],
+  conversationId: string, parentPosition: (position: number) => number | null, seed: FoldSeed = {}): DerivedDisplay {
+  const steps = deriveDisplayFragments(blocks, conversationId, parentPosition, seed);
+  for (;;) { const step = steps.next(); if (step.done) return step.value; }
+}
+
+/** Maps `items` in batches, yielding between them. */
+function* inBatches<T, R>(items: readonly T[], map: (item: T) => R[], size = 256): Generator<void, R[], void> {
+  const out: R[] = [];
+  for (let start = 0; start < items.length; start += size) {
+    for (const item of items.slice(start, start + size)) out.push(...map(item));
+    yield;
+  }
+  return out;
+}
+
 /**
- * Derives display facts from `blocks`, folding from `seed`. To extend a
+ * Derives display facts from `blocks`, folding from `seed`, yielding between batches so a caller can let other work run. To extend a
  * transcript, pass the blocks from the previous derivation's resume position
  * on, with its seed: the facts at and after that position then equal a
  * derivation over the whole transcript.
  */
-export function indexDisplayFragments(blocks: readonly Omit<ConversationBlock, 'id' | 'conversation_id'>[],
-  conversationId: string, parentPosition: (position: number) => number | null, seed: FoldSeed = {}): DerivedDisplay {
+export function* deriveDisplayFragments(blocks: readonly Omit<ConversationBlock, 'id' | 'conversation_id'>[],
+  conversationId: string, parentPosition: (position: number) => number | null, seed: FoldSeed = {}): Generator<void, DerivedDisplay, void> {
   const events = defaultDisplayEventsFromBlocks(blocks.map(block => ({ ...block, parentPosition: parentPosition(block.position) })), conversationId);
   const sourceByPosition=new Map(blocks.map(block=>[block.position,block]));
   const projected = projectResumableDisplayFragments(events, true, seed);
-  const fragments = projected.fragments.flatMap(fragment => {
+  yield;
+  const fragmentFacts = (fragment: (typeof projected.fragments)[number]) => {
     if (fragment.position === undefined) return [];
     const node = fragment.node;
     const coordinate = { position: fragment.position, part: fragment.part };
@@ -67,8 +85,9 @@ export function indexDisplayFragments(blocks: readonly Omit<ConversationBlock, '
       summary_eligible: !(activity?.type === 'activity' && isRoutineActivityStatus(activity, node.kind === 'activity' && node.source?.hasBody)),
       speaker: node.entity, disclosureRecipes: sourceDisclosures(node,fragment.position), activity:facts, summary_from_source: activity?.type === 'activity' && activity.parts.some(part => Boolean(part.text.trim())),
       has_details: activityDetailLines(presentations).length > 0 }];
-  });
-  const aliases = blocks.flatMap(block => {
+  };
+  const fragments = yield* inBatches(projected.fragments, fragmentFacts);
+  const aliasFacts = (block: (typeof blocks)[number]) => {
     const parent = parentPosition(block.position);
     return block.type === 'tool_result' && parent !== null ? [{ position: block.position, owner_position: parent,
       failed: block.metadata.display_tool_error === true || block.metadata.chat_item?.execution_outcome === 'failed',
@@ -79,8 +98,9 @@ export function indexDisplayFragments(blocks: readonly Omit<ConversationBlock, '
         // Indexed facts are historical: a frame that reported itself running is not current execution.
         execution:block.metadata.display_tool_execution?.state==='ongoing'?{state:'unknown' as const,provenance:'managed-generation' as const}:block.metadata.display_tool_execution,
         ...(block.metadata.display_tool_targets ? {targets:block.metadata.display_tool_targets} : {})} }] : [];
-  });
-  const positions = blocks.map(block => {
+  };
+  const aliases = yield* inBatches(blocks, aliasFacts);
+  const positionFacts = (block: (typeof blocks)[number]) => {
     const item = block.metadata.chat_item;
     const usage = block.metadata.token_usage;
     return { position: block.position, speaker: readingSpeaker(block.role), revision: blockRevision(block, parentPosition(block.position)), handoff: [...(item ? [chatItemIdentityRecipe(item,{allowTranscriptCoordinates:true})].filter((key):key is IndexKeyRecipe=>key!==null) : [])],
@@ -91,7 +111,8 @@ export function indexDisplayFragments(blocks: readonly Omit<ConversationBlock, '
       ...(item && usage && Number.isFinite(usage.input) && Number.isFinite(usage.output)
         ? { usage: { key: typeof block.metadata.provider_message_id === 'string' ? block.metadata.provider_message_id : `record:${item.identity.source_record_ordinal}`,
           input: usage.input, output: usage.output } } : {}) };
-  });
+  };
+  const positions = yield* inBatches(blocks, block => [positionFacts(block)]);
   return { fragments, aliases, positions, resume: projected.resume };
 }
 
