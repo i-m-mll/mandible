@@ -1,6 +1,6 @@
 # Compact conversation cache
 
-The cache is a derived SQLite/WAL index of provider-native transcripts. Native logs remain authoritative; the ledger owns source versions, position spaces and availability. The current physical format is v20. This changes no ledger schema, source identity, user setting or position-space identity.
+The cache is a derived SQLite/WAL index of provider-native transcripts. Native logs remain authoritative; the ledger owns source versions, position spaces and availability. The current physical format is v21. This changes no ledger schema, source identity, user setting or position-space identity.
 
 ## Stored facts
 
@@ -8,21 +8,25 @@ The cache stores source coordinates and typed facts needed to plan a conversatio
 
 | Purpose | Stored facts |
 | --- | --- |
-| Generation ownership | Exact conversation/source version, parser and normalization epochs, provider/native session scope, row counts and ready state. |
+| Generation ownership | One lineage per conversation and parser/normalization epochs, with ready state; the source versions it serves, each with its block count and supersession time; provider/native session scope. |
 | Source lookup | Ordered block positions, role/type/parent, native byte locations, native identity components and unchanged 32-byte revision digests. |
 | Activity presentation | Typed activity/status/detail flags, operation observations, execution/continuation provenance, forwarding ownership and disclosure recipes. Headers and icons are derived at the consuming boundary. |
 | Operation targets | Ordered typed thread, pending-thread and parent-scoped subagent identities with authored label hints. Canonical titles and navigation resolve separately from ledger metadata. |
 | Result ownership | Tool-result aliases and operation attribution, including explicit opaque results when a wrapper transforms its output. |
 
-Variable collections use owned child tables. Long messages, commands, scripts and results stay in native logs and are acquired for requested bodies. Small composite numeric keys use WITHOUT ROWID tables; variable-length values use rowid storage to avoid large-key overflow. Shared schema and copy helpers own table inventory, generation closure and selective preview projection.
+Variable collections use owned child tables. Long messages, commands, scripts and results stay in native logs and are acquired for requested bodies. Every owned table is WITHOUT ROWID, keyed by generation and position first. Provider native ids, turn ids and message ids are stored once per generation in `cache_native_ids`, keyed by the first 8 bytes of the value's SHA-256, so a writer never reads the table; a key whose stored value differs is refused as a collision. Low-cardinality labels (item kind, basis, model, tool name and kind, status, operation, native name) are integer codes into one file-wide `cache_dictionary`. The table inventory in `src/conversations/index-storage.ts` names each owned table's position column and dictionary columns; preview projection uses it to copy an exact prefix and re-encode dictionary codes for the destination file.
 
 One normalized observation drives compact, grouped, live and hydrated presentation. Hydration supplies bodies without changing the operation's identity or consuming its first disclosure click. Late tool receipts and live overlays reconcile through the same observation contract.
 
 ## Publication and acquisition
 
-A generation becomes readable only when its header and owned rows commit with a ready marker. Incomplete or unreferenced generations are disposable. The cache commits before the guarded ledger source-pointer update; the two WAL databases do not share a transaction.
+A source version is a prefix of its lineage. A first build writes a new lineage in batches, readable only once its rows commit with a ready marker. An append from version P writes only its new rows into P's lineage and records the new version, in one transaction; it first deletes rows at or beyond P's block count, which removes a continuation whose ledger publication failed. A late tool result updates its earlier owner in place, so a reader of an older version sees that owner as the latest append reconciled it. A rewritten source, or one parsed under new epochs, gets a new lineage. Every read resolves its version to a lineage and block count and bounds every owned table by it. The cache commits before the guarded ledger source-pointer update; the two WAL databases do not share a transaction.
 
-Selected conversation preparation uses the existing serialized ingestion owner to rebuild the exact required generation from native logs. It does not publish an empty conversation while preparing. Normal appends reuse their proven prefix and update affected owners when results arrive later. Complete plans and bounded reads use the same facts and identity constructors.
+Selected conversation preparation uses the existing serialized ingestion owner to rebuild the exact required generation from native logs. It does not publish an empty conversation while preparing. Complete plans and bounded reads use the same facts and identity constructors.
+
+## Retention
+
+A version superseded by an append, or by a new lineage, stays readable for 10 minutes; a reader admitted earlier holds its own WAL snapshot. A sweep in the ingestion worker every 5 minutes deletes versions superseded longer than that, lineages left with no version, abandoned builds, and lineages of conversations the ledger no longer has. The ledger's current versions are always retained. Deleting a version moves no rows; the rows go with their lineage.
 
 Preview extraction takes a consistent read snapshot and copies only compatible generations matching the projected ledger, with required owned-row closure. It writes a bounded private staging file and atomically publishes it after validation. A compatible existing private cache is retained. There is no copy-the-entire-cache step.
 
@@ -34,8 +38,8 @@ Preview extraction takes a consistent read snapshot and copies only compatible g
 2. The production ledger's cache is `~/.cache/mandible/conversations/structure.v<N>.db`, under the disposable root (`getMandibleCacheDir`), outside the durable root and its backups.
 3. Any other ledger keeps its cache beside itself, as `<ledger>.conversation-structure.db.v<N>`, so distinct ledgers never share a cache file.
 
-The physical name carries the format, so a runtime never opens another format's file. When the production writer opens the cache, it first adopts a v20 family left beside the ledger by renaming it into place (sidecars before the main file), and then unlinks every family that is not the current format, in both locations, together with historical transition receipts. Adoption costs no rebuild; a family that cannot be renamed, or a generation lost with a WAL, is rebuilt on demand. Formats v18 and v19 cannot supply the enriched observation and provider facts required by v20, so the runtime reads and writes v20 only and never converts older files.
+The physical name carries the format, so a runtime never opens another format's file. When the production writer opens the cache, it unlinks every family that is not the current format, in both locations, together with historical transition receipts. The runtime reads and writes v21 only and never converts older files; generations are rebuilt from native logs.
 
 ## Evidence and acceptance
 
-Sparse checks cover publication completeness, exact source identity and result ownership, append/late-result reconciliation, selective projection, unknown-schema refusal, the location rule, adoption of a ledger-adjacent family and removal of obsolete families. Browser acceptance covers cold historical disclosure, ongoing-to-terminal updates, target navigation and scroll continuity. Tests do not pin header copy, icons or component shape.
+Sparse checks cover publication completeness, exact source identity and result ownership, append/late-result reconciliation against a one-pass build, appends after an abandoned continuation, append writes independent of conversation length, the retention window, native id collisions, selective projection, unknown-schema refusal, the location rule and removal of obsolete families. Browser acceptance covers cold historical disclosure, ongoing-to-terminal updates, target navigation and scroll continuity. Tests do not pin header copy, icons or component shape.

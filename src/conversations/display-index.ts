@@ -7,6 +7,7 @@ import type SqliteDatabase from '../sqlite.js';
 import { displayFragmentId, displaySummaryMembers, type IndexedDisplayFragment, type DisplayFragmentDescriptor, type DisplayPositionFacts } from './display-context.js';
 import { semanticActivityUnified } from '../presentation/activity-presentation.js';
 import { KEY_RECIPE_COLUMNS, indexKeyEncoder, indexKeyDecoder, type KeyRecipeRow } from './index-keys.js';
+import { cacheEncoder, nativeSql, recipeSql, wordSql, type CacheGeneration } from './index-storage.js';
 import type { ActivityFacts, IndexWriteBatch } from './conversation-index.js';
 
 export type DisplayIndexInput = IndexWriteBatch;
@@ -28,16 +29,21 @@ type FragmentRow={position:number;part_kind:number;part_ordinal:number;ordinal:n
   activity_kind:number|null;activity_subtype:number|null;severity:number|null;outcome:number|null;status:string|null;tool_name:string|null;tool_kind:string|null;turn_id:string|null;flags:number;reasoning_equivalence:Uint8Array|null;execution_kind:number|null;execution_count:number|null;role_code:number};
 const speaker=(role:number):DisplayPositionFacts['speaker']=>role===0?'user':role===2?'system':'assistant';
 const fragmentSpeaker=(row:Pick<FragmentRow,'flags'|'role_code'>):DisplayPositionFacts['speaker']=>((row.flags>>6)&3)===1?'user':((row.flags>>6)&3)===2?'assistant':((row.flags>>6)&3)===3?'system':speaker(row.role_code);
-const fragmentSelect=`SELECT f.*,b.role_code FROM cache_display_fragments f JOIN cache_blocks b ON b.cache_conversation_id=f.cache_conversation_id AND b.position=f.position`;
+const fragmentSelect=`SELECT f.position,f.part_kind,f.part_ordinal,f.ordinal,f.kind,f.run_position,f.run_kind,f.run_ordinal,f.activity_kind,f.activity_subtype,f.severity,f.outcome,
+  ${wordSql('f.status')} AS status,${wordSql('f.tool_name')} AS tool_name,${wordSql('f.tool_kind')} AS tool_kind,${nativeSql('f','turn_id')} AS turn_id,f.flags,f.reasoning_equivalence,f.execution_kind,f.execution_count,b.role_code
+  FROM cache_display_fragments f JOIN cache_blocks b ON b.cache_conversation_id=f.cache_conversation_id AND b.position=f.position`;
+/** Every generation a writer touches is its own unbounded latest prefix. */
+const writable=(id:number):CacheGeneration=>({id,count:Number.MAX_SAFE_INTEGER});
 function conversationId(db:SqliteDatabase,id:number):string {const row=db.prepare('SELECT conversation_id FROM cache_conversations WHERE cache_id=?').get(id) as {conversation_id:string}|undefined;if(!row)throw new Error('Missing index generation');return row.conversation_id;}
 export function writeDisplayIndex(db:SqliteDatabase,cacheId:number,input:DisplayIndexInput):void {
-  const encodeKey=indexKeyEncoder(db,cacheId,conversationId(db,cacheId));
+  const encoder=cacheEncoder(db,cacheId);
+  const encodeKey=indexKeyEncoder(db,cacheId,conversationId(db,cacheId),encoder);
   const update=db.prepare('UPDATE cache_blocks SET revision=?,turn_id=?,response_class=?,usage_key=?,usage_input=?,usage_output=? WHERE cache_conversation_id=? AND position=?');
   const identity=db.prepare(`INSERT INTO cache_position_identities VALUES(?,?,?,?,${KEY_RECIPE_COLUMNS.split(',').map(()=>'?').join(',')})`);
   const deleteIdentities=db.prepare('DELETE FROM cache_position_identities WHERE cache_conversation_id=? AND position=?');
   for(const position of input.positions) {
     if(!/^[0-9a-f]{64}$/.test(position.revision))throw new Error('Invalid source revision digest');
-    const result=update.run(Buffer.from(position.revision,'hex'),position.turnId??null,code(RESPONSES,position.response?.classification),position.usage?.key??null,position.usage?.input??null,position.usage?.output??null,cacheId,position.position);
+    const result=update.run(Buffer.from(position.revision,'hex'),encoder.native(position.turnId),code(RESPONSES,position.response?.classification),encoder.native(position.usage?.key),position.usage?.input??null,position.usage?.output??null,cacheId,position.position);
     if(!result.changes)throw new Error('Presentation facts have no source position');
     deleteIdentities.run(cacheId,position.position);
     for(const [kind,keys] of [position.handoff,position.response?[position.response.identity]:[],position.execution?[position.execution]:[]].entries())
@@ -50,7 +56,7 @@ export function writeDisplayIndex(db:SqliteDatabase,cacheId:number,input:Display
   const insert=db.prepare('INSERT INTO cache_display_fragments VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
   const disclosure=db.prepare(`INSERT INTO cache_fragment_disclosures VALUES(?,?,?,?,?,?,?,${KEY_RECIPE_COLUMNS.split(',').map(()=>'?').join(',')})`);
   const roles=new Map((db.prepare('SELECT position,role_code FROM cache_blocks WHERE cache_conversation_id=? AND position IN (SELECT value FROM json_each(?))').all(cacheId,JSON.stringify(input.fragments.map(fragment=>fragment.coordinate.position))) as Array<{position:number;role_code:number}>).map(row=>[row.position,row.role_code]));
-  const writeObservation=observationWriter(db,cacheId,conversationId(db,cacheId),encodeKey);
+  const writeObservation=observationWriter(db,cacheId,conversationId(db,cacheId),encoder,encodeKey);
   const insertStep=db.prepare('INSERT INTO cache_execution_steps VALUES(?,?,?,?,?,?,?)');
   for(const [ordinal,fragment] of input.fragments.entries()) {
     if(paired.has(fragment.coordinate.position))continue;
@@ -65,10 +71,10 @@ export function writeDisplayIndex(db:SqliteDatabase,cacheId:number,input:Display
       |(activity?.localCommandStream ? 256|(activity.localCommandStream==='stderr'?512:0) : 0);
     insert.run(cacheId,position,kind,partOrdinal,ordinal,fragment.kind==='activity'?1:0,...run,
       code(ACTIVITIES,activity?.kind),code(SUBTYPES,activity?.activityKind),code(SEVERITIES,activity?.severity),code(OUTCOMES,activity?.outcome),
-      activity?.status??null,activity?.toolName??null,activity?.toolKind??null,activity?.turnId??null,flags,activity?.reasoningEquivalence?Buffer.from(activity.reasoningEquivalence,'hex'):null,
+      encoder.word(activity?.status),encoder.word(activity?.toolName),encoder.word(activity?.toolKind),encoder.native(activity?.turnId),flags,activity?.reasoningEquivalence?Buffer.from(activity.reasoningEquivalence,'hex'):null,
       activity?.execution ? activity.execution.kind==='command'?0:1 : null,activity?.execution?.kind==='command'?activity.execution.count:null);
     for(const [disclosureKind,keys] of [fragment.disclosureRecipes?.keys??[],fragment.disclosureRecipes?.prefixes??[],fragment.disclosureRecipes?.thinkingDefaults?.map(value=>value.key)??[]].entries())
-      for(const [index,key] of keys.entries())disclosure.run(cacheId,position,kind,partOrdinal,disclosureKind,index,disclosureKind===2?fragment.disclosureRecipes?.thinkingDefaults?.[index]?.turnId??null:null,...encodeKey(key));
+      for(const [index,key] of keys.entries())disclosure.run(cacheId,position,kind,partOrdinal,disclosureKind,index,disclosureKind===2?encoder.native(fragment.disclosureRecipes?.thinkingDefaults?.[index]?.turnId):null,...encodeKey(key));
     if(activity?.observation)writeObservation(position,kind,partOrdinal,activity.observation);
     if(activity?.execution?.kind==='command')for(const [index,forwarding] of activity.execution.forwarding.entries())insertStep.run(cacheId,position,kind,partOrdinal,index,activity.execution.shells[index]??null,code(FORWARDING,forwarding));
     previous={position,kind:fragment.kind==='activity'?1:0,role_code:fragment.speaker==='user'?0:fragment.speaker==='system'?2:1,run_position:run[0],run_kind:run[1],run_ordinal:run[2],flags:0} as FragmentRow;
@@ -85,7 +91,7 @@ export function writeDisplayIndex(db:SqliteDatabase,cacheId:number,input:Display
     if(alias.failed)setFailed.run(cacheId,alias.owner_position,owner.part_kind,owner.part_ordinal);
     if(alias.receipt) {
       const key=`${alias.owner_position}:${owner.part_kind}:${owner.part_ordinal}`;
-      const current=readObservations(db,cacheId,[alias.owner_position]).get(key);
+      const current=readObservations(db,writable(cacheId),[alias.owner_position]).get(key);
       if(current) {
         const observed=observeOperationReceipt(current,{...alias.receipt,result:{...alias.receipt.result,failed:alias.failed||alias.receipt.result.failed}});
         db.prepare('DELETE FROM cache_operation_targets WHERE cache_conversation_id=? AND position=? AND part_kind=? AND part_ordinal=?').run(cacheId,alias.owner_position,owner.part_kind,owner.part_ordinal);
@@ -96,13 +102,14 @@ export function writeDisplayIndex(db:SqliteDatabase,cacheId:number,input:Display
     }
   }
 }
-function decodeRows(db:SqliteDatabase,id:number,rows:FragmentRow[]):IndexedDisplayFragment[] {
+function decodeRows(db:SqliteDatabase,generation:CacheGeneration,rows:FragmentRow[]):IndexedDisplayFragment[] {
   if(!rows.length)return [];
+  const id=generation.id;
   const decodeKey=indexKeyDecoder(db,id,conversationId(db,id));const positions=JSON.stringify([...new Set(rows.map(row=>row.position))]);
-  const children=(table:string)=>db.prepare(`SELECT * FROM ${table} WHERE cache_conversation_id=? AND position IN (SELECT value FROM json_each(?)) ORDER BY position,part_kind,part_ordinal,ordinal`).all(id,positions) as Array<any>;
+  const children=(table:string,columns:string)=>db.prepare(`SELECT ${columns} FROM ${table} c WHERE c.cache_conversation_id=? AND c.position<? AND c.position IN (SELECT value FROM json_each(?)) ORDER BY c.position,c.part_kind,c.part_ordinal,c.ordinal`).all(id,generation.count,positions) as Array<any>;
   const group=(values:Array<any>)=>{const result=new Map<string,any[]>();for(const value of values){const key=`${value.position}:${value.part_kind}:${value.part_ordinal}`;let list=result.get(key);if(!list)result.set(key,list=[]);list.push(value);}return result;};
-  const disclosures=group(children('cache_fragment_disclosures'));const observations=readObservations(db,id,rows.map(row=>row.position));const steps=group(children('cache_execution_steps'));
-  const paired=group((db.prepare('SELECT position AS paired_position,owner_position AS position,owner_kind AS part_kind,owner_ordinal AS part_ordinal FROM cache_display_aliases WHERE cache_conversation_id=? AND owner_position IN (SELECT value FROM json_each(?)) ORDER BY paired_position').all(id,positions) as any[]));
+  const disclosures=group(children('cache_fragment_disclosures',`c.position,c.part_kind,c.part_ordinal,c.kind,c.ordinal,${nativeSql('c','turn_id')} AS turn_id,${recipeSql('c')}`));const observations=readObservations(db,generation,rows.map(row=>row.position));const steps=group(children('cache_execution_steps','c.*'));
+  const paired=group((db.prepare('SELECT position AS paired_position,owner_position AS position,owner_kind AS part_kind,owner_ordinal AS part_ordinal FROM cache_display_aliases WHERE cache_conversation_id=? AND position<? AND owner_position IN (SELECT value FROM json_each(?)) ORDER BY paired_position').all(id,generation.count,positions) as any[]));
   return rows.map(row=>{
     const key=`${row.position}:${row.part_kind}:${row.part_ordinal}`;
     const activityKind=enumValue(ACTIVITIES,row.activity_kind);
@@ -125,33 +132,34 @@ function decodeRows(db:SqliteDatabase,id:number,rows:FragmentRow[]):IndexedDispl
   });
 }
 export type DisplayContextPlan={fragments:DisplayFragmentDescriptor[];aliases:Array<{position:number;fragment_id:string}>;runs:Map<string,IndexedDisplayFragment[]>;ownerFragments:IndexedDisplayFragment[];sourcePositions:number[]};
-export function readDisplayContextPlan(db:SqliteDatabase,id:number,positions:readonly number[]):DisplayContextPlan {
-  const params=JSON.stringify(positions);
-  const aliasRows=db.prepare('SELECT * FROM cache_display_aliases WHERE cache_conversation_id=? AND position IN (SELECT value FROM json_each(?))').all(id,params) as Array<{position:number;owner_position:number;owner_kind:number;owner_ordinal:number}>;
+export function readDisplayContextPlan(db:SqliteDatabase,generation:CacheGeneration,positions:readonly number[]):DisplayContextPlan {
+  const params=JSON.stringify(positions);const id=generation.id;
+  const aliasRows=db.prepare('SELECT * FROM cache_display_aliases WHERE cache_conversation_id=? AND position<? AND position IN (SELECT value FROM json_each(?))').all(id,generation.count,params) as Array<{position:number;owner_position:number;owner_kind:number;owner_ordinal:number}>;
   const owners=JSON.stringify([...positions,...aliasRows.map(alias=>alias.owner_position)]);
-  const rows=db.prepare(`${fragmentSelect} WHERE f.cache_conversation_id=? AND f.position IN (SELECT value FROM json_each(?)) ORDER BY f.position,f.ordinal`).all(id,owners) as FragmentRow[];
-  const decoded=decodeRows(db,id,rows);const runs=new Map<string,IndexedDisplayFragment[]>();const sourcePositions=new Set<number>();
+  const rows=db.prepare(`${fragmentSelect} WHERE f.cache_conversation_id=? AND f.position<? AND f.position IN (SELECT value FROM json_each(?)) ORDER BY f.position,f.ordinal`).all(id,generation.count,owners) as FragmentRow[];
+  const decoded=decodeRows(db,generation,rows);const runs=new Map<string,IndexedDisplayFragment[]>();const sourcePositions=new Set<number>();
   const runCoordinates=new Map(rows.filter(row=>row.run_position!==null).map(row=>[`${row.run_position}:${row.run_kind}:${row.run_ordinal}`,row]));
   for(const row of runCoordinates.values()) {
-    const members=decodeRows(db,id,db.prepare(`${fragmentSelect} WHERE f.cache_conversation_id=? AND f.run_position=? AND f.run_kind=? AND f.run_ordinal=? ORDER BY f.position,f.ordinal`).all(id,row.run_position,row.run_kind,row.run_ordinal) as FragmentRow[]);
+    const members=decodeRows(db,generation,db.prepare(`${fragmentSelect} WHERE f.cache_conversation_id=? AND f.run_position=? AND f.run_kind=? AND f.run_ordinal=? AND f.position<? ORDER BY f.position,f.ordinal`).all(id,row.run_position,row.run_kind,row.run_ordinal,generation.count) as FragmentRow[]);
     runs.set(members[0].activity_run_id!,members);
     const contributors=displaySummaryMembers(members);const unified=contributors.some(member=>member.activity&&semanticActivityUnified(member.activity));
     for(const [index,member] of contributors.entries())if(member.summary_from_source&&(contributors.length===1||(!unified&&index===0)||(unified&&member.activity&&!semanticActivityUnified(member.activity))))sourcePositions.add(member.coordinate.position);
   }
   const ownerFragments=decoded.filter(fragment=>fragment.activity?.kind==='tool');for(const owner of ownerFragments)sourcePositions.add(owner.coordinate.position);
-  const evidence=readProviderEvidence(db,id);
+  const evidence=readProviderEvidence(db,generation);
   for(const position of [...sourcePositions]){let origin=evidence.get(position)?.display_tool_origin?.position;const seen=new Set<number>();while(origin!==undefined&&!seen.has(origin)){seen.add(origin);sourcePositions.add(origin);origin=evidence.get(origin)?.display_tool_origin?.position;}}
   return {fragments:decoded.map(({id,coordinate,kind,activity_run_id,paired_source_positions,activity})=>({id,coordinate,kind,activity_run_id,paired_source_positions,...(activity?.reasoningEquivalence?{reasoningEquivalence:activity.reasoningEquivalence}:{})})),
     aliases:aliasRows.map(alias=>({position:alias.position,fragment_id:displayFragmentId({position:alias.owner_position,part:partName(alias.owner_kind,alias.owner_ordinal)})})),runs,ownerFragments,sourcePositions:[...sourcePositions].sort((a,b)=>a-b)};
 }
-export function readCompleteDisplayIndex(db:SqliteDatabase,id:number):{fragments:IndexedDisplayFragment[];positions:DisplayPositionFacts[];aliases:DisplayContextPlan['aliases'];revisions:{members:Record<string,string>;runs:Record<string,string>}} {
-  const fragments=decodeRows(db,id,db.prepare(`${fragmentSelect} WHERE f.cache_conversation_id=? ORDER BY f.position,f.ordinal`).all(id) as FragmentRow[]);
+export function readCompleteDisplayIndex(db:SqliteDatabase,generation:CacheGeneration):{fragments:IndexedDisplayFragment[];positions:DisplayPositionFacts[];aliases:DisplayContextPlan['aliases'];revisions:{members:Record<string,string>;runs:Record<string,string>}} {
+  const id=generation.id;
+  const fragments=decodeRows(db,generation,db.prepare(`${fragmentSelect} WHERE f.cache_conversation_id=? AND f.position<? ORDER BY f.position,f.ordinal`).all(id,generation.count) as FragmentRow[]);
   const decodeKey=indexKeyDecoder(db,id,conversationId(db,id));
   const keys=new Map<number,Array<KeyRecipeRow&{kind:number;ordinal:number}>>();
-  for(const row of db.prepare('SELECT * FROM cache_position_identities WHERE cache_conversation_id=? ORDER BY position,kind,ordinal').all(id) as Array<KeyRecipeRow&{position:number;kind:number;ordinal:number}>) {let values=keys.get(row.position);if(!values)keys.set(row.position,values=[]);values.push(row);}
-  const evidence=readProviderEvidence(db,id);
+  for(const row of db.prepare(`SELECT p.position,p.kind,p.ordinal,${recipeSql('p')} FROM cache_position_identities p WHERE p.cache_conversation_id=? AND p.position<? ORDER BY p.position,p.kind,p.ordinal`).all(id,generation.count) as Array<KeyRecipeRow&{position:number;kind:number;ordinal:number}>) {let values=keys.get(row.position);if(!values)keys.set(row.position,values=[]);values.push(row);}
+  const evidence=readProviderEvidence(db,generation);
   let eventOrdinal=0;
-  const positions=(db.prepare('SELECT position,role_code,revision,turn_id,response_class,usage_key,usage_input,usage_output FROM cache_blocks WHERE cache_conversation_id=? ORDER BY position').all(id) as Array<any>).map(row=>{
+  const positions=(db.prepare(`SELECT b.position,b.role_code,b.revision,${nativeSql('b','turn_id')} AS turn_id,b.response_class,${nativeSql('b','usage_key')} AS usage_key,b.usage_input,b.usage_output FROM cache_blocks b WHERE b.cache_conversation_id=? AND b.position<? ORDER BY b.position`).all(id,generation.count) as Array<any>).map(row=>{
     const identities=keys.get(row.position)??[];const key=(kind:number)=>identities.filter(value=>value.kind===kind).map(value=>decodeKey(value));
     const response=key(1)[0],execution=key(2)[0];
     const origin=evidence.get(row.position)?.display_tool_origin;

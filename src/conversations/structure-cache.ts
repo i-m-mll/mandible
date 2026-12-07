@@ -1,6 +1,6 @@
 import { providerEvidenceWriter, readProviderEvidence, type ProviderIndexEvidence } from './index-provider-evidence.js';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
-import { CONVERSATION_CACHE_FORMAT, copyIndexGeneration, conversationCacheSchemaIdentity, validateConversationCacheColumns } from './index-storage.js';
+import { CONVERSATION_CACHE_FORMAT, CONVERSATION_CACHE_TABLES, cacheEncoder, conversationCacheSchemaIdentity, validateConversationCacheColumns, wordSql, type CacheGeneration } from './index-storage.js';
 import { writeDisplayIndex, readCompleteDisplayIndex, readDisplayContextPlan, type DisplayIndexInput, type DisplayContextPlan } from './display-index.js';
 import { nextReadingContext, type ReadingContextEntry, type ReadingContextState } from './reading-context.js';
 import fs from "node:fs";
@@ -161,16 +161,31 @@ function toolKey(toolId: string): Buffer {
   return createHash("sha256").update(toolId).digest().subarray(0, 16);
 }
 
+/** How long a superseded version stays readable; a reader admitted earlier holds its own WAL snapshot. */
+export const STRUCTURE_RETENTION_WINDOW_MS = 10 * 60_000;
+
+type BlockWrite = Omit<SparseConversationBlockRow,'conversationId'|'sourceVersionId'|'parserFormat'|'parserVersion'|'normalizationVersion'|'redactionEpoch'>;
+type WriteBatch = {rows?:readonly BlockWrite[];display?:DisplayIndexInput;tools?:ReadonlyMap<string,number>;toolKeys?:Array<{key:Uint8Array;position:number}>};
+/** A version the ledger currently points at; a known block count must also match. */
+export type RetainedStructureVersion = {conversationId:string;sourceVersionId:string;blockCount?:number};
+
+const epochsOf=(manifest:SourceManifestRow):ConversationSourceEpochs=>({parserFormat:manifest.parser_format,parserVersion:manifest.parser_version,normalizationVersion:manifest.normalization_version,redactionEpoch:manifest.redaction_epoch});
+const POSITIONED_TABLES=CONVERSATION_CACHE_TABLES.flatMap(table=>{const position=CONVERSATION_CACHE_FORMAT.tables[table].position;return position?[{table,position}]:[];});
+
 /**
- * Disposable, integer-only directory from normalized block positions to exact
- * provider JSONL record ranges. Conversation text and durable ledger metadata
- * never enter this database. Its only job is to make native-source paging
- * fast; deleting the file may cost a rebuild but cannot lose user data.
+ * Disposable directory from normalized block positions to exact provider JSONL
+ * record ranges, with the presentation facts derived from them. It holds no
+ * message bodies; its text is bounded identifiers and labels such as native ids,
+ * tool names and operation subjects. A lineage is one generation per conversation
+ * and parser epochs, and each source version is a prefix of it recorded in
+ * `cache_versions`, so an append writes only its new rows. Deleting the file
+ * costs a rebuild and cannot lose user data.
  */
 export class ConversationStructureCache {
   readonly cachePath: string;
   private readonly cache: SqliteDatabase;
   private activeReaders = 0;
+  private readonly words = new Map<number, string>();
 
   constructor(mainDb?: Db, options: ConversationStructureCacheOptions = {}) {
     this.cachePath = options.readonly ? options.cachePath! : options.cachePath
@@ -221,6 +236,17 @@ export class ConversationStructureCache {
     this.cache.pragma(`max_page_count = ${Math.max(1,Math.floor(maxBytes/pageSize))}`);
   }
 
+  private word(code:number):string {
+    let value=this.words.get(code);
+    if(value===undefined) {
+      const row=this.cache.prepare('SELECT value FROM cache_dictionary WHERE code=?').get(code) as {value:string}|undefined;
+      if(!row)throw new Error(`Missing conversation cache dictionary code: ${code}`);
+      this.words.set(code,value=row.value);
+    }
+    return value;
+  }
+
+  /** Copies each manifest's exact prefix; dictionary codes are re-encoded for the destination file. */
   async projectGenerationsTo(destination:ConversationStructureCache,manifests:readonly SourceManifestRow[],options:{signal?:AbortSignal;maxBytes?:number;batchSize?:number;cooperate?:()=>Promise<void>}={}):Promise<{generations:number;rows:number}> {
     const batchSize=options.batchSize??512;if(!Number.isSafeInteger(batchSize)||batchSize<1)throw new Error('Invalid projection batch size');
     let rows=0,generations=0;
@@ -232,24 +258,30 @@ export class ConversationStructureCache {
     this.cache.exec('BEGIN');
     try {
       for(const manifest of manifests) {
-        check();const source=this.cachedConversation(manifest.conversation_id,manifest.source_version_id,{parserFormat:manifest.parser_format,parserVersion:manifest.parser_version,normalizationVersion:manifest.normalization_version,redactionEpoch:manifest.redaction_epoch});
+        check();const source=this.cachedConversation(manifest.conversation_id,manifest.source_version_id,epochsOf(manifest));
         if(!source||source.block_count!==manifest.block_count)continue;
-        if(destination.hasCompleteConversation(manifest.conversation_id,manifest.source_version_id,manifest.block_count,{parserFormat:manifest.parser_format,parserVersion:manifest.parser_version,normalizationVersion:manifest.normalization_version,redactionEpoch:manifest.redaction_epoch}))continue;
+        if(destination.hasCompleteConversation(manifest.conversation_id,manifest.source_version_id,manifest.block_count,epochsOf(manifest)))continue;
         const target=destination.beginGeneration(manifest);
         try {
-          for(const table of CONVERSATION_CACHE_FORMAT.tables) {
-            const columns=(this.cache.prepare(`PRAGMA table_info(${table})`).all() as Array<{name:string}>).map(row=>row.name);
-            const insert=destination.cache.prepare(`INSERT INTO ${table}(${columns.join(',')}) VALUES(${columns.map(()=>'?').join(',')})`);
+          const encoder=cacheEncoder(destination.cache,target);
+          for(const table of CONVERSATION_CACHE_TABLES) {
+            if(table==='cache_versions')continue;
+            const {position,words}=CONVERSATION_CACHE_FORMAT.tables[table] as {position:string|null;words:readonly string[]};
             const tableInfo=this.cache.prepare(`PRAGMA table_info(${table})`).all() as Array<{name:string;pk:number}>;
-            const withoutRowid=(this.cache.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(table) as {sql:string}).sql.includes('WITHOUT ROWID');
-            const cursorColumns=withoutRowid?tableInfo.filter(column=>column.pk>0&&column.name!=='cache_conversation_id').sort((left,right)=>left.pk-right.pk).map(column=>column.name):['rowid'];
+            const columns=tableInfo.map(column=>column.name);
+            const insert=destination.cache.prepare(`INSERT INTO ${table}(${columns.join(',')}) VALUES(${columns.map(()=>'?').join(',')})`);
+            const cursorColumns=tableInfo.filter(column=>column.pk>0&&column.name!=='cache_conversation_id').sort((left,right)=>left.pk-right.pk).map(column=>column.name);
+            const value=(row:Record<string,unknown>,column:string):unknown=>column==='cache_conversation_id'?target
+              :words.includes(column)?encoder.word(row[column]===null?null:this.word(Number(row[column])))
+              :table==='cache_reading_scopes'&&column==='end'?Math.min(Number(row.end),source.block_count-1):row[column];
             let cursor:unknown[]|undefined;
             while(true) {
               check();const after=cursor?` AND (${cursorColumns.join(',')})>(${cursorColumns.map(()=>'?').join(',')})`:'';
-              const batch=this.cache.prepare(`SELECT ${withoutRowid?'*':'rowid AS __cursor,*'} FROM ${table} WHERE cache_conversation_id=?${after} ORDER BY ${cursorColumns.join(',')} LIMIT ?`).all(source.cache_id,...(cursor??[]),batchSize) as Array<Record<string,unknown>>;
+              const batch=this.cache.prepare(`SELECT * FROM ${table} WHERE cache_conversation_id=?${position?` AND ${position}<?`:''}${after} ORDER BY ${cursorColumns.join(',')} LIMIT ?`)
+                .all(source.cache_id,...(position?[source.block_count]:[]),...(cursor??[]),batchSize) as Array<Record<string,unknown>>;
               if(!batch.length)break;
-              destination.cache.transaction(()=>{for(const row of batch)insert.run(...columns.map(column=>column==='cache_conversation_id'?target:row[column]));})();
-              rows+=batch.length;const last=batch[batch.length-1];cursor=cursorColumns.map(column=>column==='rowid'?last.__cursor:last[column]);check();if(options.cooperate)await options.cooperate();else await yieldToEventLoop();
+              destination.cache.transaction(()=>{for(const row of batch)insert.run(...columns.map(column=>value(row,column)));})();
+              rows+=batch.length;const last=batch[batch.length-1];cursor=cursorColumns.map(column=>last[column]);check();if(options.cooperate)await options.cooperate();else await yieldToEventLoop();
             }
           }
           destination.completeGeneration(target);generations++;
@@ -264,74 +296,117 @@ export class ConversationStructureCache {
   }
 
   clear(): void {
-    this.cache.exec("DELETE FROM cache_reading_scopes; DELETE FROM cache_tool_links; DELETE FROM cache_blocks; DELETE FROM cache_conversations");
+    this.cache.exec("DELETE FROM cache_conversations");
   }
 
-  beginGeneration(manifest: SourceManifestRow, priorVersionId?: string, options:{replaceReady?:boolean}={}): number {
+  /** Opens a new lineage holding one version, built in batches before it becomes readable. */
+  beginGeneration(manifest: SourceManifestRow, options:{replaceReady?:boolean}={}): number {
     return this.cache.transaction(() => {
-      const tuple=[manifest.conversation_id,manifest.source_version_id,manifest.parser_format,manifest.parser_version,manifest.normalization_version,manifest.redaction_epoch];
-      const existing=this.cache.prepare('SELECT cache_id,ready,block_count FROM cache_conversations WHERE conversation_id=? AND source_version_id=? AND parser_format=? AND parser_version=? AND normalization_version=? AND redaction_epoch=? ORDER BY ready DESC,cache_id DESC').get(...tuple) as {cache_id:number;ready:number;block_count:number}|undefined;
-      if(existing?.ready&&existing.block_count===manifest.block_count&&!options.replaceReady)return existing.cache_id;
-      this.cache.prepare('DELETE FROM cache_conversations WHERE conversation_id=? AND source_version_id=? AND parser_format=? AND parser_version=? AND normalization_version=? AND redaction_epoch=? AND ready=0').run(...tuple);
-      const now=Date.now();
-      const id=Number(this.cache.prepare('INSERT INTO cache_conversations(conversation_id,source_version_id,parser_format,parser_version,normalization_version,redaction_epoch,block_count,updated_at,accessed_at) VALUES(?,?,?,?,?,?,?,?,?)').run(...tuple,manifest.block_count,now,now).lastInsertRowid);
-      if(priorVersionId) {
-        const prior=this.cachedConversation(manifest.conversation_id,priorVersionId,{parserFormat:manifest.parser_format,parserVersion:manifest.parser_version,normalizationVersion:manifest.normalization_version,redactionEpoch:manifest.redaction_epoch});
-        if(!prior)throw new Error('Append structure generation is missing');
-        copyIndexGeneration(this.cache,prior.cache_id,id);
-      }
+      const existing=this.cachedConversation(manifest.conversation_id,manifest.source_version_id,epochsOf(manifest));
+      if(existing&&existing.block_count===manifest.block_count&&!options.replaceReady)return existing.cache_id;
+      this.cache.prepare(`DELETE FROM cache_conversations WHERE conversation_id=? AND ready=0
+        AND cache_id IN (SELECT cache_conversation_id FROM cache_versions WHERE source_version_id=?)`).run(manifest.conversation_id,manifest.source_version_id);
+      const id=Number(this.cache.prepare('INSERT INTO cache_conversations(conversation_id,parser_format,parser_version,normalization_version,redaction_epoch,updated_at) VALUES(?,?,?,?,?,?)')
+        .run(manifest.conversation_id,manifest.parser_format,manifest.parser_version,manifest.normalization_version,manifest.redaction_epoch,Date.now()).lastInsertRowid);
+      this.cache.prepare('INSERT INTO cache_versions(cache_conversation_id,source_version_id,block_count) VALUES(?,?,?)').run(id,manifest.source_version_id,manifest.block_count);
       return id;
     })();
   }
 
-  appendGeneration(cacheId:number,batch:{rows?:readonly Omit<SparseConversationBlockRow,'conversationId'|'sourceVersionId'|'parserFormat'|'parserVersion'|'normalizationVersion'|'redactionEpoch'>[];display?:DisplayIndexInput;tools?:ReadonlyMap<string,number>;toolKeys?:Array<{key:Uint8Array;position:number}>}):void {
+  appendGeneration(cacheId:number,batch:WriteBatch):void {
     this.cache.transaction(()=>{
       const generation=this.cache.prepare('SELECT ready FROM cache_conversations WHERE cache_id=?').get(cacheId) as {ready:number}|undefined;
       if(!generation||generation.ready)throw new Error('Index generation is not building');
-      const previousRow=this.cache.prepare('SELECT position,type_code,role_code,activity_owner,action_start FROM cache_blocks WHERE cache_conversation_id=? ORDER BY position DESC LIMIT 1').get(cacheId) as {position:number;type_code:number;role_code:number;activity_owner:number|null;action_start:number}|undefined;
-      let previous:ReadingContextState|null=previousRow?{position:previousRow.position,type:decodeType(previousRow.type_code),role:decodeRole(previousRow.role_code),activity_owner:previousRow.activity_owner,action_scope:{start:previousRow.action_start,end:previousRow.position}}:null;
-      const parent=this.cache.prepare('SELECT activity_owner FROM cache_blocks WHERE cache_conversation_id=? AND position=?');
-      const scope=this.cache.prepare('INSERT INTO cache_reading_scopes VALUES(?,?,?) ON CONFLICT(cache_conversation_id,start) DO UPDATE SET end=excluded.end');
-      const insert=this.cache.prepare('INSERT INTO cache_blocks(cache_conversation_id,position,type_code,role_code,parent_position,record_offset,record_length,record_ordinal,sub_block_ordinal,model,client_intent_id,activity_owner,action_start) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
-      const writeEvidence=providerEvidenceWriter(this.cache,cacheId);
-      for(const row of batch.rows??[]) {
-        const owner=row.parentPosition===null?null:parent.get(cacheId,row.parentPosition) as {activity_owner:number|null}|undefined;
-        previous=nextReadingContext(row,previous,owner?.activity_owner??null);
-        scope.run(cacheId,previous.action_scope.start,row.position);
-        writeEvidence(row.position,row.toolEvidence);
-        insert.run(cacheId,row.position,blockTypeCode(row.type),roleCode(row.role),row.parentPosition,row.recordOffset,row.recordLength,row.recordOrdinal,row.subBlockOrdinal,row.model??null,row.clientIntentId??null,previous.activity_owner,previous.action_scope.start);
-      }
-      if(batch.display)writeDisplayIndex(this.cache,cacheId,batch.display);
-      const insertTool=this.cache.prepare('INSERT INTO cache_tool_links VALUES(?,?,?) ON CONFLICT(cache_conversation_id,tool_key) DO UPDATE SET position=excluded.position');
-      for(const [key,position] of batch.tools??[])insertTool.run(cacheId,toolKey(key),position);
-      for(const {key,position} of batch.toolKeys??[])insertTool.run(cacheId,key,position);
+      this.writeBatch(cacheId,batch);
     })();
+  }
+
+  private writeBatch(cacheId:number,batch:WriteBatch):void {
+    const previousRow=this.cache.prepare('SELECT position,type_code,role_code,activity_owner,action_start FROM cache_blocks WHERE cache_conversation_id=? ORDER BY position DESC LIMIT 1').get(cacheId) as {position:number;type_code:number;role_code:number;activity_owner:number|null;action_start:number}|undefined;
+    let previous:ReadingContextState|null=previousRow?{position:previousRow.position,type:decodeType(previousRow.type_code),role:decodeRole(previousRow.role_code),activity_owner:previousRow.activity_owner,action_scope:{start:previousRow.action_start,end:previousRow.position}}:null;
+    const parent=this.cache.prepare('SELECT activity_owner FROM cache_blocks WHERE cache_conversation_id=? AND position=?');
+    const scope=this.cache.prepare('INSERT INTO cache_reading_scopes VALUES(?,?,?) ON CONFLICT(cache_conversation_id,start) DO UPDATE SET end=excluded.end');
+    const insert=this.cache.prepare('INSERT INTO cache_blocks(cache_conversation_id,position,type_code,role_code,parent_position,record_offset,record_length,record_ordinal,sub_block_ordinal,model,client_intent_id,activity_owner,action_start) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    const writeEvidence=providerEvidenceWriter(this.cache,cacheId);
+    const encoder=cacheEncoder(this.cache,cacheId);
+    for(const row of batch.rows??[]) {
+      const owner=row.parentPosition===null?null:parent.get(cacheId,row.parentPosition) as {activity_owner:number|null}|undefined;
+      previous=nextReadingContext(row,previous,owner?.activity_owner??null);
+      scope.run(cacheId,previous.action_scope.start,row.position);
+      writeEvidence(row.position,row.toolEvidence);
+      insert.run(cacheId,row.position,blockTypeCode(row.type),roleCode(row.role),row.parentPosition,row.recordOffset,row.recordLength,row.recordOrdinal,row.subBlockOrdinal,encoder.word(row.model),row.clientIntentId??null,previous.activity_owner,previous.action_scope.start);
+    }
+    if(batch.display)writeDisplayIndex(this.cache,cacheId,batch.display);
+    const insertTool=this.cache.prepare('INSERT INTO cache_tool_links VALUES(?,?,?) ON CONFLICT(cache_conversation_id,tool_key) DO UPDATE SET position=excluded.position');
+    for(const [key,position] of batch.tools??[])insertTool.run(cacheId,toolKey(key),position);
+    for(const {key,position} of batch.toolKeys??[])insertTool.run(cacheId,key,position);
+  }
+
+  /** Checks the rows at `from <= position` against a version of `count` blocks. */
+  private validateRows(cacheId:number,from:number,count:number):void {
+    const rows=this.cache.prepare('SELECT COUNT(*) AS count,MIN(position) AS first,MAX(position) AS last FROM cache_blocks WHERE cache_conversation_id=? AND position>=?').get(cacheId,from) as {count:number;first:number|null;last:number|null};
+    if(rows.count!==count-from||(rows.count>0&&(rows.first!==from||rows.last!==count-1)))throw new Error('Prepared conversation structure is incomplete');
+    const invalid=this.cache.prepare(`SELECT 1 FROM cache_blocks b WHERE b.cache_conversation_id=? AND b.position>=? AND (b.record_offset<0 OR b.record_length<0 OR (b.parent_position IS NOT NULL AND NOT EXISTS(SELECT 1 FROM cache_blocks p WHERE p.cache_conversation_id=b.cache_conversation_id AND p.position=b.parent_position))) LIMIT 1`).get(cacheId,from);
+    if(invalid)throw new Error('Invalid source coordinates in index generation');
+    if(this.cache.prepare('SELECT 1 FROM cache_blocks WHERE cache_conversation_id=? AND position>=? AND revision IS NULL LIMIT 1').get(cacheId,from))throw new Error('Prepared presentation position facts are incomplete');
+    if(this.cache.prepare(`SELECT 1 FROM cache_display_aliases a WHERE a.cache_conversation_id=? AND a.position>=? AND (NOT EXISTS(SELECT 1 FROM cache_blocks b WHERE b.cache_conversation_id=a.cache_conversation_id AND b.position=a.position) OR NOT EXISTS(SELECT 1 FROM cache_display_fragments f WHERE f.cache_conversation_id=a.cache_conversation_id AND f.position=a.owner_position AND f.part_kind=a.owner_kind AND f.part_ordinal=a.owner_ordinal AND f.activity_kind=0)) LIMIT 1`).get(cacheId,from))throw new Error('Prepared presentation alias owner is missing');
+  }
+
+  /** Marks the conversation's other lineages superseded; this one now serves `versionId`. */
+  private supersedeOtherLineages(cacheId:number,conversationId:string,versionId:string):void {
+    const others='SELECT cache_id FROM cache_conversations WHERE conversation_id=? AND cache_id<>?';
+    this.cache.prepare(`DELETE FROM cache_versions WHERE source_version_id=? AND cache_conversation_id IN (${others})`).run(versionId,conversationId,cacheId);
+    this.cache.prepare(`UPDATE cache_versions SET superseded_at=? WHERE superseded_at IS NULL AND cache_conversation_id IN (${others} AND ready=1)`).run(Date.now(),conversationId,cacheId);
+    this.cache.prepare(`DELETE FROM cache_conversations WHERE conversation_id=? AND cache_id<>? AND ready=1
+      AND NOT EXISTS(SELECT 1 FROM cache_versions WHERE cache_conversation_id=cache_conversations.cache_id)`).run(conversationId,cacheId);
   }
 
   completeGeneration(cacheId:number):void {
     this.cache.transaction(()=>{
-      const manifest=this.cache.prepare('SELECT * FROM cache_conversations WHERE cache_id=?').get(cacheId) as CacheConversationRow&{ready:number}|undefined;
-      if(!manifest)throw new Error('Index generation is missing');
-      if(manifest.ready)return;
-      const count=this.cache.prepare('SELECT COUNT(*) AS count,MIN(position) AS first,MAX(position) AS last FROM cache_blocks WHERE cache_conversation_id=?').get(cacheId) as {count:number;first:number|null;last:number|null};
-      if(count.count!==manifest.block_count||(count.count>0&&(count.first!==0||count.last!==count.count-1)))throw new Error('Prepared conversation structure is incomplete');
-      const invalid=this.cache.prepare(`SELECT 1 FROM cache_blocks b WHERE b.cache_conversation_id=? AND (b.record_offset<0 OR b.record_length<0 OR (b.parent_position IS NOT NULL AND NOT EXISTS(SELECT 1 FROM cache_blocks p WHERE p.cache_conversation_id=b.cache_conversation_id AND p.position=b.parent_position))) LIMIT 1`).get(cacheId);
-      if(invalid)throw new Error('Invalid source coordinates in index generation');
-      const fragments=this.cache.prepare('SELECT COUNT(*) AS count FROM cache_display_fragments WHERE cache_conversation_id=?').get(cacheId) as {count:number};
-      if(this.cache.prepare('SELECT 1 FROM cache_blocks WHERE cache_conversation_id=? AND revision IS NULL LIMIT 1').get(cacheId))throw new Error('Prepared presentation position facts are incomplete');
-      if(fragments.count) {
-
-        if(this.cache.prepare(`SELECT 1 FROM cache_display_aliases a WHERE a.cache_conversation_id=? AND (NOT EXISTS(SELECT 1 FROM cache_blocks b WHERE b.cache_conversation_id=a.cache_conversation_id AND b.position=a.position) OR NOT EXISTS(SELECT 1 FROM cache_display_fragments f WHERE f.cache_conversation_id=a.cache_conversation_id AND f.position=a.owner_position AND f.part_kind=a.owner_kind AND f.part_ordinal=a.owner_ordinal AND f.activity_kind=0)) LIMIT 1`).get(cacheId))throw new Error('Prepared presentation alias owner is missing');
-      }
-      this.cache.prepare('DELETE FROM cache_conversations WHERE conversation_id=? AND source_version_id=? AND parser_format=? AND parser_version=? AND normalization_version=? AND redaction_epoch=? AND cache_id!=? AND ready=1').run(manifest.conversation_id,manifest.source_version_id,manifest.parser_format,manifest.parser_version,manifest.normalization_version,manifest.redaction_epoch,cacheId);
-      this.cache.prepare('UPDATE cache_conversations SET ready=1 WHERE cache_id=?').run(cacheId);
+      const lineage=this.cache.prepare('SELECT conversation_id,ready FROM cache_conversations WHERE cache_id=?').get(cacheId) as {conversation_id:string;ready:number}|undefined;
+      if(!lineage)throw new Error('Index generation is missing');
+      if(lineage.ready)return;
+      const versions=this.cache.prepare('SELECT source_version_id,block_count FROM cache_versions WHERE cache_conversation_id=?').all(cacheId) as Array<{source_version_id:string;block_count:number}>;
+      if(versions.length!==1)throw new Error('Index generation is missing its version');
+      this.validateRows(cacheId,0,versions[0].block_count);
+      this.supersedeOtherLineages(cacheId,lineage.conversation_id,versions[0].source_version_id);
+      this.cache.prepare('UPDATE cache_conversations SET ready=1,updated_at=? WHERE cache_id=?').run(Date.now(),cacheId);
     })();
   }
 
   discardGeneration(cacheId:number):void {this.cache.prepare('DELETE FROM cache_conversations WHERE cache_id=? AND ready=0').run(cacheId);}
 
-  replaceRows(manifest:SourceManifestRow,rows:readonly Omit<SparseConversationBlockRow,'conversationId'|'sourceVersionId'|'parserFormat'|'parserVersion'|'normalizationVersion'|'redactionEpoch'>[],tools:ReadonlyMap<string,number>=new Map(),priorVersionId?:string,display?:DisplayIndexInput):void {
-    const id=this.beginGeneration(manifest,priorVersionId,{replaceReady:true});
+  /** Removes rows and versions past `count`: a continuation whose ledger publication failed. */
+  private truncate(cacheId:number,count:number):void {
+    for(const {table,position} of POSITIONED_TABLES)this.cache.prepare(`DELETE FROM ${table} WHERE cache_conversation_id=? AND ${position}>=?`).run(cacheId,count);
+    this.cache.prepare('UPDATE cache_reading_scopes SET end=? WHERE cache_conversation_id=? AND end>=?').run(count-1,cacheId,count);
+    this.cache.prepare('DELETE FROM cache_versions WHERE cache_conversation_id=? AND block_count>?').run(cacheId,count);
+  }
+
+  /**
+   * Publishes `manifest` as structure for its rows. With `priorVersionId`, the
+   * rows continue that version's lineage in place and only they are written;
+   * without it, a new lineage is built from all of them.
+   */
+  replaceRows(manifest:SourceManifestRow,rows:readonly BlockWrite[],tools:ReadonlyMap<string,number>=new Map(),priorVersionId?:string,display?:DisplayIndexInput):void {
+    if(priorVersionId!==undefined) {
+      this.cache.transaction(()=>{
+        const prior=this.cachedConversation(manifest.conversation_id,priorVersionId,epochsOf(manifest));
+        if(!prior)throw new Error('Append structure generation is missing');
+        if(manifest.source_version_id===priorVersionId) {
+          if(manifest.block_count!==prior.block_count||rows.length)throw new Error('Append to an unchanged source version');
+          return;
+        }
+        this.truncate(prior.cache_id,prior.block_count);
+        this.writeBatch(prior.cache_id,{rows,display,tools});
+        this.validateRows(prior.cache_id,prior.block_count,manifest.block_count);
+        this.cache.prepare('INSERT OR REPLACE INTO cache_versions(cache_conversation_id,source_version_id,block_count) VALUES(?,?,?)').run(prior.cache_id,manifest.source_version_id,manifest.block_count);
+        this.cache.prepare('UPDATE cache_versions SET superseded_at=? WHERE cache_conversation_id=? AND source_version_id<>? AND superseded_at IS NULL').run(Date.now(),prior.cache_id,manifest.source_version_id);
+        this.supersedeOtherLineages(prior.cache_id,manifest.conversation_id,manifest.source_version_id);
+      })();
+      return;
+    }
+    const id=this.beginGeneration(manifest,{replaceReady:true});
     try {
       const size=512;
       for(let offset=0;offset<rows.length;offset+=size) {
@@ -343,14 +418,19 @@ export class ConversationStructureCache {
   }
 
   private cachedConversation(conversationId: string, sourceVersionId: string, epochs?: ConversationSourceEpochs): CacheConversationRow | null {
-    const conditions = epochs ? "AND parser_format = ? AND parser_version = ? AND normalization_version = ? AND redaction_epoch = ?" : "";
+    const conditions = epochs ? "AND c.parser_format = ? AND c.parser_version = ? AND c.normalization_version = ? AND c.redaction_epoch = ?" : "";
     return (this.cache.prepare(`
-      SELECT cache_id, conversation_id, source_version_id, parser_format, parser_version,
-             normalization_version, redaction_epoch, block_count
-        FROM cache_conversations
-       WHERE ready = 1 AND conversation_id = ? AND source_version_id = ? ${conditions}
-       ORDER BY cache_id DESC LIMIT 1
-    `).get(conversationId, sourceVersionId, ...(epochs ? [epochs.parserFormat, epochs.parserVersion, epochs.normalizationVersion, epochs.redactionEpoch] : [])) as CacheConversationRow | undefined) ?? null;
+      SELECT c.cache_id, c.conversation_id, v.source_version_id, c.parser_format, c.parser_version,
+             c.normalization_version, c.redaction_epoch, v.block_count
+        FROM cache_versions v JOIN cache_conversations c ON c.cache_id = v.cache_conversation_id
+       WHERE v.source_version_id = ? AND c.ready = 1 AND c.conversation_id = ? ${conditions}
+       ORDER BY c.cache_id DESC LIMIT 1
+    `).get(sourceVersionId, conversationId, ...(epochs ? [epochs.parserFormat, epochs.parserVersion, epochs.normalizationVersion, epochs.redactionEpoch] : [])) as CacheConversationRow | undefined) ?? null;
+  }
+
+  private generation(conversationId: string, sourceVersionId: string, epochs?: ConversationSourceEpochs): CacheGeneration | null {
+    const conversation = this.cachedConversation(conversationId, sourceVersionId, epochs);
+    return conversation ? { id: conversation.cache_id, count: conversation.block_count } : null;
   }
 
   /** A read-only WAL snapshot pins all admitted navigation until the source read finishes. */
@@ -367,22 +447,36 @@ export class ConversationStructureCache {
     return { cache: reader, close: () => { try { reader.cache.exec("ROLLBACK"); } finally { reader.close(); } } };
   }
 
-  /** Only the preparation owner prunes; admitted WAL readers retain their own snapshot. */
-  prune(conversationId: string, protectedVersionId: string | null): void {
-    if (this.activeReaders > 0) return;
-    const generations = this.cache.prepare(`SELECT cache_id, source_version_id FROM cache_conversations
-      WHERE conversation_id = ? ORDER BY cache_id DESC`).all(conversationId) as CacheConversationRow[];
-    let retained = 0;
-    let protectedCurrent = false;
-    const remove = this.cache.prepare("DELETE FROM cache_conversations WHERE cache_id = ?");
-    this.cache.transaction(() => {
-      for (const row of generations) {
-        const protect = !protectedCurrent && row.source_version_id === protectedVersionId;
-        if (protect) protectedCurrent = true;
-        if (protect || retained++ < 3) continue;
-        remove.run(row.cache_id);
-      }
+  /**
+   * Keeps what a reader can still ask for: every `retained` version, versions
+   * superseded less than `windowMs` ago, and the lineages holding them. Versions
+   * outside `retained` are superseded as of `now`; conversations absent from it
+   * lose every lineage.
+   */
+  sweep(retained: readonly RetainedStructureVersion[], options: { now?: number; windowMs?: number } = {}): { versions: number; lineages: number } {
+    if (this.activeReaders > 0) return { versions: 0, lineages: 0 };
+    const now = options.now ?? Date.now();
+    const cutoff = now - (options.windowMs ?? STRUCTURE_RETENTION_WINDOW_MS);
+    return this.cache.transaction(() => {
+      this.cache.exec(`CREATE TEMP TABLE IF NOT EXISTS sweep_retained(conversation_id TEXT NOT NULL,source_version_id TEXT NOT NULL,block_count INTEGER,
+        PRIMARY KEY(conversation_id,source_version_id)) WITHOUT ROWID; DELETE FROM sweep_retained`);
+      const retain = this.cache.prepare("INSERT OR REPLACE INTO sweep_retained VALUES(?,?,?)");
+      for (const version of retained) retain.run(version.conversationId, version.sourceVersionId, version.blockCount ?? null);
+      const isRetained = `EXISTS(SELECT 1 FROM cache_conversations c JOIN sweep_retained r ON r.conversation_id=c.conversation_id
+        WHERE c.cache_id=cache_versions.cache_conversation_id AND r.source_version_id=cache_versions.source_version_id
+        AND (r.block_count IS NULL OR r.block_count=cache_versions.block_count))`;
+      let lineages = this.cache.prepare("DELETE FROM cache_conversations WHERE conversation_id NOT IN (SELECT conversation_id FROM sweep_retained)").run().changes;
+      this.cache.prepare(`UPDATE cache_versions SET superseded_at=? WHERE superseded_at IS NULL AND NOT ${isRetained}`).run(now);
+      const versions = this.cache.prepare(`DELETE FROM cache_versions WHERE superseded_at<=? AND NOT ${isRetained}`).run(cutoff).changes;
+      lineages += this.cache.prepare(`DELETE FROM cache_conversations WHERE (ready=1 AND NOT EXISTS(SELECT 1 FROM cache_versions WHERE cache_conversation_id=cache_conversations.cache_id))
+        OR (ready=0 AND updated_at<=?)`).run(cutoff).changes;
+      return { versions, lineages };
     })();
+  }
+
+  /** Rows the connection has changed since it opened. */
+  totalChanges(): number {
+    return (this.cache.prepare("SELECT total_changes() AS count").get() as { count: number }).count;
   }
 
   readPage(
@@ -393,8 +487,8 @@ export class ConversationStructureCache {
     const conversation = this.cachedConversation(conversationId, sourceVersionId, options.epochs);
     if (!conversation) return null;
     const typeCodes = options.types?.map(blockTypeCode);
-    const conditions = ["cache_conversation_id = ?"];
-    const params: unknown[] = [conversation.cache_id];
+    const conditions = ["cache_conversation_id = ?", "position < ?"];
+    const params: unknown[] = [conversation.cache_id, conversation.block_count];
     if (options.prefix) {
       conditions.push("position < ?", "record_offset >= 0 AND record_length >= 0 AND record_offset + record_length <= ?",
         "(parent_position IS NULL OR (parent_position >= 0 AND parent_position < ?))");
@@ -419,11 +513,11 @@ export class ConversationStructureCache {
     // The seek must be the only lower bound on position: SQLite picks one and would otherwise scan from 0.
     const rows = this.cache.prepare(`
       SELECT position, type_code, role_code, parent_position, record_offset,
-             record_length, record_ordinal, sub_block_ordinal, model, client_intent_id
+             record_length, record_ordinal, sub_block_ordinal, ${wordSql("model")} AS model, client_intent_id
         FROM cache_blocks WHERE ${where} ${filtered ? "" : "AND position >= ?"}
        ORDER BY position LIMIT ? ${filtered ? "OFFSET ?" : ""}
     `).all(...params, ...(filtered ? [options.limit, options.offset] : [options.offset, options.limit])) as CacheBlockRow[];
-    const evidence=readProviderEvidence(this.cache,conversation.cache_id,rows.map(row=>row.position));
+    const evidence=readProviderEvidence(this.cache,{id:conversation.cache_id,count:conversation.block_count},rows.map(row=>row.position));
     return {
       rows: rows.map((row) => ({
         conversationId,
@@ -451,33 +545,34 @@ export class ConversationStructureCache {
   }
 
   readPresentationIndex(conversationId: string, sourceVersionId: string, epochs?: ConversationSourceEpochs) {
-    const conversation = this.cachedConversation(conversationId, sourceVersionId, epochs);
-    return conversation ? readCompleteDisplayIndex(this.cache, conversation.cache_id) : null;
+    const generation = this.generation(conversationId, sourceVersionId, epochs);
+    return generation ? readCompleteDisplayIndex(this.cache, generation) : null;
   }
 
   readDisplayContext(conversationId: string, sourceVersionId: string, positions: readonly number[], epochs?: ConversationSourceEpochs): DisplayContextPlan | null {
-    const conversation = this.cachedConversation(conversationId, sourceVersionId, epochs);
-    return conversation ? readDisplayContextPlan(this.cache, conversation.cache_id, positions) : null;
+    const generation = this.generation(conversationId, sourceVersionId, epochs);
+    return generation ? readDisplayContextPlan(this.cache, generation, positions) : null;
   }
 
   readReadingContextPositions(conversationId: string, sourceVersionId: string, positions: readonly number[], epochs?: ConversationSourceEpochs): ReadingContextEntry[] | null {
     const conversation = this.cachedConversation(conversationId, sourceVersionId, epochs);
     if (!conversation) return null;
-    const rows = this.cache.prepare(`SELECT b.position,b.activity_owner,s.start,s.end FROM cache_blocks b
+    const rows = this.cache.prepare(`SELECT b.position,b.activity_owner,s.start,MIN(s.end,?) AS end FROM cache_blocks b
       JOIN cache_reading_scopes s ON s.cache_conversation_id=b.cache_conversation_id AND s.start=b.action_start
-      WHERE b.cache_conversation_id=? AND b.position IN (SELECT value FROM json_each(?)) ORDER BY b.position`)
-      .all(conversation.cache_id, JSON.stringify(positions)) as Array<{ position: number; activity_owner: number | null; start: number; end: number }>;
+      WHERE b.cache_conversation_id=? AND b.position<? AND b.position IN (SELECT value FROM json_each(?)) ORDER BY b.position`)
+      .all(conversation.block_count - 1, conversation.cache_id, conversation.block_count, JSON.stringify(positions)) as Array<{ position: number; activity_owner: number | null; start: number; end: number }>;
     return rows.map(row => ({ position: row.position, activity_owner: row.activity_owner, action_scope: {start: row.start, end: row.end} }));
   }
 
   readReadingContext(conversationId: string, sourceVersionId: string, start: number, end: number, epochs?: ConversationSourceEpochs): ReadingContextEntry[] | null {
     const conversation = this.cachedConversation(conversationId, sourceVersionId, epochs);
     if (!conversation) return null;
-    const rows = this.cache.prepare(`SELECT b.position, b.activity_owner, s.start, s.end
+    const last = Math.min(end, conversation.block_count - 1);
+    const rows = this.cache.prepare(`SELECT b.position, b.activity_owner, s.start, MIN(s.end, ?) AS end
       FROM cache_blocks b JOIN cache_reading_scopes s
         ON s.cache_conversation_id = b.cache_conversation_id AND s.start = b.action_start
       WHERE b.cache_conversation_id = ? AND b.position >= ? AND b.position <= ? ORDER BY b.position`)
-      .all(conversation.cache_id, start, end) as Array<{ position: number; activity_owner: number | null; start: number; end: number }>;
+      .all(conversation.block_count - 1, conversation.cache_id, start, last) as Array<{ position: number; activity_owner: number | null; start: number; end: number }>;
     return rows.map(row => ({ position: row.position, activity_owner: row.activity_owner, action_scope: { start: row.start, end: row.end } }));
   }
 
@@ -493,8 +588,8 @@ export class ConversationStructureCache {
     if (!conversation) return null;
     const rows = this.cache.prepare(`
       SELECT position, type_code, role_code, parent_position, record_offset, record_length
-        FROM cache_blocks WHERE cache_conversation_id = ? ORDER BY position
-    `).all(conversation.cache_id) as Array<Pick<CacheBlockRow,
+        FROM cache_blocks WHERE cache_conversation_id = ? AND position < ? ORDER BY position
+    `).all(conversation.cache_id, conversation.block_count) as Array<Pick<CacheBlockRow,
       "position" | "type_code" | "role_code" | "parent_position" | "record_offset" | "record_length">>;
     if (rows.length !== conversation.block_count) return null;
     return rows.map((row) => ({
@@ -520,8 +615,9 @@ export class ConversationStructureCache {
       SELECT value FROM json_each(?)
       UNION SELECT b.parent_position FROM cache_blocks b JOIN requested r ON r.position=b.position WHERE b.cache_conversation_id=? AND ? AND b.parent_position IS NOT NULL
       UNION SELECT e.origin_position FROM cache_provider_evidence e JOIN requested r ON r.position=e.position WHERE e.cache_conversation_id=? AND ? AND e.origin_position IS NOT NULL
-    ) SELECT b.* FROM requested r CROSS JOIN cache_blocks b ON b.cache_conversation_id=? AND b.position=r.position ORDER BY b.position`).all(JSON.stringify([...new Set(positions)]),conversation.cache_id,includeParents?1:0,conversation.cache_id,includeParents?1:0,conversation.cache_id) as CacheBlockRow[];
-    const evidence=readProviderEvidence(this.cache,conversation.cache_id,rows.map(row=>row.position));
+    ) SELECT b.position,b.type_code,b.role_code,b.parent_position,b.record_offset,b.record_length,b.record_ordinal,b.sub_block_ordinal,${wordSql("b.model")} AS model,b.client_intent_id
+      FROM requested r CROSS JOIN cache_blocks b ON b.cache_conversation_id=? AND b.position=r.position WHERE r.position<? ORDER BY b.position`).all(JSON.stringify([...new Set(positions)]),conversation.cache_id,includeParents?1:0,conversation.cache_id,includeParents?1:0,conversation.cache_id,conversation.block_count) as CacheBlockRow[];
+    const evidence=readProviderEvidence(this.cache,{id:conversation.cache_id,count:conversation.block_count},rows.map(row=>row.position));
     return rows.map(row => ({
       conversationId,
       sourceVersionId,
@@ -571,10 +667,10 @@ export class ConversationStructureCache {
     const conversation = this.cachedConversation(conversationId, sourceVersionId, epochs);
     if (!conversation) return null;
     const userType = blockTypeCode("user_message");
-    const target = this.cache.prepare(`
+    const target = position < conversation.block_count ? this.cache.prepare(`
       SELECT type_code FROM cache_blocks
        WHERE cache_conversation_id = ? AND position = ?
-    `).get(conversation.cache_id, position) as { type_code: number } | undefined;
+    `).get(conversation.cache_id, position) as { type_code: number } | undefined : undefined;
     if (!target) return null;
     if (target.type_code === userType) return position;
     const previousUser = this.cache.prepare(`
@@ -603,10 +699,10 @@ export class ConversationStructureCache {
     const conversation = this.cachedConversation(conversationId, sourceVersionId, epochs);
     if (!conversation) return null;
     const userType = blockTypeCode("user_message");
-    const target = this.cache.prepare(`
+    const target = position < conversation.block_count ? this.cache.prepare(`
       SELECT type_code FROM cache_blocks
        WHERE cache_conversation_id = ? AND position = ?
-    `).get(conversation.cache_id, position) as { type_code: number } | undefined;
+    `).get(conversation.cache_id, position) as { type_code: number } | undefined : undefined;
     if (!target) return null;
     if (target.type_code === userType) return position;
     const previousUser = this.cache.prepare(`
@@ -621,18 +717,19 @@ export class ConversationStructureCache {
   }
 
   findToolPosition(conversationId: string, toolId: string, sourceVersionId?: string, epochs?: ConversationSourceEpochs): number | null {
-    const conversation = sourceVersionId && epochs ? this.cachedConversation(conversationId, sourceVersionId, epochs) : this.cache.prepare(
-      "SELECT cache_id FROM cache_conversations WHERE conversation_id = ? AND (? IS NULL OR source_version_id = ?) ORDER BY cache_id DESC LIMIT 1",
-    ).get(conversationId, sourceVersionId ?? null, sourceVersionId ?? null) as { cache_id: number } | undefined;
+    const conversation = sourceVersionId ? this.cachedConversation(conversationId, sourceVersionId, epochs) : this.cache.prepare(`
+      SELECT c.cache_id, MAX(v.block_count) AS block_count FROM cache_conversations c JOIN cache_versions v ON v.cache_conversation_id = c.cache_id
+       WHERE c.conversation_id = ? AND c.ready = 1 GROUP BY c.cache_id ORDER BY c.cache_id DESC LIMIT 1`,
+    ).get(conversationId) as { cache_id: number; block_count: number } | undefined;
     if (!conversation) return null;
     return (this.cache.prepare(`
       SELECT position FROM cache_tool_links
-       WHERE cache_conversation_id = ? AND tool_key = ?
-    `).get(conversation.cache_id, toolKey(toolId)) as { position: number } | undefined)?.position ?? null;
+       WHERE cache_conversation_id = ? AND tool_key = ? AND position < ?
+    `).get(conversation.cache_id, toolKey(toolId), conversation.block_count) as { position: number } | undefined)?.position ?? null;
   }
 
   stats(): { conversations: number; blocks: number; fileBytes: number | null } {
-    const conversations = (this.cache.prepare("SELECT COUNT(*) AS count FROM cache_conversations")
+    const conversations = (this.cache.prepare("SELECT COUNT(*) AS count FROM cache_conversations WHERE ready = 1")
       .get() as { count: number }).count;
     const blocks = (this.cache.prepare("SELECT COUNT(*) AS count FROM cache_blocks")
       .get() as { count: number }).count;
@@ -660,5 +757,23 @@ export async function projectConversationCache(sourcePath:string,destinationPath
   const suffix=`.v${CONVERSATION_STRUCTURE_CACHE_VERSION}`;
   const destination=new ConversationStructureCache(undefined,{cachePath:destinationPath.endsWith(suffix)?destinationPath.slice(0,-suffix.length):destinationPath});
   try{return await source.projectGenerationsTo(destination,manifests,options);}finally{destination.close();source.close();}
+}
+
+/** Applies the retention rule to the ledger's structure cache: its current source versions are retained. */
+export function sweepConversationStructureCache(db: Db, options: { now?: number } = {}): { versions: number; lineages: number } {
+  const current = db.prepare(`SELECT conversation_id, current_version_id FROM conversation_sources WHERE current_version_id IS NOT NULL`)
+    .all() as Array<{ conversation_id: string; current_version_id: string }>;
+  return getConversationStructureCache(db).sweep(current.map(row => ({ conversationId: row.conversation_id, sourceVersionId: row.current_version_id })), options);
+}
+
+/** Keeps exactly `manifests` in the cache file at `cachePath`, with no window for superseded versions. */
+export function retainConversationCacheVersions(cachePath: string, manifests: readonly SourceManifestRow[]): { conversations: number; blocks: number } {
+  const suffix = `.v${CONVERSATION_STRUCTURE_CACHE_VERSION}`;
+  const cache = new ConversationStructureCache(undefined, { cachePath: cachePath.endsWith(suffix) ? cachePath.slice(0, -suffix.length) : cachePath });
+  try {
+    cache.sweep(manifests.map(manifest => ({ conversationId: manifest.conversation_id, sourceVersionId: manifest.source_version_id, blockCount: manifest.block_count })), { windowMs: 0 });
+    const { conversations, blocks } = cache.stats();
+    return { conversations, blocks };
+  } finally { cache.close(); }
 }
 export { CONVERSATION_CACHE_FORMAT } from './index-storage.js';

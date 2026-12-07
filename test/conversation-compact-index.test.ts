@@ -36,10 +36,7 @@ it('keeps admitted readers and disclosure identity while a late result updates i
       const before=plan(admitted.cache,'before');const member=before.members[0];const expanded={[member.disclosures!.keys[0]]:true};
       const resultItem:ChatItem={...item(1),type:'tool-call',role:'tool',phase:'result',output:'failed',execution_outcome:'failed'};
       const result=block(1,resultItem);result.metadata.display_tool_error=true;
-      const id=cache.beginGeneration(manifest('after',2),'before');
-      cache.appendGeneration(id,{rows:rows([result],()=>0),display:indexDisplayFragments([result],'conv',()=>0)});
-      expect(cache.readPresentationIndex('conv','after',epochs)).toBeNull();
-      cache.completeGeneration(id);
+      cache.replaceRows(manifest('after',2),rows([result],()=>0),new Map(),'before',indexDisplayFragments([result],'conv',()=>0));
       const after=plan(cache,'after');
       expect(admitted.cache.readPresentationIndex('conv','after',epochs)).toBeNull();
       expect(plan(admitted.cache,'before').members[0].dependencyRevision).toBe(member.dependencyRevision);
@@ -120,9 +117,7 @@ it('round-trips body-free thread observations and provider frame evidence throug
     expect(selected.readPosition('conv','facts',1,epochs)?.toolEvidence?.display_tool_frame).toEqual(result.metadata.display_tool_frame);
     source.replaceRows(manifest('call-only',1),rows([call],()=>null),new Map(),undefined,indexDisplayFragments([call],'conv',()=>null));
     expect(source.readPresentationIndex('conv','call-only',epochs)!.fragments[0].activity!.observation!.payload.state).toBe('none');
-    const split=source.beginGeneration(manifest('split',2),'call-only');
-    source.appendGeneration(split,{rows:rows([result],()=>0).map(row=>({...row,toolEvidence:result.metadata})),display:indexDisplayFragments([result],'conv',()=>0)});
-    source.completeGeneration(split);
+    source.replaceRows(manifest('split',2),rows([result],()=>0).map(row=>({...row,toolEvidence:result.metadata})),new Map(),'call-only',indexDisplayFragments([result],'conv',()=>0));
     expect(source.readPresentationIndex('conv','split',epochs)!.fragments[0].activity!.observation).toEqual(observation);
     result.metadata.display_tool_execution={state:'unknown',provenance:'native-wrapper'};
     result.metadata.display_tool_frame.state='running';

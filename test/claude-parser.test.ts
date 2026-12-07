@@ -32,9 +32,7 @@ describe('Claude native display evidence', () => {
       cache.replaceRows(manifest('call',1),rows(call,null),new Map(),undefined,indexDisplayFragments(call,'conv',()=>null));
       const before = cache.readPresentationIndex('conv','call',epochs)!.fragments[0];
       expect(before.activity!.observation!.targets).toEqual([]);
-      const generation = cache.beginGeneration(manifest('result',2),'call');
-      cache.appendGeneration(generation,{rows:rows(result,0),display:indexDisplayFragments(result,'conv',()=>0)});
-      cache.completeGeneration(generation);
+      cache.replaceRows(manifest('result',2),rows(result,0),new Map(),'call',indexDisplayFragments(result,'conv',()=>0));
       const after = cache.readPresentationIndex('conv','result',epochs)!.fragments;
       expect(after).toHaveLength(1);
       expect(after[0].paired_source_positions).toEqual([1]);

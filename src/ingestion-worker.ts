@@ -11,6 +11,7 @@ import {
 import type { IngestionWorkerRequest, IngestionWorkerResponse } from "./ingestion-worker-protocol.js";
 import { IngestionWorkerService } from "./ingestion-worker-service.js";
 import { isConversationSourceChangedError } from "./conversations/source-store.js";
+import { STRUCTURE_RETENTION_WINDOW_MS, sweepConversationStructureCache } from "./conversations/structure-cache.js";
 import type { Logger } from "./types.js";
 
 const port = parentPort;
@@ -50,6 +51,16 @@ const checkpointTimer = setInterval(() => {
     if (!isSqliteBusy(error)) throw error;
   }
 }, checkpointIntervalMs);
+
+// Half the retention window, so a superseded version is deleted at most 1.5 windows after supersession.
+const structureSweepTimer = setInterval(() => {
+  try {
+    const removed = sweepConversationStructureCache(db);
+    if (removed.versions || removed.lineages) logger("debug", "structure_cache_swept", removed);
+  } catch (error) {
+    if (!isSqliteBusy(error)) throw error;
+  }
+}, STRUCTURE_RETENTION_WINDOW_MS / 2);
 
 const service = new IngestionWorkerService({
   ingest: async (filePath, requirements, withinPass) => {
@@ -110,5 +121,6 @@ async function withBusyRetry<T>(operation: () => Promise<T>): Promise<T> {
 
 process.once("exit", () => {
   clearInterval(checkpointTimer);
+  clearInterval(structureSweepTimer);
   try { db.close(); } catch { /* best effort */ }
 });

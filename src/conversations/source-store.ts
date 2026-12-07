@@ -573,7 +573,6 @@ export class ConversationSourceStore {
         block_count: input.blockCount ?? (priorCount ?? 0) + rows.length,
       }, rows, tools, priorId, indexDisplayFragments(input.blocks, input.conversationId,
         position => displayParents.get(position) ?? null));
-      cache.prune(input.conversationId, existingSource?.current_version_id ?? null);
     }
     let proof: LogicalSourceHandle | undefined;
     let publicationIdentity = snapshot.filesystemIdentity;
