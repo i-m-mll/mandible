@@ -99,6 +99,7 @@ export function registerRequestRoutes(
     document_binding_id: z.string().min(1),
     mutation: z.discriminatedUnion("operation", [
       z.object({ operation: z.literal("retract"), annotation_event_id: z.string().min(1) }),
+      z.object({ operation: z.literal("edit"), annotation_event_id: z.string().min(1), body: z.string().trim().min(1) }),
       z.object({ operation: z.literal("set"), kind: z.literal("comment"), start_offset: z.number().int().nonnegative(),
         end_offset: z.number().int().positive(), quote: z.string().min(1), body: z.string().trim().min(1) }),
     ]),

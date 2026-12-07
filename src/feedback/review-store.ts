@@ -129,35 +129,42 @@ export function appendReviewThreadEvent(db: Db, commentId: string, roundId: stri
 
 export type ReviewAnnotationMutation =
   | { operation: "retract"; annotation_event_id: string }
+  | { operation: "edit"; annotation_event_id: string; body: string }
   | (ReviewRange & ({ operation: "set"; kind: "comment"; body: string }
     | { operation: "set"; kind: "suggest_replacement"; body: string | null; replacement_text: string }));
 
 export type ReviewAnnotationResult = { ok: true; id: string }
   | { ok: false; reason: "stale_annotation" | "quote_mismatch" | "annotation_noop" };
 
-/** Append one event in the caller's write transaction, after checking owner access. */
+/**
+ * Append the mutation's events in the caller's write transaction, after checking owner access. An edit retracts its
+ * target and sets the same range and quote with the new body on the target's round; the result is the new event.
+ */
 export function appendReviewAnnotation(db: Db, actor: ReviewActor, document: { id: string; source: string; rangeKind?: "lines" },
   mutation: ReviewAnnotationMutation, now: number, draftOrigin?: StandingDraftOrigin,
 ): ReviewAnnotationResult {
-  const id = randomUUID();
-  if (mutation.operation === "retract") {
-    const target = db.prepare(`SELECT id FROM briefing_annotation_events e
+  if (mutation.operation === "retract" || mutation.operation === "edit") {
+    const target = db.prepare(`SELECT annotation_kind, start_offset, end_offset, quote, body, replacement_text, standing_note_draft_origin
+      FROM briefing_annotation_events e
       WHERE id = ? AND round_id = ? AND document_binding_id = ? AND actor_user_id = ? AND operation = 'set'
       AND NOT EXISTS (SELECT 1 FROM briefing_annotation_events r WHERE r.retracts_event_id = e.id)`)
-      .get(mutation.annotation_event_id, actor.roundId, document.id, actor.actorUserId);
+      .get(mutation.annotation_event_id, actor.roundId, document.id, actor.actorUserId) as StoredAnnotation | undefined;
     if (!target) return { ok: false, reason: "stale_annotation" };
     if (db.prepare("SELECT 1 FROM review_thread_events WHERE comment_id = ? LIMIT 1").get(mutation.annotation_event_id)) {
       return { ok: false, reason: "stale_annotation" };
     }
+    if (mutation.operation === "edit" && mutation.body === target.body) return { ok: false, reason: "annotation_noop" };
+    const id = randomUUID();
     db.prepare(`INSERT INTO briefing_annotation_events
       (request_origin_json, id, round_id, briefing_id, document_binding_id, operation, retracts_event_id, actor_user_id, created_at)
       VALUES (?, ?, ?, ?, ?, 'retract', ?, ?, ?)`)
       .run(requestOriginJson(), id, actor.roundId, actor.owner.kind === "briefing" ? actor.owner.briefing_id : null, document.id,
         mutation.annotation_event_id, actor.actorUserId, now);
-    return { ok: true, id };
+    if (mutation.operation === "retract") return { ok: true, id };
+    return insertAnnotation(db, actor, document.id, { ...target, body: mutation.body }, now);
   }
-  const { kind, start_offset: start, end_offset: end, quote, body } = mutation;
-  const replacement = kind === "suggest_replacement" ? mutation.replacement_text : null;
+  const { kind, start_offset, end_offset, quote, body } = mutation;
+  const replacement_text = kind === "suggest_replacement" ? mutation.replacement_text : null;
   if (!draftOrigin && !reviewRangeMatches(document.source, mutation, document.rangeKind ?? "text")) {
     return { ok: false, reason: "quote_mismatch" };
   }
@@ -166,14 +173,27 @@ export function appendReviewAnnotation(db: Db, actor: ReviewActor, document: { i
     WHERE round_id = ? AND document_binding_id = ? AND actor_user_id = ? AND operation = 'set'
       AND annotation_kind = ? AND start_offset = ? AND end_offset = ? AND quote = ? AND body IS ? AND replacement_text IS ? AND standing_note_draft_origin IS ?
       AND NOT EXISTS (SELECT 1 FROM briefing_annotation_events r WHERE r.retracts_event_id = e.id) LIMIT 1`)
-    .get(actor.roundId, document.id, actor.actorUserId, kind, start, end, quote, body, replacement, origin);
+    .get(actor.roundId, document.id, actor.actorUserId, kind, start_offset, end_offset, quote, body, replacement_text, origin);
   if (duplicate) return { ok: false, reason: "annotation_noop" };
+  return insertAnnotation(db, actor, document.id, {
+    annotation_kind: kind, start_offset, end_offset, quote, body, replacement_text, standing_note_draft_origin: origin,
+  }, now);
+}
+
+type StoredAnnotation = {
+  annotation_kind: "comment" | "suggest_replacement"; start_offset: number; end_offset: number; quote: string;
+  body: string | null; replacement_text: string | null; standing_note_draft_origin: string | null;
+};
+
+function insertAnnotation(db: Db, actor: ReviewActor, bindingId: string, annotation: StoredAnnotation, now: number): ReviewAnnotationResult {
+  const id = randomUUID();
   db.prepare(`INSERT INTO briefing_annotation_events
     (request_origin_json, id, round_id, briefing_id, document_binding_id, operation, annotation_kind, start_offset,
      end_offset, quote, body, replacement_text, actor_user_id, created_at, standing_note_draft_origin)
     VALUES (?, ?, ?, ?, ?, 'set', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(requestOriginJson(), id, actor.roundId, actor.owner.kind === "briefing" ? actor.owner.briefing_id : null, document.id, kind, start, end,
-      quote, body, replacement, actor.actorUserId, now, origin);
+    .run(requestOriginJson(), id, actor.roundId, actor.owner.kind === "briefing" ? actor.owner.briefing_id : null, bindingId,
+      annotation.annotation_kind, annotation.start_offset, annotation.end_offset, annotation.quote, annotation.body,
+      annotation.replacement_text, actor.actorUserId, now, annotation.standing_note_draft_origin);
   return { ok: true, id };
 }
 

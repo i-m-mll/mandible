@@ -838,10 +838,13 @@ export async function getSessionOverview(
 
 const overviewPath = (sessionRef: string) => `/api/sessions/${encodeURIComponent(sessionRef)}/overview`;
 
-/** The user's comment on, or withdrawal of a comment from, a version of an overview item. */
+/** The user's comment on a version of an overview item, or its edit or withdrawal; the result is the new event's id. */
 export async function annotateOverviewItem(sessionRef: string, ordinal: number,
-  body: OverviewItemAnnotationRequest): Promise<void> {
-  await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/annotations`, body);
+  body: OverviewItemAnnotationRequest): Promise<string> {
+  const response = await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/annotations`, body);
+  const root = await parseMaybeJson(response) as { event_id?: unknown } | null;
+  if (typeof root?.event_id !== 'string') throw new Error('The annotation response is invalid.');
+  return root.event_id;
 }
 
 /** The user's answer to, or retraction from, a field of an overview item's current version. */
@@ -951,9 +954,13 @@ export async function getRequestReviewComparison(requestId: string, target: { ki
   return await response.json() as import('../../src/contracts').RequestChangeReport;
 }
 
+/** The reviewer's comment on, or edit or withdrawal of a comment from, a request's review; the result is the new event's id. */
 export async function annotateRequestReview(requestId: string, precondition: RequestReviewPrecondition,
-  document_binding_id: string, mutation: ReviewAnnotationMutation): Promise<void> {
-  await apiPost(`/api/requests/${encodeURIComponent(requestId)}/review/annotations`, { ...precondition, document_binding_id, mutation });
+  document_binding_id: string, mutation: ReviewAnnotationMutation): Promise<string> {
+  const response = await apiPost(`/api/requests/${encodeURIComponent(requestId)}/review/annotations`, { ...precondition, document_binding_id, mutation });
+  const root = await parseMaybeJson(response) as { annotation_event_id?: unknown } | null;
+  if (typeof root?.annotation_event_id !== 'string') throw new Error('The annotation response is invalid.');
+  return root.annotation_event_id;
 }
 
 export async function answerRequestReview(requestId: string, review: RequestReviewProjection, directive_key: string,
@@ -3544,7 +3551,8 @@ export type BriefingAnnotationOperation =
     replacement_text: string;
     body?: string;
   }
-  | { operation: 'retract'; annotation_event_id: string };
+  | { operation: 'retract'; annotation_event_id: string }
+  | { operation: 'edit'; annotation_event_id: string; body: string };
 
 const BRIEFING_ROUND_STATES = new Set(['open', 'submitted']);
 const BRIEFING_RESPONSE_TYPES = new Set<BriefingResponseType>([
@@ -4753,7 +4761,7 @@ export async function postBriefingAnnotations(
   annotations: readonly BriefingAnnotationOperation[],
 ): Promise<{ annotation_event_ids: string[] }> {
   const response = await apiPost(`/api/briefings/${encodeURIComponent(briefingId)}/rounds/${encodeURIComponent(roundId)}/annotations`, {
-    annotations: annotations.map((annotation) => annotation.operation === 'retract'
+    annotations: annotations.map((annotation) => annotation.operation !== 'set'
       ? annotation
       : {
         operation: 'set',

@@ -7,7 +7,7 @@ import { overviewItemReviewText } from '../../../src/session-overview/review-tex
 import {
   annotateOverviewItem, answerOverviewItem, closeOverviewItem, submitOverviewReview, type BriefingResponseValue, type SessionOverview,
 } from '../api';
-import type { ManagedReminder, OverviewItem, OverviewReviewPending, RequestType, SessionOverviewApproval } from '../../../src/contracts';
+import type { ManagedReminder, OverviewItem, OverviewItemAnnotationRequest, OverviewReviewPending, RequestType, SessionOverviewApproval } from '../../../src/contracts';
 import {
   MarkdownDocument, PlainTextDocument, type MarkdownDirective, type MarkdownDirectiveRenderer, type MarkdownDocumentHandle, type MarkdownRangeDecoration,
   type MarkdownSelection,
@@ -57,7 +57,7 @@ type OverviewReview = {
   sessionRef: string;
   busy: boolean;
   comments: ReturnType<typeof useDocumentComments>;
-  act(work: () => Promise<void>): Promise<void>;
+  act<T>(work: () => Promise<T>): Promise<T | undefined>;
 };
 
 function useOverviewReview(overview: SessionOverview): OverviewReview & { error: string | null; pending: OverviewReviewPending[] } {
@@ -66,12 +66,12 @@ function useOverviewReview(overview: SessionOverview): OverviewReview & { error:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const running = useRef(false);
-  const act = useCallback(async (work: () => Promise<void>) => {
-    if (running.current) return;
+  const act = useCallback(async <T,>(work: () => Promise<T>): Promise<T | undefined> => {
+    if (running.current) return undefined;
     running.current = true;
     setBusy(true);
     setError(null);
-    try { await work(); } catch (failure) {
+    try { return await work(); } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
       throw failure;
     } finally {
@@ -84,17 +84,27 @@ function useOverviewReview(overview: SessionOverview): OverviewReview & { error:
 }
 
 function annotationThreads(item: OverviewItem, review: OverviewReview, open: boolean): DocumentCommentThread[] {
-  return item.review.annotations.map((note): DocumentCommentThread => ({
-    id: note.annotation_event_id,
-    quote: note.quote,
-    range: note.anchor.status === 'detached' ? null : { start: note.anchor.start_offset, end: note.anchor.end_offset },
-    body: note.kind === 'comment' ? note.body ?? '' : [note.body, `Replace with: ${note.replacement_text ?? ''}`].filter(Boolean).join('\n\n'),
-    author: null,
-    createdAt: note.created_at,
-    draft: !note.sent,
-    onDelete: !note.sent && open ? () => review.act(() => annotateOverviewItem(review.sessionRef, item.ordinal,
-      { round_id: note.round_id, mutation: { operation: 'retract', annotation_event_id: note.annotation_event_id } })) : undefined,
-  }));
+  return item.review.annotations.map((note): DocumentCommentThread => {
+    const editable = !note.sent && open;
+    const mutate = (mutation: OverviewItemAnnotationRequest['mutation']) =>
+      annotateOverviewItem(review.sessionRef, item.ordinal, { round_id: note.round_id, mutation });
+    return {
+      id: note.annotation_event_id,
+      quote: note.quote,
+      range: note.anchor.status === 'detached' ? null : { start: note.anchor.start_offset, end: note.anchor.end_offset },
+      body: note.kind === 'comment' ? note.body ?? '' : [note.body, `Replace with: ${note.replacement_text ?? ''}`].filter(Boolean).join('\n\n'),
+      author: null,
+      createdAt: note.created_at,
+      draft: !note.sent,
+      onDelete: editable ? async () => {
+        await review.act(() => mutate({ operation: 'retract', annotation_event_id: note.annotation_event_id }));
+      } : undefined,
+      onEdit: editable && note.kind === 'comment' ? async body => {
+        const id = await review.act(() => mutate({ operation: 'edit', annotation_event_id: note.annotation_event_id, body }));
+        if (id) review.comments.select(id);
+      } : undefined,
+    };
+  });
 }
 
 const marks = (threads: readonly DocumentCommentThread[]): MarkdownRangeDecoration[] => threads.flatMap(thread => thread.range && !thread.resolved

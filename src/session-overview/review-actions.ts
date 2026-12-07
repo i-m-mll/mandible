@@ -48,8 +48,8 @@ function actor(round: Pick<OverviewItemReviewRound, "id" | "owner">, reviewer: s
 /**
  * Appends the user's annotation event on a version of the item. A new
  * annotation is made on the current version, whose round is stored on first
- * use; a retraction may name any version's round, so drafts made before an
- * edit can still be withdrawn.
+ * use; a retraction or edit may name any version's round, so drafts made
+ * before an agent's edit of the item keep their anchor.
  */
 export function annotateOverviewItem(db: Db, session: OverviewSession, ordinal: number, reviewer: string,
   input: OverviewItemAnnotationRequest, now: number): Result<string, OverviewItemError> {
@@ -57,12 +57,14 @@ export function annotateOverviewItem(db: Db, session: OverviewSession, ordinal: 
     const row = itemRow(db, session, ordinal);
     if (!row) return notFound(ordinal);
     const { mutation } = input;
-    if (mutation.operation === "retract") {
+    if (mutation.operation === "edit" && row.closed_at !== null) return closed(ordinal);
+    if (mutation.operation === "retract" || mutation.operation === "edit") {
       const round = storedItemRounds(db, row.id).find(({ id }) => id === input.round_id);
       if (!round) return conflict("That version of the item has no review.");
       const result = appendReviewAnnotation(db, actor({ id: round.id, owner: { kind: "overview_item", item_id: row.id } }, reviewer),
         { id: round.binding_id, source: round.text }, mutation, now);
-      return result.ok ? { ok: true, value: result.id } : conflict(`The annotation could not be withdrawn (${result.reason}).`);
+      return result.ok ? { ok: true, value: result.id }
+        : conflict(`The annotation could not be ${mutation.operation === "edit" ? "edited" : "withdrawn"} (${result.reason}).`);
     }
     if (row.closed_at !== null) return closed(ordinal);
     const round = overviewItemReviewRound(row);
