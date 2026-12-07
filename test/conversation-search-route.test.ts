@@ -369,6 +369,16 @@ describe("conversation full-text API parity", () => {
     }
   });
 
+  it("matches titles only through their masked text", async () => {
+    db.prepare("UPDATE conversations SET title = ? WHERE id = 'title-only'").run(`Needle ${unverifiedCanary}`);
+    const router = new Router();
+    registerConversationRoutes(router, inlineLedgerReader());
+    const raw = await settled(router, { method: "GET", url: `/api/conversations/search?q=${unverifiedCanary.slice(0, 30)}&title=true` });
+    expect(raw.body).toMatchObject({ total: 0 });
+    const masked = await settled(router, { method: "GET", url: "/api/conversations/search?q=mandible-credential&title=true" });
+    expect(masked.body).toMatchObject({ results: [{ conversation: { id: "title-only" } }], total: 1 });
+  });
+
   it("keeps cold search and sidebar source work off the daemon loop", async () => {
     await nativeSearchSource(db,path.join(tempDir,"managed"),"body-only","x".repeat(512 * 1024)+" Needle");
     await indexProse();

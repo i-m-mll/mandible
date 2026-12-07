@@ -1,3 +1,4 @@
+import { maskUnverifiedCandidates } from "../credential-leak-scan.js";
 import { createHash } from "node:crypto";
 import type { Db } from "../db.js";
 import { parseTag } from "../tags/tag.js";
@@ -364,7 +365,7 @@ export function conversationSearchCandidates(db: Db, { source, since, needle }: 
   const rows = db.prepare(`SELECT id, started_at, title FROM conversations ${where} ORDER BY started_at DESC, id ASC`)
     .all(...params) as Array<{ id: string; started_at: string | null; title: string | null }>;
   const lowered = needle.toLowerCase();
-  return rows.map(row => ({ id: row.id, started_at: row.started_at, title_match: Boolean(lowered && row.title?.toLowerCase().includes(lowered)) }));
+  return rows.map(row => ({ id: row.id, started_at: row.started_at, title_match: Boolean(lowered && row.title && maskUnverifiedCandidates(row.title).text.toLowerCase().includes(lowered)) }));
 }
 
 export function conversationSearchRows(db: Db, { ids }: { ids: string[] }) {

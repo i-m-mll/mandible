@@ -349,7 +349,9 @@ CONVERSATION_SEARCH_JQ='
     ($c.source | sub("claude_code"; "claude")) as $source |
     ($c.started_at[0:10] // "?") as $date |
     ($c.title // "" | if length > 60 then .[0:60] + "..." else . end) as $title |
-    if .block then
+    if .block and .snippet == null then
+      "[\($source)] \($date) | \"\($title)\" | block \(.block.position)"
+    elif .block then
       "[\($source)] \($date) | \"\($title)\" | \(.block.role): \(.snippet)"
     else
       "[\($source)] \($date) | \"\(.snippet)\""
