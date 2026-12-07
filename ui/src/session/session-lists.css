@@ -103,6 +103,14 @@ button.session-list__link:hover .session-list__name {
   color: var(--text-muted);
 }
 
+.session-overview-list__outcome {
+  padding-inline-start: calc(1.5ch + 6px);
+  color: var(--text-muted);
+  font-size: calc(12px + var(--chrome-text-increment, 0px));
+}
+
+.session-overview-list__outcome.rendered-markdown > :is(p, ul, ol) { margin: 0; }
+
 .session-overview-list__body {
   padding: 4px 0 8px calc(1.5ch + 6px);
 }

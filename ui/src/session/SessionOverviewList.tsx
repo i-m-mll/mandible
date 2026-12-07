@@ -26,6 +26,8 @@ import { IssueReferenceRow } from '../components/shared/IssuePill';
 import { useSidebarFold } from '../components/shared/sidebar-fold';
 import { requestState, STATES } from '../components/shared/status';
 import { formatRelativeTime } from '../lib/format';
+import { renderMarkdown } from '../lib/markdown';
+import { linkifyResourceRefs } from '../resource-refs';
 import { BRIEFING_MARKDOWN_PREVIEW, BriefingDirectiveControls } from '../views/feedback/BriefingDirectiveControls';
 import './session-lists.css';
 
@@ -204,6 +206,12 @@ function itemAge(item: OverviewItem): string {
   return formatRelativeTime(item.state.status === 'closed' ? item.state.closed_at : item.updated_at);
 }
 
+/** A closed item's outcome under its title, with its references linked as in chat text. */
+function OverviewItemOutcome({ outcome }: { outcome: string }): JSX.Element {
+  const html = useMemo(() => linkifyResourceRefs(renderMarkdown(outcome)), [outcome]);
+  return <div className="session-overview-list__outcome rendered-markdown" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
 function ItemRow({ item, expanded, onToggle, review }: {
   item: OverviewItem; expanded: boolean; onToggle(): void; review: OverviewReview;
 }): JSX.Element {
@@ -220,7 +228,6 @@ function ItemRow({ item, expanded, onToggle, review }: {
       className="session-list__row session-overview-list__item"
       data-overview-item={item.ordinal}
       reference={<button type="button" className="session-list__link" aria-expanded={expanded} onClick={onToggle}>{content}</button>}
-      summary={closed ? <FadeText className="session-list__summary">{closed.outcome}</FadeText> : undefined}
       actions={closed ? undefined : (
         <ContextualAction aria-label="Close item" {...appTip('Close item')} disabled={review.busy}
           onClick={() => void review.act(() => closeOverviewItem(review.sessionRef, item.ordinal)).catch(() => undefined)}>
@@ -228,7 +235,12 @@ function ItemRow({ item, expanded, onToggle, review }: {
         </ContextualAction>
       )}
       trailing={<span className="session-list__meta">{itemAge(item)}</span>}
-      detail={expanded ? <OverviewItemBody item={item} review={review} /> : undefined}
+      detail={closed || expanded ? (
+        <>
+          {closed && <OverviewItemOutcome outcome={closed.outcome} />}
+          {expanded && <OverviewItemBody item={item} review={review} />}
+        </>
+      ) : undefined}
     />
   );
 }

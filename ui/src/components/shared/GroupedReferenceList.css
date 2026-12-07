@@ -96,4 +96,7 @@
   gap: 4px;
 }
 
-.grouped-reference-list__actions { margin-left: auto; }
+.grouped-reference-list__actions {
+  height: 0;
+  margin-left: auto;
+}
