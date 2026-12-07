@@ -6,6 +6,7 @@ import { ConversationStructureCache, STRUCTURE_RETENTION_WINDOW_MS } from '../sr
 import { blockRevision, indexDisplayFragments } from '../src/conversations/display-indexing';
 import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from '../src/conversations/source-types';
 import { testRuntimeRoot } from './helpers/runtime-isolation';
+import { CONVERSATION_CACHE_FORMAT, cacheEncoder } from '../src/conversations/index-storage';
 import type { ChatItem, ConversationBlock } from '../src/parsers/types';
 
 type Block = Omit<ConversationBlock, 'id' | 'conversation_id'>;
@@ -181,4 +182,17 @@ it('rebuilds an append whose unpublished continuation the sweep removed, instead
     build(cache, 'conv', 'v2', all, 15);
     expect(facts(cache, 'conv', 'v2')).toEqual(onePass('conv', 'v2', all, 15));
   } finally { cache.close(); }
+});
+
+it('does not reuse a dictionary code whose insert was rolled back', () => {
+  const db = new SqliteDatabase(':memory:');
+  try {
+    db.exec(CONVERSATION_CACHE_FORMAT.schema);
+    const encoder = () => cacheEncoder(db, 0);
+    expect(() => db.transaction(() => { encoder().word('Bash'); throw new Error('rolled back'); })()).toThrow('rolled back');
+    const read = db.transaction(() => encoder().word('Read'))();
+    const bash = db.transaction(() => encoder().word('Bash'))();
+    const decode = (code: number | null) => (db.prepare('SELECT value FROM cache_dictionary WHERE code=?').get(code) as { value: string } | undefined)?.value;
+    expect([decode(read), decode(bash)]).toEqual(['Read', 'Bash']);
+  } finally { db.close(); }
 });

@@ -161,14 +161,17 @@ export function cacheEncoder(db: SqliteDatabase, generationId: number) {
   const insertNative = db.prepare(`INSERT INTO cache_native_ids(cache_conversation_id,id,value) VALUES(?,?,?)
     ON CONFLICT(cache_conversation_id,id) DO UPDATE SET id=NULL WHERE value IS NOT excluded.value`);
   const natives = new Map<string, bigint>();
+  const pending = new Map<string, number>();
   return {
     word(value: string | null | undefined): number | null {
       if (value === null || value === undefined) return null;
-      let code = words!.get(value);
+      let code = words!.get(value) ?? pending.get(value);
       if (code === undefined) {
         insertWord.run(value);
-        code = (selectWord.get(value) as { code: number }).code;
-        words!.set(value, code);
+        const inserted = code = (selectWord.get(value) as { code: number }).code;
+        pending.set(value, inserted);
+        // A rolled-back insert frees its code for reuse, so only a committed code may outlive this transaction.
+        db.afterCommit(() => words!.set(value, inserted));
       }
       return code;
     },
