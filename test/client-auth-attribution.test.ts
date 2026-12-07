@@ -28,6 +28,7 @@ import { LedgerStore } from "../src/ledger/store.js";
 import { readLedgerChangeFeed } from "../src/ledger/change-feed.js";
 import { withRequestOrigin } from "../src/request-origin.js";
 import { systemAction } from "../src/identity/resolver.js";
+import { PRODUCTION_EFFECTS } from "../src/security/effect-policy.js";
 
 describe("client-auth durable attribution", () => {
   let tempDir: string;
@@ -277,6 +278,27 @@ describe("client-auth durable attribution", () => {
       body: { error: "authentication_required" },
     });
     expect(db.prepare("SELECT COUNT(*) AS n FROM requests").get()).toEqual({ n: 0 });
+  });
+
+  it.each(["agent", "operator"] as const)("records durable %s evidence for a resolved local-socket request caller", async (caller) => {
+    const agent = setupAgentUsers(db).find(user => user.slug === "codex")!;
+    const userId = caller === "agent" ? agent.id : operatorId;
+    const socketRouter = new Router({ clientAuth: {
+      authenticate: () => ({ user_id: userId, slug: caller, method: "local_socket", source: "local_socket",
+        credential_id: null, effect_ceiling: PRODUCTION_EFFECTS }),
+      mode: () => "strict", recordUnattributedWrite: () => undefined,
+    } });
+    registerRequestRoutes(socketRouter, requestQueue, inlineLedgerReader(() => requestQueue.db));
+    const submitted = await socketRouter.invoke({ method: "POST", url: "/api/requests",
+      ambient_identity: caller === "agent" ? { provider: "codex", agent_id: "socket-request-agent", session_id: null } : undefined,
+      body: { ...REQUEST_COMMAND_REVIEW, type: "config-change", command: "echo local-attribution", title: `Local ${caller} request`,
+        execution_mode: "remote", cwd: tempDir },
+    });
+    expect(submitted.status).toBe(201);
+    const requestId = (submitted.body as { request_id: string }).request_id;
+    expect(db.prepare("SELECT requested_by_user_id, requester_evidence_method, requester_credential_id FROM requests WHERE id = ?")
+      .get(requestId)).toEqual({ requested_by_user_id: userId,
+        requester_evidence_method: caller === "agent" ? "session_claim" : "local_default", requester_credential_id: null });
   });
 
   it("persists requester and approver users while treating session ids as credential-bound provenance", async () => {

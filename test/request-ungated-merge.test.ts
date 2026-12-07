@@ -74,11 +74,11 @@ function deliverable(branch: string) {
   return issue;
 }
 
-function submit(head: string, approvalRequired = false) {
+function submit(head: string, approvalRequired = false, evidenceMethod?: "session_claim" | "local_default") {
   return queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", title: `Merge ${head}`,
     command: `mandible auth merge ${head} --into main`, repo: path.basename(repo), cwd: repo, target_repo_root: repo,
     base_branch: "main", head_branch: head, merge_head_sha: git(repo, ["rev-parse", head]), execution_mode: "daemon",
-    approval_required: approvalRequired });
+    approval_required: approvalRequired, requester_evidence_method: evidenceMethod });
 }
 
 /** What the submitter's process does with the admitted candidate. */
@@ -96,9 +96,9 @@ async function execute(request: MandibleRequest, mergeSha: string): Promise<Mand
 }
 
 describe("ungated merge", () => {
-  it("publishes the submitter's commit into an unprotected trunk and closes the issue it lands", async () => {
+  it.each(["session_claim", "local_default"] as const)("publishes the %s submitter's commit and closes the issue it lands", async (evidenceMethod) => {
     const issue = deliverable("feature/notes");
-    const request = await submit("feature/notes");
+    const request = await submit("feature/notes", false, evidenceMethod);
     expect(request.approval_required).toBe(false);
     expect(request.status).toBe("pending");
     await expect(queue.approve(request.id)).rejects.toThrow("needs no approval");
