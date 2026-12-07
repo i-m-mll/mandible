@@ -2,6 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { mandibleCacheDir } from "../cli/mandible-paths.cjs";
+
 function userHome(): string {
   return process.env.HOME || os.homedir();
 }
@@ -60,9 +62,12 @@ export function getMandibleHomePath(...segments: string[]): string {
   return path.join(getMandibleHome(), ...segments);
 }
 
-/** The disposable-state root; see `getMandibleHome` for the split by lifetime. */
+/**
+ * The disposable-state root; see `getMandibleHome` for the split by lifetime.
+ * `cli/mandible-paths.cjs` builds it, so dependency-free scripts share it.
+ */
 export function getMandibleCacheDir(): string {
-  return path.join(userHome(), ".cache", "mandible");
+  return mandibleCacheDir();
 }
 
 /**

@@ -39,5 +39,3 @@ The physical name carries the format, so a runtime never opens another format's 
 ## Evidence and acceptance
 
 Sparse checks cover publication completeness, exact source identity and result ownership, append/late-result reconciliation, selective projection, unknown-schema refusal, the location rule, adoption of a ledger-adjacent family and removal of obsolete families. Browser acceptance covers cold historical disclosure, ongoing-to-terminal updates, target navigation and scroll continuity. Tests do not pin header copy, icons or component shape.
-
-Co-Authored-By: Codex (GPT) <codex@openai.com>

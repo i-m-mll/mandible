@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Db } from "../db.js";
-import { getMandibleHomePath, getUserHome } from "../platform-paths.js";
+import { getMandibleCacheDir, getMandibleHomePath } from "../platform-paths.js";
 import { ISSUE_SEARCH_SCHEMA_SQL } from "./issue-search.js";
 
 const LEDGER_BACKUP_TABLES = [
@@ -329,7 +329,7 @@ export function getDefaultMetadataBackupPath(): string {
  * exists so status output can report them instead of implying they vanished.
  */
 export function getLegacyMetadataBackupPath(): string {
-  return path.join(getUserHome(), ".cache", "mandible", "backups", "mandible-metadata.sql");
+  return path.join(getMandibleCacheDir(), "backups", "mandible-metadata.sql");
 }
 
 /**

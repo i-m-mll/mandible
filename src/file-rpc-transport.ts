@@ -1,14 +1,14 @@
 import fs from "node:fs";
 import { acquireArtifactAttachment, borrowArtifactAttachment, closeArtifactAttachment, ArtifactAttachmentError, type OpenedArtifactAttachment } from "./artifact-attachment.js";
-import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { normalizeAmbientProviderIdentity } from "./ambient-provider-identity.js";
 import type { InstanceInfo, Logger } from "./types.js";
 import type { InteractionWrite } from "./preview-interaction.js";
 import type { Router, RouterInvokeResponse } from "./server.js";
+import { getMandibleCacheDir } from "./platform-paths.js";
 
-const DEFAULT_FILE_RPC_DIR = path.join(os.homedir(), ".cache", "mandible", "agent-rpc");
+const DEFAULT_FILE_RPC_DIR = path.join(getMandibleCacheDir(), "agent-rpc");
 const DEFAULT_POLL_INTERVAL_MS = 250;
 const DEFAULT_RESPONSE_TTL_MS = 15 * 60 * 1_000;
 
@@ -371,7 +371,7 @@ function previewScopedFileRpcDir(instance: InstanceInfo): string {
   if (instance.db_path) {
     return path.join(path.dirname(instance.db_path), "agent-rpc");
   }
-  return path.join(os.homedir(), ".cache", "mandible", "previews", `instance-${process.pid}`, "agent-rpc");
+  return path.join(getMandibleCacheDir(), "previews", `instance-${process.pid}`, "agent-rpc");
 }
 
 function ensurePrivateDir(dir: string): void {

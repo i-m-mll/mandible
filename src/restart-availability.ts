@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { getMandibleCacheDir } from "./platform-paths.js";
 
 export const RESTART_AVAILABILITY_VERSION = 1;
 export const RESTART_AVAILABILITY_HISTORY_LIMIT = 20;
@@ -76,7 +76,7 @@ export interface RestartAvailabilityStoreOptions {
 
 export function getRestartAvailabilityFilePath(): string {
   return process.env.MANDIBLE_RESTART_AVAILABILITY_FILE
-    ?? path.join(os.homedir(), ".cache", "mandible", "restart-availability.json");
+    ?? path.join(getMandibleCacheDir(), "restart-availability.json");
 }
 
 export function restartAvailabilityInstanceKey(port: number): string {

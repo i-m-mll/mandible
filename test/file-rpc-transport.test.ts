@@ -18,6 +18,7 @@ import { Router, type RouteHandler } from "../src/server.js";
 import { createLedgerIssue, createLedgerProject, migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 import { LedgerStore } from "../src/ledger/store.js";
 import { systemAction } from "../src/identity/resolver.js";
+import { getMandibleCacheDir } from "../src/platform-paths";
 
 let tempDir = "";
 let policyRouter: Router | null = null;
@@ -231,7 +232,7 @@ async function runCliWithTransport(
 
 describe("file RPC transport", () => {
   it("uses preview-scoped spools instead of the shared agent-rpc spool for preview instances", () => {
-    const shared = path.join(os.homedir(), ".cache", "mandible", "agent-rpc");
+    const shared = path.join(getMandibleCacheDir(), "agent-rpc");
     const instance = {
       role: "preview" as const,
       operational_mutations: "reject" as const,

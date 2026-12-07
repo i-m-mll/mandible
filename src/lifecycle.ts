@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { HealthResponse } from "./types.js";
+import { getMandibleCacheDir } from "./platform-paths.js";
 
-const DEFAULT_CACHE_DIR = path.join(os.homedir(), ".cache", "mandible");
+const DEFAULT_CACHE_DIR = getMandibleCacheDir();
 const DEFAULT_PID_FILE = path.join(DEFAULT_CACHE_DIR, "daemon.pid");
 
 export function getPidFilePath(): string {

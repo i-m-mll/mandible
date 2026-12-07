@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { getMandibleCacheDir } from '../src/platform-paths.ts';
 
 const require = createRequire(import.meta.url);
 const { PRODUCTION_DB_PATHS, resolvesToAnyProductionDbPath } = require("../cli/production-db-guard.cjs");
@@ -42,7 +42,7 @@ export function resolveFreshDemoPaths(dbArgument, env = process.env) {
   if (production) throw new Error(`Refusing production database path: ${production}`);
   const configuredPreviewRoot = env.MANDIBLE_PREVIEW_BASE_DIR?.trim();
   const previewRoots = [
-    path.join(os.homedir(), ".cache", "mandible", "previews"),
+    path.join(getMandibleCacheDir(), "previews"),
     ...(configuredPreviewRoot ? [configuredPreviewRoot] : []),
   ].map(canonicalFuturePath);
   if (previewRoots.some((root) => inside(databasePath, root))) {

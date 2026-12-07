@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { getMandibleCacheDir } from '../src/platform-paths.ts';
 
 /** Portable grammar renderer runtime for cache-mounted clients, separate from host-native execution. */
 export function stageCoworkRuntime(root, resources) {
@@ -11,7 +11,7 @@ export function stageCoworkRuntime(root, resources) {
     fs.mkdirSync(path.dirname(path.join(target, relative)), { recursive: true });
     fs.copyFileSync(path.join(root, relative), path.join(target, relative));
   }
-  const cache = path.join(os.homedir(), '.cache/mandible/package-tools/bun');
+  const cache = path.join(getMandibleCacheDir(), 'package-tools', 'bun');
   fs.mkdirSync(cache, { recursive: true });
   for (const line of fs.readFileSync(path.join(root, 'scripts/bun-runtime-lock.tsv'), 'utf8').split('\n')) {
     const [platform, asset, expected, , url] = line.split('\t');
