@@ -200,7 +200,7 @@ If the merge doesn't complete within 10 minutes (e.g., git hangs on a network op
 
 ## 7. Post-Merge Hooks
 
-After a successful merge (exit code 0), Mandible runs any configured request hooks. For example, a repository might have hooks that:
+After a successful merge (exit code 0), Mandible runs any configured request hooks, and the target checkout's native Git `post-commit` and `post-merge` hooks, whether or not the merge needed approval. Publication moves the ref itself, so Git does not fire these hooks; Mandible runs them once each, as Git would. For example, a repository might have hooks that:
 
 - Rebuild dist files if source changed.
 - Restart the Mandible daemon if its own dist changed.
@@ -216,7 +216,7 @@ Hooks run sequentially. Their output is streamed to the same SSE channel, prefix
 [hook: restart-daemon] ok (890ms)
 ```
 
-Hook failures are logged but don't change the request result — the merge already succeeded.
+A hook failure does not change the request result, since the merge already succeeded, but it is reported: the notice to the session that answers for the request names the failed hook and ends with the last lines of its output, where its stderr is, and `mandible request show` lists the same.
 
 ## 8. Result Recording
 
