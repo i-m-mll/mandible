@@ -89,7 +89,7 @@ interface IndexedRow {
   /** `null` while a rebuild is between transactions. */
   source_version_id: string | null;
   title_hash: string | null;
-  unreadable: number;
+  block_rows: number;
 }
 
 interface EligibleConversation {
@@ -119,10 +119,11 @@ export interface ProseIndexCoverage {
   eligible: number;
   /** Indexed at the conversation's current source version. */
   indexed: number;
-  /** Not yet indexed at the current source version; the backfill will reach them. */
+  /**
+   * Not indexed at the current source version: not reached yet, or its source
+   * or structure could not be read yet. The backfill retries them.
+   */
   unindexed: number;
-  /** The current source version could not be read; it is retried when the version changes. */
-  unreadable: number;
 }
 
 interface CoveragePlan {
@@ -132,29 +133,47 @@ interface CoveragePlan {
   orphans: number[];
 }
 
+/** The ledger side of coverage only: each conversation's current source version. */
+function currentVersions(ledger: Db): Map<string, string> {
+  const rows = ledger.prepare("SELECT conversation_id, current_version_id, updated_at, id FROM conversation_sources")
+    .all() as Array<{ conversation_id: string; current_version_id: string | null; updated_at: number; id: string }>;
+  const chosen = new Map<string, { current_version_id: string | null; updated_at: number; id: string }>();
+  for (const row of rows) {
+    const held = chosen.get(row.conversation_id);
+    if (!held || row.updated_at > held.updated_at || (row.updated_at === held.updated_at && row.id < held.id)) chosen.set(row.conversation_id, row);
+  }
+  const versions = new Map<string, string>();
+  for (const [conversationId, row] of chosen) if (row.current_version_id) versions.set(conversationId, row.current_version_id);
+  return versions;
+}
+
+function countCoverage(versions: ReadonlyMap<string, string>, indexed: ReadonlyMap<string, IndexedRow>): ProseIndexCoverage {
+  let current = 0;
+  for (const [conversationId, versionId] of versions) if (indexed.get(conversationId)?.source_version_id === versionId) current += 1;
+  return { eligible: versions.size, indexed: current, unindexed: versions.size - current };
+}
+
 function planCoverage(eligible: readonly EligibleConversation[], indexed: ReadonlyMap<string, IndexedRow>): CoveragePlan {
   const pending: EligibleConversation[] = [];
   const retitle: EligibleConversation[] = [];
   let current = 0;
-  let unreadable = 0;
   const live = new Set<string>();
   for (const conversation of eligible) {
     live.add(conversation.conversationId);
     const row = indexed.get(conversation.conversationId);
     if (!row || row.source_version_id !== conversation.sourceVersionId) { pending.push(conversation); continue; }
-    if (row.unreadable) { unreadable += 1; continue; }
     current += 1;
     if (row.title_hash !== titleHash(conversation.title)) retitle.push(conversation);
   }
   const orphans = [...indexed.values()].filter(row => !live.has(row.conversation_id)).map(row => row.seq);
   return {
-    coverage: { eligible: eligible.length, indexed: current, unindexed: pending.length, unreadable },
+    coverage: { eligible: eligible.length, indexed: current, unindexed: pending.length },
     pending, retitle, orphans,
   };
 }
 
 function readIndexedRows(index: SqliteDatabase): Map<string, IndexedRow> {
-  const rows = index.prepare("SELECT seq, conversation_id, source_version_id, title_hash, unreadable FROM conversations").all() as IndexedRow[];
+  const rows = index.prepare("SELECT seq, conversation_id, source_version_id, title_hash, block_rows FROM conversations").all() as IndexedRow[];
   return new Map(rows.map(row => [row.conversation_id, row]));
 }
 
@@ -174,12 +193,12 @@ function openIndexFile(file: string): SqliteDatabase {
           conversation_id TEXT NOT NULL UNIQUE,
           source_version_id TEXT,
           title_hash TEXT,
-          unreadable INTEGER NOT NULL DEFAULT 0
+          block_rows INTEGER NOT NULL DEFAULT 0
         );
         CREATE VIRTUAL TABLE prose USING fts5(
-          title, body, content = '', contentless_delete = 1, detail = full, tokenize = 'unicode61'
+          body, title, content = '', contentless_delete = 1, detail = full, tokenize = 'unicode61'
         );
-        INSERT INTO prose(prose, rank) VALUES ('rank', 'bm25(4.0, 1.0)');
+        INSERT INTO prose(prose, rank) VALUES ('rank', 'bm25(1.0, 4.0)');
         PRAGMA application_id = ${APPLICATION_ID};
         PRAGMA user_version = ${PROSE_INDEX_VERSION};
       `);
@@ -197,18 +216,22 @@ class IndexHandle {
   readonly deleteRow: SqliteStatement;
   readonly upsertConversation: SqliteStatement;
   readonly select: SqliteStatement;
+  readonly clearRows: SqliteStatement;
+  readonly countRow: SqliteStatement;
 
   constructor(readonly epoch: string, readonly file: string, readonly db: SqliteDatabase) {
-    this.insertRow = db.prepare("INSERT INTO prose(rowid, title, body) VALUES (?, ?, ?)");
+    this.insertRow = db.prepare("INSERT INTO prose(rowid, body, title) VALUES (?, ?, ?)");
+    this.clearRows = db.prepare("UPDATE conversations SET block_rows = 0 WHERE seq = ?");
+    this.countRow = db.prepare("UPDATE conversations SET block_rows = block_rows + 1 WHERE seq = ?");
     this.deleteRange = db.prepare("DELETE FROM prose WHERE rowid >= ? AND rowid < ?");
     this.deleteRow = db.prepare("DELETE FROM prose WHERE rowid = ?");
     this.upsertConversation = db.prepare(`
-      INSERT INTO conversations (conversation_id, source_version_id, title_hash, unreadable) VALUES (?, ?, ?, ?)
+      INSERT INTO conversations (conversation_id, source_version_id, title_hash) VALUES (?, ?, ?)
       ON CONFLICT(conversation_id) DO UPDATE SET source_version_id = excluded.source_version_id,
-        title_hash = excluded.title_hash, unreadable = excluded.unreadable
+        title_hash = excluded.title_hash
       RETURNING seq
     `);
-    this.select = db.prepare("SELECT seq, conversation_id, source_version_id, title_hash, unreadable FROM conversations WHERE conversation_id = ?");
+    this.select = db.prepare("SELECT seq, conversation_id, source_version_id, title_hash, block_rows FROM conversations WHERE conversation_id = ?");
   }
 
   row(conversationId: string): IndexedRow | undefined {
@@ -217,16 +240,19 @@ class IndexHandle {
 
   clear(seq: number): void {
     this.deleteRange.run(rowidOf(seq, 0), rowidOf(seq + 1, 0));
+    this.clearRows.run(seq);
   }
 
   writeTitle(seq: number, title: string): void {
     this.deleteRow.run(rowidOf(seq, 0));
-    if (title) this.insertRow.run(rowidOf(seq, 0), title, null);
+    if (title) this.insertRow.run(rowidOf(seq, 0), null, title);
   }
 
   writeBlock(seq: number, block: ProseBlock): void {
     if (block.position + 1 >= SLOTS_PER_CONVERSATION) throw new Error(`block position ${block.position} exceeds the prose index slot space`);
-    if (block.content) this.insertRow.run(rowidOf(seq, block.position + 1), null, block.content);
+    if (!block.content) return;
+    this.insertRow.run(rowidOf(seq, block.position + 1), block.content, null);
+    this.countRow.run(seq);
   }
 
   close(): void {
@@ -249,15 +275,14 @@ export interface ProseIndexBackfillPass {
   epoch: string;
   coverage: ProseIndexCoverage;
   indexed: number;
-  unreadable: number;
-  /** Conversations whose source changed or whose rebuild was superseded mid-read. */
+  /** Not indexed this pass: unreadable source or structure, a source change, or a superseding publication. */
   deferred: number;
   retitled: number;
   removed: number;
   elapsedMs: number;
 }
 
-type RebuildOutcome = "indexed" | "unreadable" | "deferred" | "superseded";
+type RebuildOutcome = "indexed" | "deferred" | "superseded";
 
 /**
  * The single writer. `recordPublication` runs synchronously after each
@@ -304,13 +329,13 @@ export class ProseIndexWriter {
     handle.db.transaction(() => {
       const row = handle.row(publication.conversationId);
       if (publication.mode === "append") {
-        if (!row || row.unreadable || row.source_version_id === null || row.source_version_id !== publication.previousVersionId) return;
+        if (!row || row.source_version_id === null || row.source_version_id !== publication.previousVersionId) return;
         if (row.title_hash !== hash) handle.writeTitle(row.seq, title);
         for (const block of blocks) handle.writeBlock(row.seq, block);
-        handle.upsertConversation.get(publication.conversationId, publication.versionId, hash, 0);
+        handle.upsertConversation.get(publication.conversationId, publication.versionId, hash);
         return;
       }
-      const { seq } = handle.upsertConversation.get(publication.conversationId, publication.versionId, hash, 0) as { seq: number };
+      const { seq } = handle.upsertConversation.get(publication.conversationId, publication.versionId, hash) as { seq: number };
       if (row) handle.clear(seq);
       handle.writeTitle(seq, title);
       for (const block of blocks) handle.writeBlock(seq, block);
@@ -324,7 +349,7 @@ export class ProseIndexWriter {
     const handle = this.open();
     const plan = planCoverage(eligibleConversations(this.ledger), readIndexedRows(handle.db));
     const pass: ProseIndexBackfillPass = {
-      epoch: handle.epoch, coverage: plan.coverage, indexed: 0, unreadable: 0, deferred: 0, retitled: 0, removed: 0, elapsedMs: 0,
+      epoch: handle.epoch, coverage: plan.coverage, indexed: 0, deferred: 0, retitled: 0, removed: 0, elapsedMs: 0,
     };
     handle.db.transaction(() => {
       for (const seq of plan.orphans) {
@@ -336,7 +361,7 @@ export class ProseIndexWriter {
         if (!row || row.source_version_id !== conversation.sourceVersionId) continue;
         const title = maskedProse(this.ledger, conversation.title);
         handle.writeTitle(row.seq, title);
-        handle.upsertConversation.get(conversation.conversationId, row.source_version_id, titleHash(conversation.title), 0);
+        handle.upsertConversation.get(conversation.conversationId, row.source_version_id, titleHash(conversation.title));
       }
     }).immediate();
     pass.removed = plan.orphans.length;
@@ -345,12 +370,24 @@ export class ProseIndexWriter {
       if (options.signal?.aborted || this.handle !== handle) break;
       const outcome = await this.rebuild(handle, conversation, cooperate, options.signal);
       if (outcome === "indexed") pass.indexed += 1;
-      else if (outcome === "unreadable") pass.unreadable += 1;
       else pass.deferred += 1;
       await cooperate();
     }
     pass.elapsedMs = Math.round(performance.now() - started);
     return pass;
+  }
+
+  /**
+   * The conversation's prose at its current source version, or `null` while the
+   * source or its structure generation is not ready; such a conversation stays
+   * unindexed and is retried on a later pass.
+   */
+  private async readProse(conversation: EligibleConversation, signal?: AbortSignal): Promise<ProseBlock[] | null> {
+    const blocks: ProseBlock[] = [];
+    const read = await this.reader.scanBlocks(conversation.conversationId, block => {
+      blocks.push({ position: block.position, type: block.type, content: block.content });
+    }, { types: PROSE_BLOCK_TYPES, expectedSourceVersionId: conversation.sourceVersionId, pageSize: 100, signal });
+    return read.status === "source" ? blocks : null;
   }
 
   private async rebuild(
@@ -362,26 +399,16 @@ export class ProseIndexWriter {
     const token = { superseded: false };
     this.rebuilding.set(conversation.conversationId, token);
     try {
-      const blocks: ProseBlock[] = [];
-      const read = await this.reader.scanBlocks(conversation.conversationId, block => {
-        blocks.push({ position: block.position, type: block.type, content: block.content });
-      }, { types: PROSE_BLOCK_TYPES, expectedSourceVersionId: conversation.sourceVersionId, pageSize: 100, signal });
+      const blocks = await this.readProse(conversation, signal);
       if (token.superseded || this.handle !== handle) return "superseded";
-      if (read.status === "stale") return "deferred";
+      if (!blocks) return "deferred";
       const title = maskedProse(this.ledger, conversation.title);
-      if (read.status !== "source") {
-        handle.db.transaction(() => {
-          const { seq } = handle.upsertConversation.get(conversation.conversationId, conversation.sourceVersionId, null, 1) as { seq: number };
-          handle.clear(seq);
-        }).immediate();
-        return "unreadable";
-      }
       let next = 0;
       let seq = 0;
       while (next < blocks.length || seq === 0) {
         handle.db.transaction(() => {
           if (seq === 0) {
-            seq = (handle.upsertConversation.get(conversation.conversationId, null, null, 0) as { seq: number }).seq;
+            seq = (handle.upsertConversation.get(conversation.conversationId, null, null) as { seq: number }).seq;
             handle.clear(seq);
             handle.writeTitle(seq, title);
           }
@@ -392,7 +419,7 @@ export class ProseIndexWriter {
             next += 1;
           }
           if (next === blocks.length) {
-            handle.upsertConversation.get(conversation.conversationId, conversation.sourceVersionId, titleHash(conversation.title), 0);
+            handle.upsertConversation.get(conversation.conversationId, conversation.sourceVersionId, titleHash(conversation.title));
           }
         }).immediate();
         if (next === blocks.length) break;
@@ -417,12 +444,12 @@ export class ProseIndexWriter {
         await sleep(idleMs, options.signal);
         continue;
       }
-      const worked = pass.indexed + pass.unreadable + pass.retitled + pass.removed;
+      const worked = pass.indexed + pass.retitled + pass.removed;
       if (worked > 0) {
         options.log("info", "prose_index_backfill_pass", {
-          epoch: pass.epoch, indexed: pass.indexed, unreadable: pass.unreadable, deferred: pass.deferred,
+          epoch: pass.epoch, indexed: pass.indexed, deferred: pass.deferred,
           retitled: pass.retitled, removed: pass.removed, elapsed_ms: pass.elapsedMs,
-          remaining: pass.coverage.unindexed - pass.indexed - pass.unreadable, eligible: pass.coverage.eligible,
+          remaining: pass.coverage.unindexed - pass.indexed, eligible: pass.coverage.eligible,
         });
       }
       if (pass.deferred === 0 || worked === 0) await sleep(idleMs, options.signal);
@@ -516,37 +543,56 @@ export class ProseIndexSearch {
 
   coverage(): ProseIndexCoverage {
     const handle = this.open();
-    return planCoverage(eligibleConversations(this.ledger), handle ? readIndexedRows(handle.db) : new Map()).coverage;
+    return countCoverage(currentVersions(this.ledger), handle ? readIndexedRows(handle.db) : new Map());
   }
 
   async search(query: ProseQuery): Promise<ProseSearchResult> {
     const handle = this.open();
     const indexed = handle ? readIndexedRows(handle.db) : new Map<string, IndexedRow>();
-    const coverage = planCoverage(eligibleConversations(this.ledger), indexed).coverage;
+    const coverage = countCoverage(currentVersions(this.ledger), indexed);
     const terms = proseQueryTerms(query.text, query.mode);
     if (!handle || terms.length === 0) return { hits: [], matchedConversations: 0, coverage };
     const bySeq = new Map<number, IndexedRow>([...indexed.values()].map(row => [row.seq, row]));
     const groups = new Map<number, Accumulator>();
-    const statement = handle.db.prepare("SELECT rowid, rank FROM prose WHERE prose MATCH ?");
+    const matching = handle.db.prepare("SELECT rowid FROM prose WHERE prose MATCH ?");
+    const ranked = handle.db.prepare("SELECT rowid, rank FROM prose WHERE prose MATCH ?");
+    let documents = indexed.size;
+    for (const row of indexed.values()) documents += row.block_rows;
     let turn = performance.now();
+    const pace = async (): Promise<void> => {
+      if (performance.now() - turn < QUERY_TURN_MS) return;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      if (query.signal?.aborted) throw query.signal.reason ?? new Error("prose search cancelled");
+      turn = performance.now();
+    };
+    const accumulate = (term: number, rowid: number, rank: number): void => {
+      const seq = Math.floor(rowid / SLOTS_PER_CONVERSATION);
+      const slot = rowid - seq * SLOTS_PER_CONVERSATION;
+      let group = groups.get(seq);
+      if (!group) {
+        group = { seq, best: new Float64Array(terms.length), matched: 0, titleMatched: false, positions: [] };
+        groups.set(seq, group);
+      }
+      if (!(group.matched & (1 << term)) || rank < group.best[term]) group.best[term] = rank;
+      group.matched |= 1 << term;
+      if (slot === 0) group.titleMatched = true;
+      else keepBest(group.positions, { position: slot - 1, rank });
+    };
     for (let term = 0; term < terms.length; term += 1) {
-      for (const row of statement.iterate(terms[term]) as Iterable<{ rowid: number; rank: number }>) {
-        const seq = Math.floor(row.rowid / SLOTS_PER_CONVERSATION);
-        const slot = row.rowid - seq * SLOTS_PER_CONVERSATION;
-        let group = groups.get(seq);
-        if (!group) {
-          group = { seq, best: new Float64Array(terms.length), matched: 0, titleMatched: false, positions: [] };
-          groups.set(seq, group);
-        }
-        if (!(group.matched & (1 << term)) || row.rank < group.best[term]) group.best[term] = row.rank;
-        group.matched |= 1 << term;
-        if (slot === 0) group.titleMatched = true;
-        else keepBest(group.positions, { position: slot - 1, rank: row.rank });
-        if (performance.now() - turn >= QUERY_TURN_MS) {
-          await new Promise<void>(resolve => setImmediate(resolve));
-          if (query.signal?.aborted) throw query.signal.reason ?? new Error("prose search cancelled");
-          turn = performance.now();
-        }
+      const rowids: number[] = [];
+      for (const row of matching.iterate(terms[term]) as Iterable<{ rowid: number }>) {
+        rowids.push(row.rowid);
+        await pace();
+      }
+      // BM25 clamps the IDF of a term in at least half the documents to ~0, so
+      // its rank orders nothing and computing it is the costliest part of a query.
+      if (rowids.length * 2 >= documents) {
+        for (const rowid of rowids) accumulate(term, rowid, 0);
+        continue;
+      }
+      for (const row of ranked.iterate(terms[term]) as Iterable<{ rowid: number; rank: number }>) {
+        accumulate(term, row.rowid, row.rank);
+        await pace();
       }
     }
     const hits: ProseHit[] = [];
