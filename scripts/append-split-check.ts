@@ -45,15 +45,15 @@ if (!process.argv.includes("--isolated-child")) {
   let seed = option("seed", 1);
   const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
   const walk = (dir: string): string[] => !fs.existsSync(dir) ? [] : fs.readdirSync(dir, { withFileTypes: true })
-    .flatMap(entry => entry.isDirectory() ? walk(path.join(dir, entry.name)) : entry.name.endsWith(".jsonl") ? [path.join(dir, entry.name)] : []);
+    .flatMap(entry => entry.isDirectory() ? walk(path.join(dir, entry.name)) : /\.jsonl(\.zst)?$/.test(entry.name) ? [path.join(dir, entry.name)] : []);
   const fixedCuts = process.argv.includes("--cuts") ? process.argv[process.argv.indexOf("--cuts") + 1].split(",").map(Number) : undefined;
   const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined;
   const sampled = (file: string) => (only ? file.includes(only) : createHash("sha256").update(file).digest().readUInt32BE(0) % modulus === 0) && fs.statSync(file).size <= maxBytes;
   const sources = [
     ...walk(path.join(home, ".claude", "projects")).filter(file => !file.includes(`${path.sep}subagents${path.sep}`)).filter(sampled).map(file => ({ provider: "claude_code" as const, original: file,
       parser: () => new ClaudeParser(), file: path.join(".claude", "projects", path.basename(path.dirname(file)), path.basename(file)) })),
-    ...walk(path.join(home, ".codex", "sessions")).filter(sampled).map(file => ({ provider: "codex" as const, original: file,
-      parser: () => new CodexParser(), file: path.join(".codex", "sessions", path.basename(file)) })),
+    ...[...walk(path.join(home, ".codex", "sessions")), ...walk(path.join(home, ".codex", "archived_sessions"))].filter(sampled).map(file => ({ provider: "codex" as const, original: file,
+      parser: () => new CodexParser(), file: path.join(".codex", "sessions", path.basename(file).replace(/\.zst$/, "")) })),
   ];
   const db = openDb(process.env.MANDIBLE_DB!);
   setDb(db);
@@ -82,11 +82,16 @@ if (!process.argv.includes("--isolated-child")) {
   };
   const started = Date.now();
   for (const source of sources) {
-    const text = fs.readFileSync(source.original, "utf8");
+    const compressed = source.original.endsWith(".zst");
+    const text = (compressed ? Buffer.from(Bun.zstdDecompressSync(fs.readFileSync(source.original))) : fs.readFileSync(source.original)).toString("utf8");
+    // A compressed transcript is parsed from a plain copy, so the isolated runtime decodes nothing.
+    const plain = compressed ? path.join(root, "plain", path.basename(source.file)) : source.original;
+    if (compressed) { fs.mkdirSync(path.dirname(plain), { recursive: true }); fs.writeFileSync(plain, text); }
     const lines = text.split(/(?<=\n)/).filter(line => line.endsWith("\n"));
     if (lines.length < 2) continue;
     // Ingestion takes the native session from the parse; a subagent transcript carries its parent's.
-    const session = (await source.parser().parse(source.original))?.conversation.session_id;
+    const session = (await source.parser().parse(plain))?.conversation.session_id;
+    if (compressed) fs.rmSync(plain);
     if (!session) continue;
     const input = { ...source, session, lines };
     try {
@@ -104,7 +109,7 @@ if (!process.argv.includes("--isolated-child")) {
         current = turn;
       }
       for (let split = 0; split < splits; split++) {
-        const cuts = fixedCuts ?? [...new Set(Array.from({ length: 1 + Math.floor(random() * 3) }, () => 1 + Math.floor(random() * (lines.length - 1))))].sort((a, b) => a - b);
+        const cuts = fixedCuts ? [...fixedCuts] : [...new Set(Array.from({ length: 1 + Math.floor(random() * 3) }, () => 1 + Math.floor(random() * (lines.length - 1))))].sort((a, b) => a - b);
         if (cuts.at(-1) !== lines.length) cuts.push(lines.length);
         const actual = await build(input, cuts);
         report.builds++;
