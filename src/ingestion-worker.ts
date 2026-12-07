@@ -82,7 +82,7 @@ port.on("message", (request: IngestionWorkerRequest) => {
   void handle(request);
 });
 send({ kind: "ready" });
-void proseIndex.run({ signal: proseIndexStop.signal, log: logger });
+// measurement: backfill disabled
 
 async function handle(
   request: IngestionWorkerRequest,
