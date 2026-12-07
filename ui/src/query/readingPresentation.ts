@@ -70,7 +70,7 @@ async function acquireBatch(id: string, request: ReadingRowBatchRequest, signal:
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       return { rows: [...first.rows, ...second.rows], release };
     }
-    if (result.status === 'changed') void queryClient.invalidateQueries({ queryKey: readingManifestKey(id) });
+    if (result.status === 'changed' || result.status === 'position-space-changed') void queryClient.invalidateQueries({ queryKey: readingManifestKey(id) });
     throw new ReadingPresentationError(result.status, result.status === 'position-space-changed' ? result.status : `${result.status}: ${result.reason}`);
   } catch (error) { release(); throw error; }
 }

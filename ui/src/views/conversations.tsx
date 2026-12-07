@@ -1,5 +1,5 @@
 import { command, unless, useRegisterCommands, type RegistryCommand } from '../commands';
-import { readingManifestOptions } from '../query/readingPresentation';
+import { readingManifestKey, readingManifestOptions } from '../query/readingPresentation';
 import { Icon } from '../components/icons/Icon';
 import { type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react';
 import { CancelledError, isCancelledError, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -1770,6 +1770,8 @@ export function ConversationDetail({
     const offState = client.onState((_state, { reconnected }) => {
       if (reconnected) {
         scheduleRefresh();
+        // A republication missed during the gap (a daemon restart re-ingests under a new parser) changes the manifest's rows.
+        void queryClient.invalidateQueries({ queryKey: readingManifestKey(conversationId) });
         refreshControl();
         void getConversationLiveProjection(conversationId).then((incoming) => {
           if (selectionRef.current.conversationId !== conversationId) return;

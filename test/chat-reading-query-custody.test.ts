@@ -112,3 +112,12 @@ it('keeps abandoned partial bodies out of the visible error and preserves a curr
   await act(async () => callFor('consumer',reading.rows[0])!.finish(new Response('{"status":', {headers: {'content-type': 'application/json'}})));
   await waitFor(() => expect(view.getByRole('alert')).toBeTruthy());
 });
+
+it('refetches the reading manifest when a row read finds its position space replaced', async () => {
+  queryClient.setQueryData(readingManifestKey('conv'), { positionSpaceId: 'old' });
+  const read = acquirePresentationRows('conv', { positionSpaceId: 'old', rows: [{ key: 'row', revision: 'old' }], expanded: {} }, new AbortController().signal).catch(error => error);
+  await waitFor(() => expect(transport.calls).toHaveLength(1));
+  transport.calls[0].finish(new Response(JSON.stringify({ status: 'position-space-changed' })));
+  await read;
+  expect(queryClient.getQueryState(readingManifestKey('conv'))?.isInvalidated).toBe(true);
+});

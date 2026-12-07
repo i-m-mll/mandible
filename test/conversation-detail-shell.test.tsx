@@ -976,3 +976,26 @@ it('reads complete visible source context independently of the bootstrap receipt
   const aggregate=queryClient.getQueryData<ConversationTranscriptData>(conversationKeys.aggregate(scoped.id));
   expect(aggregate).toBeUndefined();
 });
+
+it('refetches the open conversation\'s reading manifest after the event stream reconnects', async () => {
+  let streams = 0;
+  let stream: ReadableStreamDefaultController<Uint8Array> | null = null;
+  __resetSharedSseForTests(vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === '/api/client-auth/whoami') return new Response(JSON.stringify({ authenticated: true, session: {
+      family_id: 'reconnect-test', audience: 'production', csrf_token: 'csrf', effect_ceiling: ['ledger:read'] } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    streams++;
+    return new Response(new ReadableStream<Uint8Array>({ start(controller) { stream = controller; init?.signal?.addEventListener('abort', () => controller.close(), { once: true }); } }),
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  }) as typeof fetch);
+  const selected = mockConversationDetail(defaultControl, [transcriptBlock]);
+  vi.mocked(api.getConversationWindow).mockResolvedValue(positionPayload(selected, [transcriptBlock]));
+  vi.spyOn(api, 'getConversationLiveProjection').mockResolvedValue({ conversation_id: selected.id, revision: 0, generation: 0, events: [] });
+  renderConversationDetail(selected);
+  await visibleSource(transcriptBlock);
+  await waitFor(() => expect(stream).not.toBeNull());
+  const fetched = () => queryClient.getQueryState(readingManifestKey(selected.id))!.dataUpdateCount;
+  const before = fetched();
+  stream!.close();
+  await waitFor(() => expect(streams).toBe(2), { timeout: 3000 });
+  await waitFor(() => expect(fetched()).toBeGreaterThan(before), { timeout: 3000 });
+});
