@@ -1,4 +1,5 @@
 import { DetailPaneNotice } from './shared/DetailPaneNotice';
+import { commentHighlightControl } from './shared/comment-highlights';
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import {
   VirtualizedFile,
@@ -64,6 +65,10 @@ const reviewLineStyles = `
   ${markedReviewLine}[data-comment-active] {
     --diffs-line-bg: color-mix(in srgb, var(--accent) 32%, var(--diffs-computed-hovered-line-bg));
   }
+  ${markedReviewLine}[tabindex]:focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: -2px;
+  }
 `;
 
 const findReviewLine = (lines: PierreLineReview["lines"], side: DiffLineRange["side"], line: number) =>
@@ -123,6 +128,14 @@ export function PierreFileDiff({ input, mode, wrap = true, wholeFile, ariaLabel,
       element.toggleAttribute('data-comment-active', Boolean(item?.active));
       if (item) element.dataset.reviewComment = item.id;
       else delete element.dataset.reviewComment;
+      // A thread's first line is its keyboard control, as its first highlighted fragment is in prose.
+      const control = item && element.dataset.line !== undefined && line === item.startLine;
+      for (const [name, value] of Object.entries(commentHighlightControl)) {
+        if (control) element.setAttribute(name, value);
+        else element.removeAttribute(name);
+      }
+      if (control) element.dataset.markdownRangeId = item.id;
+      else delete element.dataset.markdownRangeId;
     }
   };
   const onEdit = useRef(onEditChange);

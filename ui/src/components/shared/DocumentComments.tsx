@@ -7,7 +7,7 @@ import { formatRelativeTime } from '../../lib/format';
 import type { CommentedDocument, MarkdownSourceRange } from '../MarkdownDocument';
 import { movedCommentRangeKey } from '../../retired-view-state';
 import { appTip } from './AppHoverTips';
-import { CommentHighlightsContext } from './comment-highlights';
+import { CommentHighlightsContext, findCommentHighlightControl } from './comment-highlights';
 import { commentPlacement, type CommentPlacement } from './comment-margin';
 import { ContextualAction } from './ContextualAction';
 import { DetailPaneNotice } from './DetailPaneNotice';
@@ -465,13 +465,15 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
     focusTarget.current = null;
     const id = CSS.escape(target.id);
     const element = target.kind === 'highlight'
-      ? documentContent.current?.querySelector<HTMLElement>(`[data-markdown-range-id="${id}"][tabindex]`)
+      ? documentContent.current && findCommentHighlightControl(documentContent.current, target.id)
       : surface.current?.querySelector<HTMLElement>(pane?.placement.kind === 'margin'
         ? `[data-thread="${id}"] > .document-comment` : '.document-comments__thread-popover > .document-comment');
     element?.focus({ preventScroll: true });
   });
   const openFromHighlight = (event: KeyboardEvent<HTMLDivElement>) => {
-    const target = event.target instanceof HTMLElement && event.target.matches('[data-markdown-range-id][tabindex]') ? event.target : null;
+    // composedPath reaches a control inside a diff renderer's shadow root.
+    const origin = event.nativeEvent.composedPath()[0];
+    const target = origin instanceof HTMLElement && origin.matches('[data-markdown-range-id][tabindex]') ? origin : null;
     const id = target?.dataset.markdownRangeId;
     if (!id || !shown.some(thread => thread.id === id)) return;
     if (event.key === 'Enter' || event.key === ' ') {
@@ -514,6 +516,12 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
       setPanelError(error instanceof Error ? error.message : String(error));
     }
     setContextMenu(null);
+  };
+  // Sending or cancelling a new comment returns the caret to the end of its range, as Escape from the toolbar does.
+  const closeComposer = () => {
+    const end = composer?.range.end;
+    setComposer(null);
+    if (end !== undefined) documentRef?.current?.select({ start: end, end });
   };
   const actions = liveSelection && <>
     {liveSelection.onComment && <CommentAction label="Comment" icon={MessageSquare} onClick={() => {
@@ -606,14 +614,14 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
             {item.thread
               ? <DocumentCommentCard controller={controller} thread={item.thread} />
               : <div className="sidebar-search-filter__panel document-comments__composer">
-                <CommentInput label="Add a comment…" autoFocus onSend={composer!.send} onCancel={() => setComposer(null)} />
+                <CommentInput label="Add a comment…" autoFocus onSend={composer!.send} onCancel={closeComposer} />
               </div>}
           </div>;
         })}
       </div>}
       {composer && compose && !composerInMargin && <div className="sidebar-search-filter__panel sidebar-search-filter__panel--popover document-comments__popover document-comments__composer"
         style={{ '--comment-x': `${compose.center}px`, '--comment-y': `${compose.bottom}px` }}>
-        <CommentInput label="Add a comment…" autoFocus onSend={composer.send} onCancel={() => setComposer(null)} />
+        <CommentInput label="Add a comment…" autoFocus onSend={composer.send} onCancel={closeComposer} />
       </div>}
     </div>
     {panelError && <DetailPaneNotice severity="error" density="compact">{panelError}</DetailPaneNotice>}

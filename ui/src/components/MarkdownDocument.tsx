@@ -13,7 +13,7 @@ import { markdownPreview, markdownDirectives, markdownPreviewPolicy, type Markdo
 import { markdownSyntax } from './markdown/syntax';
 import { Icon } from './icons/Icon';
 import { appTip } from './shared/AppHoverTips';
-import { CommentHighlightsContext, type CommentHighlights } from './shared/comment-highlights';
+import { CommentHighlightsContext, type CommentHighlights, commentHighlightControl } from './shared/comment-highlights';
 import './MarkdownDocument.css';
 
 export type { MarkdownDirective, MarkdownDirectiveRenderer, MarkdownDirectives } from './markdown/preview';
@@ -113,7 +113,7 @@ function commentRanges(state: EditorState, decorations: readonly MarkdownRangeDe
     const mark = (start: number, end: number, extra?: Record<string, string>) =>
       Decoration.mark({ class: item.className, attributes: { ...attributes, ...extra } }).range(start, end);
     if (!highlights?.threads.has(item.id) || item.continued) return [mark(from, to)];
-    const control = { tabindex: '0', role: 'button', 'aria-label': 'Open comment' };
+    const control = commentHighlightControl;
     const head = state.doc.lineAt(from).to;
     return head > from && head < to ? [mark(from, head, control), mark(head, to)] : [mark(from, to, control)];
   }), true);
