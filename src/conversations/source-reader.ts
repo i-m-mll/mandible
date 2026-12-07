@@ -59,6 +59,8 @@ export interface SourceScanOptions {
   expectedBlockCount?: number;
   expectedModel?: string | null;
   onVerification?: (milliseconds: number) => void;
+  /** Visit only blocks of these types; their records are the only ones parsed. */
+  types?: readonly string[];
 }
 
 export interface SourceScanProgress {
@@ -318,9 +320,9 @@ export class ConversationSourceReader {
       const declaredCount = session.blockCount;
       for (;;) {
         this.checkSession(session);
-        const page = await this.readPageInSession(conversationId, { offset, limit: pageSize, maxBatchBytes: options.maxBatchBytes ?? 512 * 1024 }, session);
+        const page = await this.readPageInSession(conversationId, { offset, limit: pageSize, types: options.types, maxBatchBytes: options.maxBatchBytes ?? 512 * 1024 }, session);
         if (page.status !== "source") return page;
-        if (firstStatus === null && declaredCount !== undefined
+        if (firstStatus === null && declaredCount !== undefined && !options.types?.length
             && (page.value.total !== declaredCount)) {
           return { status: "unsupported", reason: "conversation structural navigation is incomplete" };
         }

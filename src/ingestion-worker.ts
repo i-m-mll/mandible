@@ -1,8 +1,10 @@
 import { isSqliteBusy } from "./sqlite.js";
 import { parentPort, workerData } from "node:worker_threads";
 import { openDb, setDb } from "./db.js";
+import { ProseIndexWriter } from "./conversations/prose-index.js";
 import {
   configureIngestionWorker,
+  configureProseIndexWriter,
   ingestBatchForWorker,
   ingestedPathNeedsFollowup,
   reconcileForWorker,
@@ -37,6 +39,9 @@ const logger: Logger = (level, message, details) => send({
   details,
 });
 configureIngestionWorker(logger, (event, data) => send({ kind: "broadcast", event, data }));
+const proseIndex = new ProseIndexWriter(db);
+const proseIndexStop = new AbortController();
+configureProseIndexWriter(proseIndex);
 
 const checkpointIntervalMs = (workerData as { checkpointIntervalMs?: number }).checkpointIntervalMs ?? 10_000;
 const checkpointTimer = setInterval(() => {
@@ -65,6 +70,7 @@ port.on("message", (request: IngestionWorkerRequest) => {
   void handle(request);
 });
 send({ kind: "ready" });
+void proseIndex.run({ signal: proseIndexStop.signal, log: logger });
 
 async function handle(
   request: IngestionWorkerRequest,
@@ -110,5 +116,7 @@ async function withBusyRetry<T>(operation: () => Promise<T>): Promise<T> {
 
 process.once("exit", () => {
   clearInterval(checkpointTimer);
+  proseIndexStop.abort();
+  try { proseIndex.close(); } catch { /* best effort */ }
   try { db.close(); } catch { /* best effort */ }
 });

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -13,6 +12,7 @@ import type { SourceReadResult, SourceReadFailureKind } from "./source-types.js"
 import { ConversationSourceStore } from "./source-store.js";
 import { readConversationSourceReadiness } from "./source-readiness.js";
 import { logicalSourceMayContain } from "./logical-source.js";
+import { conversationRedactionEpoch } from "./prose-index.js";
 
 export const CONVERSATION_SEARCH_EPOCHS = Object.freeze({
   parser: "source-reader-v2",
@@ -233,8 +233,7 @@ export class SourceBackedConversationSearchSourceAdapter implements Conversation
     return this.reader.verifyVersion(conversationId, sourceVersionId, signal, onVerification);
   }
   redactionEpoch(): string {
-    const rows = this.db.prepare("SELECT id, status, fingerprint, revoked_at FROM user_credentials WHERE type = 'api_token' ORDER BY id").all();
-    return `credentials:${createHash("sha256").update(JSON.stringify(rows)).digest("hex").slice(0, 24)}`;
+    return conversationRedactionEpoch(this.db);
   }
 }
 

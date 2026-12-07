@@ -54,6 +54,11 @@ export function getMandibleHome(): string {
   return path.join(userHome(), ".mandible");
 }
 
+/** The root of state Mandible can rebuild; see `getMandibleHome` for the split. */
+export function getMandibleCacheDir(): string {
+  return path.join(userHome(), ".cache", "mandible");
+}
+
 export function getMandibleHomePath(...segments: string[]): string {
   return path.join(getMandibleHome(), ...segments);
 }
