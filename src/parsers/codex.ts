@@ -29,7 +29,7 @@ import type {
 } from "./types.js";
 import type { ConversationParent } from "../conversation-lineage.js";
 import { readOpeningLine } from "../lineage-marker.js";
-import { attachTranscriptChatItem } from "./types.js";
+import { attachTranscriptChatItem, type ParseOptions } from "./types.js";
 import { normalizeCodexTokenCount } from "./context-usage.js";
 import { findJsonlRecord, parseJsonlStringRecords, readJsonlFileRecords } from "./jsonl.js";
 import { transcriptIdentity } from "../conversations/identity.js";
@@ -505,9 +505,9 @@ export class CodexParser implements ConversationParser {
     return isCodexRolloutSourcePath(filePath);
   }
 
-  async parse(filePath: string): Promise<ParseResult | null> {
+  async parse(filePath: string, options?: ParseOptions): Promise<ParseResult | null> {
     filePath = canonicalSourcePath(filePath);
-    const { records, sourceHash, sourceSnapshot } = await readJsonlFileRecords<CodexRecord>(filePath);
+    const { records, sourceHash, sourceSnapshot } = await readJsonlFileRecords<CodexRecord>(filePath, options);
     let sourceMtime = 0;
     try {
       const stat = await logicalSourceStat(filePath);

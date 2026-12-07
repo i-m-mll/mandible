@@ -66,9 +66,9 @@ const structureSweepTimer = setInterval(() => {
 }, STRUCTURE_RETENTION_WINDOW_MS / 2);
 
 const service = new IngestionWorkerService({
-  ingest: async (filePath, requirements, withinPass) => {
+  ingest: async (filePath, requirements, withinPass, cooperate) => {
     await withBusyRetry(() => ingestBatchForWorker(
-      [filePath], requirements.forceFull, requirements.bypassSameMtimeUnchanged, true, undefined, withinPass,
+      [filePath], requirements.forceFull, requirements.bypassSameMtimeUnchanged, true, cooperate, withinPass,
     ));
   },
   needsFollowup: ingestedPathNeedsFollowup,

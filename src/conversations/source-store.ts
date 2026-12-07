@@ -494,8 +494,11 @@ export class ConversationSourceStore {
     } finally { await prepared.dispose(); }
   }
 
-  /** Prepare source proof and disposable navigation without acquiring the ledger writer. */
-  async prepareConversation(input: RecordConversationSourceInput): Promise<{
+  /**
+   * Prepare source proof and disposable navigation without acquiring the ledger writer.
+   * `cooperate` runs between steps, where no transaction is open and nothing is published.
+   */
+  async prepareConversation(input: RecordConversationSourceInput, cooperate?: () => Promise<void>): Promise<{
     versionId: string;
     publish(): void;
     dispose(): Promise<void>;
@@ -527,6 +530,7 @@ export class ConversationSourceStore {
       && input.expectedContentHash !== snapshot.contentHash) {
       throw new ConversationSourceChangedError("conversation source changed after parser snapshot");
     }
+    await cooperate?.();
     const existingVersion = this.db.prepare(`
       SELECT id
         FROM conversation_source_versions
@@ -601,28 +605,34 @@ export class ConversationSourceStore {
         };
       });
       const parents = new Map(rows.map(row => [row.position, row.parentPosition]));
+      const priorCount = priorId ? cache.blockCount(input.conversationId, priorId, input) : 0;
+      if (priorCount === null) throw new ConversationSourceChangedError("append structure generation is missing");
       const manifest = {
         conversation_id: input.conversationId, source_version_id: versionId,
         parser_format: input.parserFormat, parser_version: input.parserVersion,
         normalization_version: input.normalizationVersion, redaction_epoch: input.redactionEpoch,
-        block_count: input.blockCount ?? rows.length,
+        block_count: input.blockCount ?? priorCount + rows.length,
       };
+      await cooperate?.();
       if (!priorId) {
-        cache.replaceRows(manifest, rows, tools, indexDisplayFragments(input.blocks, input.conversationId, position => parents.get(position) ?? null), input.links);
+        const display = indexDisplayFragments(input.blocks, input.conversationId, position => parents.get(position) ?? null);
+        await cooperate?.();
+        cache.replaceRows(manifest, rows, tools, display, input.links);
       } else {
-        const priorCount = cache.blockCount(input.conversationId, priorId, input);
-        if (priorCount === null) throw new ConversationSourceChangedError("append structure generation is missing");
         const byPosition = new Map(input.blocks.map(block => [block.position, block]));
         const base = cache.appendBase(input.conversationId, priorId, input, rows.map(row => ({ position: row.position,
           revision: blockRevision(byPosition.get(row.position)!, row.parentPosition), recordOffset: row.recordOffset, recordLength: row.recordLength })));
         if (!base) throw new ConversationSourceChangedError("append diverges from the cached continuation; rebuild the conversation");
         const resumed = await this.readPublishedBlocks(input.conversationId, base.resume.position, priorCount);
         for (const block of resumed) parents.set(block.position, block.parentPosition);
-        cache.appendRows(manifest, base, rows, tools, indexDisplayFragments(
+        const display = indexDisplayFragments(
           [...resumed, ...input.blocks.filter(block => block.position >= Math.max(base.resume.position, priorCount))],
-          input.conversationId, position => parents.get(position) ?? null, base.resume.seed), input.links);
+          input.conversationId, position => parents.get(position) ?? null, base.resume.seed);
+        await cooperate?.();
+        cache.appendRows(manifest, base, rows, tools, display, input.links);
       }
     }
+    await cooperate?.();
     let proof: LogicalSourceHandle | undefined;
     let publicationIdentity = snapshot.filesystemIdentity;
     {

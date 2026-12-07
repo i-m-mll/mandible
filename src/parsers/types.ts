@@ -365,10 +365,15 @@ export interface IncrementalParseInput {
   sourceMtime: number;
 }
 
+export interface ParseOptions {
+  /** Called periodically while the source is read, so the caller's queued priority work can run. */
+  cooperate?: () => Promise<void>;
+}
+
 export interface ConversationParser {
   source: ConversationSource;
   canParse(filePath: string): boolean;
-  parse(filePath: string): Promise<ParseResult | null>;
+  parse(filePath: string, options?: ParseOptions): Promise<ParseResult | null>;
   parseIncremental?(input: IncrementalParseInput): Promise<ParseResult | null>;
 }
 

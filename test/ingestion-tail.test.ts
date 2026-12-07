@@ -272,7 +272,7 @@ describe("incremental tail ingestion", () => {
 
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 2_000 });
 
-    expect(fullParse).toHaveBeenCalledWith(sessionPath);
+    expect(fullParse).toHaveBeenCalledWith(sessionPath, expect.anything());
     expect(db.prepare(`SELECT normalization_version FROM conversation_sources
       WHERE conversation_id = ?`).get(conversation.id)).toEqual({ normalization_version: "2" });
     const page = await new ConversationSourceReader(db).readPage(conversation.id, { limit: 10 });

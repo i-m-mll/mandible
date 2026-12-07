@@ -18,7 +18,7 @@ import type {
   PriorBlockResolver,
   SpawnTask,
 } from "./types.js";
-import { attachTranscriptChatItem, firstUserMessageOpening } from "./types.js";
+import { attachTranscriptChatItem, firstUserMessageOpening, type ParseOptions } from "./types.js";
 import { normalizeClaudeTranscriptUsage } from "./context-usage.js";
 import { findJsonlRecord, parseJsonlStringRecords, readJsonlFileRecords } from "./jsonl.js";
 import { parseClaudeSubagentPath, transcriptIdentity, type TranscriptIdentity } from "../conversations/identity.js";
@@ -211,8 +211,8 @@ export class ClaudeParser implements ConversationParser {
     return filePath.endsWith(".jsonl") && filePath.includes("/.claude/projects/");
   }
 
-  async parse(filePath: string): Promise<ParseResult | null> {
-    const { records, sourceHash, sourceSnapshot } = await readJsonlFileRecords<ClaudeRecord>(filePath);
+  async parse(filePath: string, options?: ParseOptions): Promise<ParseResult | null> {
+    const { records, sourceHash, sourceSnapshot } = await readJsonlFileRecords<ClaudeRecord>(filePath, options);
     let sourceMtime = 0;
     try {
       const stat = await fs.promises.stat(filePath);
