@@ -144,10 +144,7 @@ export function RequestReviewNarrative({ id, review, briefingGroups, onFile }: {
 }
 
 function UnresolvedQuote({ quote }: { quote: string }) {
-  return <figure className="request-review__unresolved-quote">
-    <figcaption>This quote no longer matches the proposed text.</figcaption>
-    <pre>{quote}</pre>
-  </figure>;
+  return <pre className="request-review__unresolved-quote">{quote}</pre>;
 }
 
 function NarrativeQuestion({ question, review, source, binding }: {
