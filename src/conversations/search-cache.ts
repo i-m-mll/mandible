@@ -78,6 +78,7 @@ export interface ConversationSearchSourceAdapter {
   shortlistMaskedBlocks?(
     conversationIds: readonly string[],
     needle: string,
+    signal?: AbortSignal,
   ): Promise<ReadonlySet<string> | null>;
   verifySource?(conversationId: string, sourceVersionId: string, signal?: AbortSignal, onVerification?: (milliseconds: number) => void): Promise<SourceReadResult<void>>;
   redactionEpoch(): string;
@@ -216,7 +217,7 @@ export class SourceBackedConversationSearchSourceAdapter implements Conversation
       role: block.role, position: block.position, content: maskUnverifiedCandidates(block.content).text,
     }), options);
   }
-  async shortlistMaskedBlocks(conversationIds: readonly string[], needle: string): Promise<ReadonlySet<string> | null> {
+  async shortlistMaskedBlocks(conversationIds: readonly string[], needle: string, signal?: AbortSignal): Promise<ReadonlySet<string> | null> {
     const literal = rawShortlistLiteral(needle);
     if (!literal) return null;
     const shortlisted = new Set<string>();
@@ -224,7 +225,7 @@ export class SourceBackedConversationSearchSourceAdapter implements Conversation
       const { sourcePath, sourceVersionId } = readConversationSourceReadiness(this.db, conversationId);
       const version = sourceVersionId ? this.store.resolveVersion(sourceVersionId) : null;
       // An unreadable source stays listed: only the exact scan can report why.
-      const mayMatch = !sourcePath || !version || await logicalSourceMayContain(sourcePath, literal, version).catch(() => true);
+      const mayMatch = signal?.aborted || !sourcePath || !version || await logicalSourceMayContain(sourcePath, literal, version, signal).catch(() => true);
       if (mayMatch) shortlisted.add(conversationId);
     }
     return shortlisted;
@@ -640,7 +641,7 @@ export class ConversationSearchCache {
           }
         }
         const coldShortlist = coldIds.length > 0 && this.source.shortlistMaskedBlocks
-          ? await this.source.shortlistMaskedBlocks(coldIds, input.needle)
+          ? await this.source.shortlistMaskedBlocks(coldIds, input.needle, input.signal)
           : null;
         metrics.cold_shortlist += coldShortlist?.size ?? 0;
         const pending = work.filter(({ item, hot }) =>
