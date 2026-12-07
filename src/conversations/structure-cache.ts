@@ -166,8 +166,8 @@ export const STRUCTURE_RETENTION_WINDOW_MS = 10 * 60_000;
 
 type BlockWrite = Omit<SparseConversationBlockRow,'conversationId'|'sourceVersionId'|'parserFormat'|'parserVersion'|'normalizationVersion'|'redactionEpoch'>;
 type WriteBatch = {rows?:readonly BlockWrite[];display?:DisplayIndexInput;tools?:ReadonlyMap<string,number>;toolKeys?:Array<{key:Uint8Array;position:number}>};
-/** A version the ledger currently points at; a known block count must also match. */
-export type RetainedStructureVersion = {conversationId:string;sourceVersionId:string;blockCount?:number};
+/** A version the ledger currently points at, under its epochs; a known block count must also match. */
+export type RetainedStructureVersion = {conversationId:string;sourceVersionId:string;epochs:ConversationSourceEpochs;blockCount?:number};
 
 const epochsOf=(manifest:SourceManifestRow):ConversationSourceEpochs=>({parserFormat:manifest.parser_format,parserVersion:manifest.parser_version,normalizationVersion:manifest.normalization_version,redactionEpoch:manifest.redaction_epoch});
 const POSITIONED_TABLES=CONVERSATION_CACHE_TABLES.flatMap(table=>{const position=CONVERSATION_CACHE_FORMAT.tables[table].position;return position?[{table,position}]:[];});
@@ -352,10 +352,12 @@ export class ConversationStructureCache {
     if(this.cache.prepare(`SELECT 1 FROM cache_display_aliases a WHERE a.cache_conversation_id=? AND a.position>=? AND (NOT EXISTS(SELECT 1 FROM cache_blocks b WHERE b.cache_conversation_id=a.cache_conversation_id AND b.position=a.position) OR NOT EXISTS(SELECT 1 FROM cache_display_fragments f WHERE f.cache_conversation_id=a.cache_conversation_id AND f.position=a.owner_position AND f.part_kind=a.owner_kind AND f.part_ordinal=a.owner_ordinal AND f.activity_kind=0)) LIMIT 1`).get(cacheId,from))throw new Error('Prepared presentation alias owner is missing');
   }
 
-  /** Marks the conversation's other lineages superseded; this one now serves `versionId`. */
+  /** Marks the conversation's other lineages superseded; this one now serves `versionId` under its epochs. */
   private supersedeOtherLineages(cacheId:number,conversationId:string,versionId:string):void {
     const others='SELECT cache_id FROM cache_conversations WHERE conversation_id=? AND cache_id<>?';
-    this.cache.prepare(`DELETE FROM cache_versions WHERE source_version_id=? AND cache_conversation_id IN (${others})`).run(versionId,conversationId,cacheId);
+    this.cache.prepare(`DELETE FROM cache_versions WHERE source_version_id=? AND cache_conversation_id IN (SELECT o.cache_id FROM cache_conversations o JOIN cache_conversations c ON c.cache_id=?
+      WHERE o.conversation_id=c.conversation_id AND o.cache_id<>c.cache_id AND o.parser_format=c.parser_format AND o.parser_version=c.parser_version
+      AND o.normalization_version=c.normalization_version AND o.redaction_epoch=c.redaction_epoch)`).run(versionId,cacheId);
     this.cache.prepare(`UPDATE cache_versions SET superseded_at=? WHERE superseded_at IS NULL AND cache_conversation_id IN (${others} AND ready=1)`).run(Date.now(),conversationId,cacheId);
     this.cache.prepare(`DELETE FROM cache_conversations WHERE conversation_id=? AND cache_id<>? AND ready=1
       AND NOT EXISTS(SELECT 1 FROM cache_versions WHERE cache_conversation_id=cache_conversations.cache_id)`).run(conversationId,cacheId);
@@ -458,11 +460,14 @@ export class ConversationStructureCache {
     const now = options.now ?? Date.now();
     const cutoff = now - (options.windowMs ?? STRUCTURE_RETENTION_WINDOW_MS);
     return this.cache.transaction(() => {
-      this.cache.exec(`CREATE TEMP TABLE IF NOT EXISTS sweep_retained(conversation_id TEXT NOT NULL,source_version_id TEXT NOT NULL,block_count INTEGER,
-        PRIMARY KEY(conversation_id,source_version_id)) WITHOUT ROWID; DELETE FROM sweep_retained`);
-      const retain = this.cache.prepare("INSERT OR REPLACE INTO sweep_retained VALUES(?,?,?)");
-      for (const version of retained) retain.run(version.conversationId, version.sourceVersionId, version.blockCount ?? null);
+      this.cache.exec(`CREATE TEMP TABLE IF NOT EXISTS sweep_retained(conversation_id TEXT NOT NULL,source_version_id TEXT NOT NULL,parser_format TEXT NOT NULL,
+        parser_version TEXT NOT NULL,normalization_version TEXT NOT NULL,redaction_epoch INTEGER NOT NULL,block_count INTEGER,
+        PRIMARY KEY(conversation_id,source_version_id,parser_format,parser_version,normalization_version,redaction_epoch)) WITHOUT ROWID; DELETE FROM sweep_retained`);
+      const retain = this.cache.prepare("INSERT OR REPLACE INTO sweep_retained VALUES(?,?,?,?,?,?,?)");
+      for (const version of retained) retain.run(version.conversationId, version.sourceVersionId, version.epochs.parserFormat, version.epochs.parserVersion,
+        version.epochs.normalizationVersion, version.epochs.redactionEpoch, version.blockCount ?? null);
       const isRetained = `EXISTS(SELECT 1 FROM cache_conversations c JOIN sweep_retained r ON r.conversation_id=c.conversation_id
+        AND r.parser_format=c.parser_format AND r.parser_version=c.parser_version AND r.normalization_version=c.normalization_version AND r.redaction_epoch=c.redaction_epoch
         WHERE c.cache_id=cache_versions.cache_conversation_id AND r.source_version_id=cache_versions.source_version_id
         AND (r.block_count IS NULL OR r.block_count=cache_versions.block_count))`;
       let lineages = this.cache.prepare("DELETE FROM cache_conversations WHERE conversation_id NOT IN (SELECT conversation_id FROM sweep_retained)").run().changes;
@@ -761,9 +766,9 @@ export async function projectConversationCache(sourcePath:string,destinationPath
 
 /** Applies the retention rule to the ledger's structure cache: its current source versions are retained. */
 export function sweepConversationStructureCache(db: Db, options: { now?: number } = {}): { versions: number; lineages: number } {
-  const current = db.prepare(`SELECT conversation_id, current_version_id FROM conversation_sources WHERE current_version_id IS NOT NULL`)
-    .all() as Array<{ conversation_id: string; current_version_id: string }>;
-  return getConversationStructureCache(db).sweep(current.map(row => ({ conversationId: row.conversation_id, sourceVersionId: row.current_version_id })), options);
+  const current = db.prepare(`SELECT conversation_id, current_version_id, parser_format, parser_version, normalization_version, redaction_epoch
+    FROM conversation_sources WHERE current_version_id IS NOT NULL`).all() as Array<SourceManifestRow & { current_version_id: string }>;
+  return getConversationStructureCache(db).sweep(current.map(row => ({ conversationId: row.conversation_id, sourceVersionId: row.current_version_id, epochs: epochsOf(row) })), options);
 }
 
 /** Keeps exactly `manifests` in the cache file at `cachePath`, with no window for superseded versions. */
@@ -771,7 +776,7 @@ export function retainConversationCacheVersions(cachePath: string, manifests: re
   const suffix = `.v${CONVERSATION_STRUCTURE_CACHE_VERSION}`;
   const cache = new ConversationStructureCache(undefined, { cachePath: cachePath.endsWith(suffix) ? cachePath.slice(0, -suffix.length) : cachePath });
   try {
-    cache.sweep(manifests.map(manifest => ({ conversationId: manifest.conversation_id, sourceVersionId: manifest.source_version_id, blockCount: manifest.block_count })), { windowMs: 0 });
+    cache.sweep(manifests.map(manifest => ({ conversationId: manifest.conversation_id, sourceVersionId: manifest.source_version_id, epochs: epochsOf(manifest), blockCount: manifest.block_count })), { windowMs: 0 });
     const { conversations, blocks } = cache.stats();
     return { conversations, blocks };
   } finally { cache.close(); }

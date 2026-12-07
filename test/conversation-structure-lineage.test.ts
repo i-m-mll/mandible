@@ -116,7 +116,7 @@ it('resolves a superseded version to its prefix inside the retention window and 
   try {
     publish(cache, 'conv', 'v1', all, 0, 6);
     publish(cache, 'conv', 'v2', all, 6, 12, 'v1');
-    const retained = [{ conversationId: 'conv', sourceVersionId: 'v2' }];
+    const retained = [{ conversationId: 'conv', sourceVersionId: 'v2', epochs }];
     const supersededAt = Date.now();
     cache.sweep(retained, { now: supersededAt + STRUCTURE_RETENTION_WINDOW_MS - 1000 });
     expect(cache.readPage('conv', 'v1', { offset: 0, limit: 6, epochs })).toEqual(onePass('conv', 'v1', all, [0, 6])!.page);
