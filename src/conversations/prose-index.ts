@@ -24,6 +24,8 @@ import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from "./source-types.js";
 export const PROSE_INDEX_VERSION = 1;
 export const PROSE_BLOCK_TYPES: readonly string[] = Object.freeze(["user_message", "assistant_message", "plan"]);
 
+/** The trigram search cache the index replaced; any copy left beside the index is removed. */
+const RETIRED_SEARCH_CACHE = /^search-cache\.db(-wal|-shm|\.writer-lock(-journal)?)?$/;
 const APPLICATION_ID = 0x4d435049; // MCPI: Mandible conversation prose index
 /** A rowid is `seq * 2^24 + slot`; slot 0 is the title and slot `p + 1` is block position `p`. */
 const SLOTS_PER_CONVERSATION = 2 ** 24;
@@ -47,18 +49,30 @@ export function conversationRedactionEpoch(db: Db): string {
 }
 
 /**
- * The path prefix of the index files: an explicit `MANDIBLE_CONVERSATION_CACHE_DB`
+ * The path prefix of the index files: an explicit `MANDIBLE_CONVERSATION_CACHE_DIR`
  * (previews) names their directory, the production ledger keeps them under the
  * cache root, and any other ledger keeps them beside itself so two ledgers never
  * share a file.
  */
 export function proseIndexPrefix(ledger: Db): string {
-  const override = process.env.MANDIBLE_CONVERSATION_CACHE_DB?.trim();
-  if (override) return path.join(path.dirname(path.resolve(override)), "prose-index");
+  const override = process.env.MANDIBLE_CONVERSATION_CACHE_DIR?.trim();
+  if (override) return path.join(path.resolve(override), "prose-index");
   const ledgerPath = typeof ledger.name === "string" && ledger.name !== ":memory:" ? path.resolve(ledger.name) : null;
-  if (!ledgerPath) throw new Error("the prose index of an in-memory ledger needs MANDIBLE_CONVERSATION_CACHE_DB");
+  if (!ledgerPath) throw new Error("the prose index of an in-memory ledger needs MANDIBLE_CONVERSATION_CACHE_DIR");
+  return ledgerProseIndexPrefix(ledgerPath);
+}
+
+/** The prefix a ledger file's own index files use when no override applies. */
+export function ledgerProseIndexPrefix(ledgerPath: string): string {
   const cacheDir = cacheRootedLedgerDir(ledgerPath);
   return cacheDir ? path.join(cacheDir, "prose-index") : `${ledgerPath}.prose-index`;
+}
+
+/** The index database files under `prefix`, one per redaction epoch; WAL and shared-memory files excluded. */
+export function proseIndexFiles(prefix: string): string[] {
+  const directory = path.dirname(prefix);
+  if (!fs.existsSync(directory)) return [];
+  return fs.readdirSync(directory).filter(name => isIndexFileOf(prefix, name) && name.endsWith(".db")).map(name => path.join(directory, name));
 }
 
 export function proseIndexPath(prefix: string, epoch: string): string {
@@ -324,7 +338,7 @@ export class ProseIndexWriter {
     const directory = path.dirname(current);
     const keep = new Set([current, `${current}-wal`, `${current}-shm`].map(file => path.basename(file)));
     for (const name of fs.readdirSync(directory)) {
-      if (isIndexFileOf(this.prefix, name) && !keep.has(name)) fs.rmSync(path.join(directory, name), { force: true });
+      if ((isIndexFileOf(this.prefix, name) && !keep.has(name)) || RETIRED_SEARCH_CACHE.test(name)) fs.rmSync(path.join(directory, name), { force: true });
     }
   }
 
@@ -530,12 +544,9 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-export type ProseQueryMode = "words" | "phrase";
-
 export interface ProseQuery {
+  /** Each whitespace-separated word matches independently; a double-quoted segment matches as a phrase. */
   text: string;
-  /** `words` matches each whitespace-separated word independently; `phrase` matches the words in sequence. */
-  mode: ProseQueryMode;
   limit: number;
   /** Applied before `limit`, so callers can filter on ledger fields without losing ranked hits. */
   accept?: (conversationId: string) => boolean;
@@ -555,21 +566,35 @@ export interface ProseHit {
 }
 
 export interface ProseSearchResult {
+  /** Most matched terms first, then by score. */
   hits: ProseHit[];
+  /** The query's distinct terms; a hit with `matchedTerms` equal to it matched every one. */
+  terms: number;
   /** Accepted conversations with at least one match. */
   matchedConversations: number;
   coverage: ProseIndexCoverage;
 }
 
-function ftsString(text: string): string {
-  return `"${text.replaceAll('"', '""')}"`;
+/** The query's words and quoted phrases, lowercased and distinct, in query order. */
+export function proseQueryNeedles(text: string): string[] {
+  const needles: string[] = [];
+  for (const match of text.matchAll(/"([^"]*)"?|(\S+)/g)) {
+    const needle = (match[1] ?? match[2]).trim().replace(/\s+/g, " ").toLowerCase();
+    if (needle && !needles.includes(needle)) needles.push(needle);
+  }
+  return needles.slice(0, MAX_QUERY_TERMS);
 }
 
-export function proseQueryTerms(text: string, mode: ProseQueryMode): string[] {
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-  if (mode === "phrase") return [ftsString(trimmed)];
-  return [...new Set(trimmed.split(/\s+/).map(word => word.toLowerCase()))].slice(0, MAX_QUERY_TERMS).map(ftsString);
+/** FTS5 strings for each needle: a quoted string is a phrase of its tokens. */
+export function proseQueryTerms(text: string): string[] {
+  return proseQueryNeedles(text).map(needle => `"${needle.replaceAll('"', '""')}"`);
+}
+
+interface IndexState {
+  bySeq: Map<number, IndexedRow>;
+  /** Rows in the index: one title per conversation plus its block rows. */
+  documents: number;
+  coverage: ProseIndexCoverage;
 }
 
 interface Accumulator {
@@ -587,6 +612,7 @@ interface Accumulator {
  */
 export class ProseIndexSearch {
   private handle: { epoch: string; db: SqliteDatabase } | null = null;
+  private memo: { key: string; handle: { db: SqliteDatabase } | null; state: IndexState } | null = null;
 
   constructor(private readonly ledger: Db, private readonly prefix = proseIndexPrefix(ledger)) {}
 
@@ -600,23 +626,37 @@ export class ProseIndexSearch {
     return this.handle;
   }
 
+  /**
+   * The index's conversation rows and the coverage they give, recomputed only
+   * when the ledger or the index has committed since the last query.
+   */
+  private state(handle: { db: SqliteDatabase } | null): IndexState {
+    const key = `${this.ledger.pragma("data_version", { simple: true })}:${(this.ledger.prepare("SELECT total_changes() AS n").get() as { n: number }).n}:${handle ? handle.db.pragma("data_version", { simple: true }) : "none"}`;
+    if (this.memo?.key === key && this.memo.handle === handle) return this.memo.state;
+    const indexed = handle ? readIndexedRows(handle.db) : new Map<string, IndexedRow>();
+    let documents = indexed.size;
+    for (const row of indexed.values()) documents += row.block_rows;
+    const state: IndexState = {
+      bySeq: new Map([...indexed.values()].map(row => [row.seq, row])),
+      documents,
+      coverage: countCoverage(currentVersions(this.ledger), indexed, handle ? readStructureUnready(handle.db) : new Set()),
+    };
+    this.memo = { key, handle, state };
+    return state;
+  }
+
   coverage(): ProseIndexCoverage {
-    const handle = this.open();
-    return countCoverage(currentVersions(this.ledger), handle ? readIndexedRows(handle.db) : new Map(), handle ? readStructureUnready(handle.db) : new Set());
+    return this.state(this.open()).coverage;
   }
 
   async search(query: ProseQuery): Promise<ProseSearchResult> {
     const handle = this.open();
-    const indexed = handle ? readIndexedRows(handle.db) : new Map<string, IndexedRow>();
-    const coverage = countCoverage(currentVersions(this.ledger), indexed, handle ? readStructureUnready(handle.db) : new Set());
-    const terms = proseQueryTerms(query.text, query.mode);
-    if (!handle || terms.length === 0) return { hits: [], matchedConversations: 0, coverage };
-    const bySeq = new Map<number, IndexedRow>([...indexed.values()].map(row => [row.seq, row]));
+    const { bySeq, documents, coverage } = this.state(handle);
+    const terms = proseQueryTerms(query.text);
+    if (!handle || terms.length === 0) return { hits: [], terms: terms.length, matchedConversations: 0, coverage };
     const groups = new Map<number, Accumulator>();
     const matching = handle.db.prepare("SELECT rowid FROM prose WHERE prose MATCH ?");
     const ranked = handle.db.prepare("SELECT rowid, rank FROM prose WHERE prose MATCH ?");
-    let documents = indexed.size;
-    for (const row of indexed.values()) documents += row.block_rows;
     let turn = performance.now();
     const pace = async (): Promise<void> => {
       if (performance.now() - turn < QUERY_TURN_MS) return;
@@ -667,14 +707,27 @@ export class ProseIndexSearch {
         positions: group.positions.map(entry => entry.position),
       });
     }
-    hits.sort((left, right) => left.score - right.score || left.conversationId.localeCompare(right.conversationId));
-    return { hits: hits.slice(0, Math.max(0, query.limit)), matchedConversations: hits.length, coverage };
+    hits.sort((left, right) => right.matchedTerms - left.matchedTerms || left.score - right.score || left.conversationId.localeCompare(right.conversationId));
+    return { hits: hits.slice(0, Math.max(0, query.limit)), terms: terms.length, matchedConversations: hits.length, coverage };
   }
 
   close(): void {
     this.handle?.db.close();
     this.handle = null;
+    this.memo = null;
   }
+}
+
+const searches = new WeakMap<Db, ProseIndexSearch>();
+
+/** The ledger connection's one reader of the prose index. */
+export function getProseIndexSearch(ledger: Db): ProseIndexSearch {
+  let search = searches.get(ledger);
+  if (!search) {
+    search = new ProseIndexSearch(ledger);
+    searches.set(ledger, search);
+  }
+  return search;
 }
 
 function keepBest(positions: Array<{ position: number; rank: number }>, entry: { position: number; rank: number }): void {

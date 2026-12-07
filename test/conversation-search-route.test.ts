@@ -10,7 +10,8 @@ import SqliteDatabase from "../src/sqlite.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ClientAuthenticator } from "../src/client-auth/authenticator.js";
-import { getConversationSearchCache } from "../src/conversations/search-cache.js";
+import { getConversationExactScanner } from "../src/conversations/exact-scan.js";
+import { getProseIndexSearch, proseIndexFiles, ProseIndexWriter } from "../src/conversations/prose-index.js";
 import {readConversationSourceGeneration,readConversationSourceGenerations} from "../src/conversations/source-generation.js";
 import { ConversationSourceReader } from "../src/conversations/source-reader.js";
 import { ConversationSourceStore } from "../src/conversations/source-store.js";
@@ -76,7 +77,7 @@ beforeEach(async () => {
   resetCredentialLeakScanCache();
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-conversation-search-route-"));
   process.env.MANDIBLE_CONVERSATION_STRUCTURE_DB = path.join(tempDir, "structure.db");
-  process.env.MANDIBLE_CONVERSATION_CACHE_DB = path.join(tempDir, "cache", "search.db");
+  process.env.MANDIBLE_CONVERSATION_CACHE_DIR = path.join(tempDir, "cache");
   db = migratedMemoryDb();
   setDb(db);
   const insertConversation = db.prepare(`INSERT INTO conversations
@@ -93,9 +94,9 @@ beforeEach(async () => {
 
 afterEach(() => {
   getFullTextSearchJobs(db).close();
-  getConversationSearchCache(db).close();
+  getProseIndexSearch(db).close();
   db.close();
-  delete process.env.MANDIBLE_CONVERSATION_CACHE_DB;
+  delete process.env.MANDIBLE_CONVERSATION_CACHE_DIR;
   delete process.env.MANDIBLE_CONVERSATION_STRUCTURE_DB;
   resetCredentialLeakScanCache();
   fs.rmSync(tempDir, { recursive: true, force: true });
@@ -156,6 +157,11 @@ async function insertSourceBackedConversation(
   return parsed;
 }
 
+async function indexProse(): Promise<void> {
+  const writer = new ProseIndexWriter(db);
+  try { await writer.backfill(); } finally { writer.close(); }
+}
+
 async function appendFixturePair(needleA: string, needleB: string) {
   const paths = new Map<string, string>();
   for (const [id, text] of [["append-a", needleA], ["append-b", needleB]]) {
@@ -185,7 +191,7 @@ describe("conversation full-text API parity", () => {
     const paths=await appendFixturePair("oldneedle A","oldneedle B");
     const observed=readConversationSourceGenerations(db,["append-a"]).get("append-a")!;
     expect(Buffer.byteLength(observed)).toBeLessThanOrEqual(64);expect(readConversationSourceGeneration(db,"append-a")).toBe(observed);
-    const router=new Router();registerConversationRoutes(router,inlineLedgerReader());const result=await settled(router,{method:"GET",url:"/api/conversations?search=oldneedle&full_text=true&since=2026-08-18"});expect(result.status).toBe(200);
+    const router=new Router();registerConversationRoutes(router,inlineLedgerReader());const result=await settled(router,{method:"GET",url:"/api/conversations/search?q=oldneedle&exact=true&since=2026-08-18"});expect(result.status).toBe(200);
     const snapshot=result.body as {coverage:{eligible:number};search_metrics:{snapshot_pin_bytes:number;snapshot_metadata_bytes:number}};
     const scale=15_346/snapshot.coverage.eligible;const scaledPins=Math.ceil(snapshot.search_metrics.snapshot_pin_bytes*scale);const scaledMetadata=Math.ceil(snapshot.search_metrics.snapshot_metadata_bytes*scale);
     expect(scaledMetadata).toBeLessThanOrEqual(32*1024*1024);console.info("native snapshot metadata capacity",{eligible:15346,scaled_pin_bytes:scaledPins,scaled_metadata_bytes:scaledMetadata});
@@ -196,7 +202,7 @@ describe("conversation full-text API parity", () => {
     const paths = await appendFixturePair("oldbody A", "tailneedle old B");
     const store = new ConversationSourceStore(db);
     const old = store.resolveConversation("append-a")!.currentVersionId;
-    const cache = getConversationSearchCache(db);
+    const cache = getConversationExactScanner(db);
     const search = cache.search.bind(cache);
     const publish = async () => { await publishAppend(paths.get("append-a")!, boundary === "rewrite-after-negative"); expect(store.resolveConversation("append-a")!.currentVersionId).not.toBe(old); };
     const scan = vi.spyOn(cache, "search").mockImplementationOnce(async (input) => {
@@ -207,11 +213,11 @@ describe("conversation full-text API parity", () => {
     });
     const router = new Router();
     registerConversationRoutes(router, inlineLedgerReader());
-    const url = "/api/conversations?search=tailneedle&full_text=true&since=2026-08-18";
+    const url = "/api/conversations/search?q=tailneedle&exact=true&since=2026-08-18";
     try {
       const result = await settled(router, { method: "GET", url });
       expect(result.status).toBe(200);
-      expect(result.body).toMatchObject({ total: 1, conversations: [{ id: "append-b" }], coverage: { complete: true } });
+      expect(result.body).toMatchObject({ total: 1, results: [{ conversation: { id: "append-b" } }], coverage: { complete: true } });
       const fresh = await settled(router, { method: "GET", url });
       expect(fresh.status).toBe(200);
       expect(fresh.body).toMatchObject({ total: 2 });
@@ -228,7 +234,7 @@ describe("conversation full-text API parity", () => {
     expect(admittedBlock.status).toBe("source");
     if(admittedBlock.status!=="source")throw new Error("native append fixture has no source block");
     expect(admittedBlock.sourceVersionId).toBe(old);
-    const cache = getConversationSearchCache(db);
+    const cache = getConversationExactScanner(db);
     const search = cache.search.bind(cache);
     let appended = false;
     const scan = vi.spyOn(cache, "search").mockImplementation(async (input) => { if (input.conversationIds[0] === "append-a" && !appended) {
@@ -238,7 +244,7 @@ describe("conversation full-text API parity", () => {
     const router = new Router();
     registerConversationRoutes(router, inlineLedgerReader());
     try {
-      const url = "/api/conversations/search?q=oldneedle&since=2026-08-18&limit=1";
+      const url = "/api/conversations/search?q=oldneedle&exact=true&since=2026-08-18&limit=1";
       const first = await settled(router, { method: "GET", url });
       expect(first.status).toBe(200);
       scan.mockRestore();
@@ -256,7 +262,7 @@ describe("conversation full-text API parity", () => {
     }
   });
 
-  it("keeps compressed source matches, exact totals and cursor pages identical cold and warm", async () => {
+  it("pages compressed source matches through the sidebar, list and dedicated routes from the index", async () => {
     const paths = new Map<string, string>();
     for (const id of ["compressed", "transition", "raw"]) {
       const sourcePath = path.join(tempDir, `.codex/sessions/2026/08/17/${id}.jsonl`);
@@ -271,52 +277,41 @@ describe("conversation full-text API parity", () => {
     fs.unlinkSync(transition);
     // An alternate representation must never displace a present raw source.
     fs.writeFileSync(`${paths.get("raw")!}.zst`, zstdCompressSync(Buffer.from("Phantom Needle")));
+    await indexProse();
 
     const router = new Router();
     registerConversationRoutes(router, inlineLedgerReader());
-    let sidebarUrl = "/api/conversations/sidebar?search=Archive%20Needle&full_text=true&limit=1";
+    const sidebarUrl = "/api/conversations/sidebar?search=Archive%20Needle&full_text=true&limit=1";
     type Sidebar = { groups: Array<{ key: string; total: number; conversations: Array<{ id: string }>; next_cursor: string | null }> };
-    const cold = await settled(router,{ method: "GET", url: sidebarUrl });
-    expect(cold.status).toBe(200);
-    sidebarUrl+=`&search_id=${(cold.body as {search_id:string}).search_id}`;
-    const group = (cold.body as Sidebar).groups[0];
+    const first = await settled(router,{ method: "GET", url: sidebarUrl });
+    expect(first.status).toBe(200);
+    const group = (first.body as Sidebar).groups[0];
     expect(group.total).toBe(3);
     expect(group.conversations).toHaveLength(1);
-    expect(group.next_cursor).toEqual(expect.any(String));
     const visited = group.conversations.map(row => row.id);
-    const coldPages = [cold.body];
     let cursor = group.next_cursor;
     while (cursor) {
       const page = await settled(router,{ method: "GET", url: `${sidebarUrl}&group_key=${encodeURIComponent(group.key)}&cursor=${encodeURIComponent(cursor)}` });
       expect(page.status).toBe(200);
-      coldPages.push(page.body);
       const next = (page.body as Sidebar).groups[0];
       expect(next.total).toBe(3);
       visited.push(...next.conversations.map(row => row.id));
       cursor = next.next_cursor;
     }
     expect(visited.sort()).toEqual(["compressed", "raw", "transition"]);
-    await getConversationSearchCache(db).whenIdle();
-    const warm = await settled(router,{ method: "GET", url: sidebarUrl });
-    expect((warm.body as Sidebar).groups).toEqual((cold.body as Sidebar).groups);
-    for (const [index, coldPage] of coldPages.slice(0, -1).entries()) {
-      const previous = (coldPage as Sidebar).groups[0];
-      const page = await settled(router,{ method: "GET", url: `${sidebarUrl}&group_key=${encodeURIComponent(group.key)}&cursor=${encodeURIComponent(previous.next_cursor!)}` });
-      expect((page.body as Sidebar).groups).toEqual((coldPages[index + 1] as Sidebar).groups);
-    }
     const list = await settled(router,{ method: "GET", url: "/api/conversations?search=Archive%20Needle&full_text=true&limit=1" });
     expect(list.body).toMatchObject({ total: 3, pages: 3, conversations: [expect.any(Object)] });
-    const dedicated = await settled(router,{ method: "GET", url: "/api/conversations/search?q=Archive%20Needle" });
+    const dedicated = await settled(router,{ method: "GET", url: `/api/conversations/search?q=${encodeURIComponent('"Archive Needle"')}` });
     expect(dedicated.body).toMatchObject({ total: 3 });
     expect(JSON.stringify(dedicated.body)).not.toContain(unverifiedCanary);
     expect(JSON.stringify(dedicated.body)).toContain("[mandible-credential:unverified#1]");
-    for (const query of [unverifiedCanary, "Phantom Needle"]) {
+    for (const query of [unverifiedCanary, '"Phantom Needle"']) {
       const response = await settled(router,{ method: "GET", url: `/api/conversations/search?q=${encodeURIComponent(query)}` });
       expect(response.body).toMatchObject({ total: 0, results: [] });
     }
   });
 
-  it("keeps valid compressed matches and recovers unavailable sources without caching unavailable content", async () => {
+  it("keeps valid compressed matches and recovers unavailable sources in an exact scan", async () => {
     const originals = new Map<string, Buffer>();
     for (const id of ["missing", "corrupt", "healthy"]) {
       const sourcePath = path.join(tempDir, `.codex/sessions/2026/08/17/${id}.jsonl`);
@@ -330,19 +325,17 @@ describe("conversation full-text API parity", () => {
     }
     const router = new Router();
     registerConversationRoutes(router, inlineLedgerReader());
-    for (const url of ["/api/conversations/search?q=Unavailable%20Needle", "/api/conversations?search=Unavailable%20Needle&full_text=true"]) {
-      const response = await settled(router,{ method: "GET", url });
-      expect(response.status).toBe(200);
-      expect(response.body).toMatchObject({ state: "complete", total: 1, coverage: { complete: false, failed: 2 } });
-    }
-    await getConversationSearchCache(db).whenIdle();
+    const response = await settled(router,{ method: "GET", url: "/api/conversations/search?q=Unavailable%20Needle&exact=true" });
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ state: "complete", total: 1, coverage: { complete: false, failed: 2 } });
     for (const [sourcePath, bytes] of originals) fs.writeFileSync(sourcePath, bytes);
-    const restored = await settled(router,{ method: "GET", url: "/api/conversations/search?q=Unavailable%20Needle" });
+    const restored = await settled(router,{ method: "GET", url: "/api/conversations/search?q=Unavailable%20Needle&exact=true" });
     expect(restored.status).toBe(200);
     expect(restored.body).toMatchObject({ total: 3 });
   });
 
-  it("makes the list full_text path reach exact body search while title mode stays title-only", async () => {
+  it("answers full-text list and dedicated searches from titles and bodies, while title mode stays title-only", async () => {
+    await indexProse();
     const router = new Router();
     registerConversationRoutes(router, inlineLedgerReader());
 
@@ -350,15 +343,17 @@ describe("conversation full-text API parity", () => {
     expect(title.body).toMatchObject({ conversations: [{ id: "title-only" }], total: 1 });
 
     const full = await settled(router,{ method: "GET", url: "/api/conversations?search=Needle&full_text=true" });
-    expect(full.body).toMatchObject({
-      conversations: [{ id: "body-only" }],
-      total: 1,
-    });
+    expect(full.body).toMatchObject({ total: 2, coverage: { eligible: 3, indexed: 3, unindexed: 0 } });
+    expect((full.body as { conversations: Array<{ id: string }> }).conversations.map(row => row.id).sort()).toEqual(["body-only", "title-only"]);
 
     const dedicated = await settled(router,{ method: "GET", url: "/api/conversations/search?q=Needle" });
     expect(dedicated.body).toMatchObject({
-      results: [{ conversation: { id: "body-only" }, block: { id: sparseConversationBlockId("body-only", 0), content: "" } }],
-      total: 1,
+      results: [
+        { conversation: { id: "title-only" }, block: null, snippet: "Needle in title" },
+        { conversation: { id: "body-only" }, block: { id: sparseConversationBlockId("body-only", 0), content: "" }, snippet: "A Needle across the body" },
+      ],
+      total: 2,
+      coverage: { eligible: 3, indexed: 3, unindexed: 0 },
     });
 
     const canary = await settled(router,{ method: "GET", url: "/api/conversations/search?q=before" });
@@ -366,14 +361,17 @@ describe("conversation full-text API parity", () => {
     expect(canary.body).toMatchObject({
       results: [{ conversation: { id: "revoked-canary" }, snippet: expect.stringContaining("[mandible-credential:unverified#1]") }],
     });
+    const files = proseIndexFiles(path.join(process.env.MANDIBLE_CONVERSATION_CACHE_DIR!, "prose-index"));
+    expect(files).toHaveLength(1);
     for (const suffix of ["", "-wal", "-shm"]) {
-      const cacheFile = `${process.env.MANDIBLE_CONVERSATION_CACHE_DB}${suffix}`;
-      if (fs.existsSync(cacheFile)) expect(fs.readFileSync(cacheFile).includes(Buffer.from(revokedCanary))).toBe(false);
+      const file = `${files[0]}${suffix}`;
+      if (fs.existsSync(file)) expect(fs.readFileSync(file).includes(Buffer.from(revokedCanary))).toBe(false);
     }
   });
 
   it("keeps cold search and sidebar source work off the daemon loop", async () => {
     await nativeSearchSource(db,path.join(tempDir,"managed"),"body-only","x".repeat(512 * 1024)+" Needle");
+    await indexProse();
     const ledgerPath = path.join(tempDir, "ledger.db");
     fs.writeFileSync(ledgerPath, db.serialize());
     const reader = workerLedgerReaderPool(ledgerPath, { size: 2 });
@@ -392,14 +390,17 @@ describe("conversation full-text API parity", () => {
       const dedicated = await settled(router,{ method: "GET", url: "/api/conversations/search?q=Needle" });
       expect(dedicated.status).toBe(200);
       expect(dedicated.body).toMatchObject({
-        results: [{ conversation: { id: "body-only" }, block: { id: sparseConversationBlockId("body-only", 0), content: "" } }],
-        total: 1,
+        results: [{ conversation: { id: "title-only" } }, { conversation: { id: "body-only" }, block: { id: sparseConversationBlockId("body-only", 0), content: "" } }],
+        total: 2,
       });
+      const exact = await settled(router,{ method: "GET", url: "/api/conversations/search?q=Needle&exact=true" });
+      expect(exact.status).toBe(200);
+      expect(exact.body).toMatchObject({ results: [{ conversation: { id: "body-only" } }], total: 1 });
       const sidebar = await settled(router,{ method: "GET", url: "/api/conversations/sidebar?search=Needle&full_text=true" });
       expect(sidebar.status).toBe(200);
-      expect(sidebar.body).toMatchObject({
-        groups: [{ conversations: [{ id: "body-only", search_target: { block: sparseConversationBlockId("body-only", 0) } }] }],
-      });
+      const rows = (sidebar.body as { groups: Array<{ conversations: Array<{ id: string; search_target?: { block: string } }> }> }).groups.flatMap(group => group.conversations);
+      expect(rows.find(row => row.id === "body-only")).toMatchObject({ search_target: { block: sparseConversationBlockId("body-only", 0) } });
+      expect(rows.find(row => row.id === "title-only")).not.toHaveProperty("search_target");
       const title = await settled(router,{ method: "GET", url: "/api/conversations/search?q=Needle&title=true" });
       expect(title.status).toBe(200);
       expect(title.body).toMatchObject({ results: [{ conversation: { id: "title-only" } }], total: 1 });
@@ -414,7 +415,7 @@ describe("conversation full-text API parity", () => {
     }
   });
 
-  it("returns source-verified dedicated-route matches with sparse position anchors", async () => {
+  it("ranks the conversation matching every word first, with a sparse position anchor", async () => {
     const sourcePath = path.join(
       tempDir,
       ".codex/sessions/2026/08/17/rollout-2026-08-17T00-00-00-source-route.jsonl",
@@ -424,6 +425,7 @@ describe("conversation full-text API parity", () => {
       { type: "response_item", timestamp: "2026-08-17T00:00:01Z", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Durable Structural Needle" }] } },
     ]);
     const structural = { id: sparseConversationBlockId("source-route", 0) };
+    await indexProse();
 
     const router = new Router();
     registerConversationRoutes(router, inlineLedgerReader());
@@ -433,13 +435,10 @@ describe("conversation full-text API parity", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(response.body).toMatchObject({
-      results: [{
-        conversation: { id: "source-route" },
-        block: { id: structural.id, conversation_id: "source-route", content: "" },
-        snippet: expect.stringContaining("Durable Structural Needle"),
-      }],
-      total: 1,
+    expect((response.body as { results: unknown[] }).results[0]).toMatchObject({
+      conversation: { id: "source-route" },
+      block: { id: structural.id, conversation_id: "source-route", content: "" },
+      snippet: expect.stringContaining("Durable Structural Needle"),
     });
   });
 

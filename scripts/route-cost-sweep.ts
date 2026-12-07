@@ -33,6 +33,7 @@ import {
   seedProjectedConversationStructureCache,
 } from "./iab-preview.mjs";
 import { getMandibleCacheDir } from "../src/platform-paths.ts";
+import { ledgerProseIndexPrefix, proseIndexFiles } from "../src/conversations/prose-index.ts";
 
 const USAGE = `Usage: bun scripts/route-cost-sweep.ts [options]
 
@@ -1297,7 +1298,9 @@ async function main() {
       projectedDb: dbCopy,
       signal: budget.controller.signal,
     }));
-    await phase("cache_preparation", () => copySqlite(path.join(getMandibleCacheDir(), "conversations", "search-cache.db"), path.join(conversationsDir, "search-cache.db")));
+    await phase("cache_preparation", async () => {
+      for (const file of proseIndexFiles(ledgerProseIndexPrefix(path.resolve(sourceDb)))) await copySqlite(file, path.join(conversationsDir, path.basename(file)));
+    });
     const cacheSnapshot = path.join(root, "seeded-conversations");
     fs.mkdirSync(conversationsDir, { recursive: true });
     if (!opts.representative) await phase("cache_preparation", () => fs.cpSync(conversationsDir, cacheSnapshot, { recursive: true }));

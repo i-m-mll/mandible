@@ -8,7 +8,7 @@ import * as logicalSource from "../src/conversations/logical-source.js";
 import { ConversationSourceReader } from "../src/conversations/source-reader.js";
 import { ConversationSourceStore } from "../src/conversations/source-store.js";
 import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from "../src/conversations/source-types.js";
-import { ConversationSearchCache, SourceBackedConversationSearchSourceAdapter } from "../src/conversations/search-cache.js";
+import { ConversationExactScanner, SourceBackedConversationSearchSourceAdapter } from "../src/conversations/exact-scan.js";
 import { CodexParser } from "../src/parsers/codex.js";
 import { getConversationStructureCache } from "../src/conversations/structure-cache.js";
 import { ClientAuthenticator } from "../src/client-auth/authenticator.js";
@@ -17,11 +17,9 @@ import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 
 let root: string;
 let db: ReturnType<typeof migratedMemoryDb>;
-const caches: ConversationSearchCache[] = [];
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-search-stream-")); db = migratedMemoryDb(); });
 afterEach(() => {
   vi.restoreAllMocks();
-  for (const cache of caches.splice(0)) cache.close();
   db.close();
   fs.rmSync(root, { recursive: true, force: true });
 });
@@ -90,23 +88,21 @@ describe("verified conversation scans", () => {
     expect(visits).toBeLessThan(4 * blocks);
   });
 
-  it("publishes first exact masked matches without caching a partial conversation", async () => {
+  it("publishes first exact masked matches and reports a removed source", async () => {
     const token = `mandible_pat_${"U".repeat(43)}`;
     const source = await fixture([`prefix ${token}`, "Short x", "é.\nNeedle", ...Array.from({ length: 65 }, (_, i) => `tail ${i}`)], true);
-    const cache = new ConversationSearchCache(new SourceBackedConversationSearchSourceAdapter(db), { cachePath: ":memory:" });
-    caches.push(cache);
+    const cache = new ConversationExactScanner(new SourceBackedConversationSearchSourceAdapter(db));
     for (const [needle, position] of [["prefix", 0], ["x", 0], ["é.\nneedle", 2]] as const) {
       const found = await cache.search({ conversationIds: [source.id], needle, limit: 1 });
       expect(found.failures).toEqual([]);
       expect(found.matches).toMatchObject([{ block_id: `cblk:${source.id}:${position}` }]);
       expect(JSON.stringify(found.matches)).not.toContain(token);
-      expect(found.metrics.cold_blocks).toBeLessThan(69);
+      expect(found.metrics.parsed_blocks).toBeLessThan(69);
     }
     const filtered = await cache.search({ conversationIds: [source.id], needle: "prefix", blockType: "user_message", limit: 1 });
     expect(filtered.matches).toEqual([]);
     const masked = await cache.search({ conversationIds: [source.id], needle: token, limit: 1 });
     expect(masked.matches).toEqual([]);
-    await cache.whenIdle();
     fs.unlinkSync(`${source.filePath}.zst`);
     const removed = await cache.search({ conversationIds: [source.id], needle: "prefix", limit: 1 });
     expect(removed.matches).toEqual([]);
@@ -121,28 +117,12 @@ describe("verified conversation scans", () => {
     const source = await fixture(["EscapedAsciiNeedle"]);
     const adapter = new SourceBackedConversationSearchSourceAdapter(db);
     const version = adapter.describe([source.id])[0].sourceVersionId;
-    const cache = new ConversationSearchCache(adapter, { cachePath: ":memory:" });
-    caches.push(cache);
+    const cache = new ConversationExactScanner(adapter);
     const found = await cache.search({ conversationIds: [source.id], needle: "EscapedAsciiNeedle", limit: 1, expectedSourceVersions: { [source.id]: version } });
     expect(found.matches).toHaveLength(1);
     const stale = await cache.search({ conversationIds: [source.id], needle: "EscapedAsciiNeedle", limit: 1, expectedSourceVersions: { [source.id]: "older-version" } });
     expect(stale.matches).toEqual([]);
     expect(stale.failures).toMatchObject([{ conversation_id: source.id, status: "stale" }]);
-  });
-
-  it("keeps verified FTS-negative hits free of body reads while detecting lost sources", async () => {
-    const source = await fixture(["retained content"]);
-    const cache = new ConversationSearchCache(new SourceBackedConversationSearchSourceAdapter(db), { cachePath: ":memory:" });
-    caches.push(cache);
-    await cache.search({ conversationIds: [source.id], needle: "session_meta", limit: 1 });
-    await cache.whenIdle();
-    const bodies = vi.spyOn(cache as unknown as { hotBodies: (...args: unknown[]) => unknown }, "hotBodies");
-    const warm = await cache.search({ conversationIds: [source.id], needle: "absent", limit: 1 });
-    expect(warm).toMatchObject({ matches: [], failures: [], metrics: { hot_conversations: 1, cold_conversations: 0 } });
-    fs.unlinkSync(source.filePath);
-    const missing = await cache.search({ conversationIds: [source.id], needle: "absent", limit: 1 });
-    expect(missing.failures).toMatchObject([{ conversation_id: source.id }]);
-    expect(bodies).not.toHaveBeenCalled();
   });
 
   it("checks facts after final async verification and closes the lease before publishing", async () => {
@@ -223,51 +203,36 @@ describe("verified conversation scans", () => {
     expect(handles[0].fd).toBe(-1);
   });
 
-  it.each(["zero", "partial"])("preserves a published %s prefix, including an old hot negative", async kind => {
+  it.each(["zero", "partial"])("preserves a published %s prefix for a pinned scan", async kind => {
     const tail = nativeMessage("new snapshot only");
     const partial = kind === "partial" ? tail.slice(0, Math.floor(tail.length / 2)) : "";
     const texts = kind === "partial" ? ["original"] : [];
     const source = await fixture(texts, false, kind, partial);
     const version = new ConversationSourceStore(db).resolveConversation(source.id)!.currentVersionId!;
     const pins = { expectedSourceVersions: { [source.id]: version }, expectedBlockCounts: { [source.id]: texts.length }, expectedModels: { [source.id]: null } };
-    const adapter = new SourceBackedConversationSearchSourceAdapter(db);
-    const hot = new ConversationSearchCache(adapter, { cachePath: ":memory:" });
-    caches.push(hot);
-    await hot.search({ conversationIds: [source.id], needle: "session_meta", limit: 1, ...pins });
-    await hot.whenIdle();
     await publishAppend(source, tail.slice(partial.length) + "\n");
-    const oldHot = await hot.search({ conversationIds: [source.id], needle: "new snapshot only", limit: 1, ...pins });
-    expect(oldHot).toMatchObject({ matches: [], failures: [], metrics: { hot_conversations: 1 } });
-    const cold = new ConversationSearchCache(adapter, { cachePath: ":memory:" });
-    caches.push(cold);
-    expect(await cold.search({ conversationIds: [source.id], needle: "new snapshot only", limit: 1, ...pins }))
+    const scanner = new ConversationExactScanner(new SourceBackedConversationSearchSourceAdapter(db));
+    expect(await scanner.search({ conversationIds: [source.id], needle: "new snapshot only", limit: 1, ...pins }))
       .toMatchObject({ matches: [], failures: [] });
-    expect((await cold.search({ conversationIds: [source.id], needle: "new snapshot only", limit: 1 })).matches).toHaveLength(1);
-    expect((await new ConversationSourceReader(db).scanBlocks(source.id, () => {}, {
-      expectedSourceVersionId: version, expectedBlockCount: texts.length, expectedModel: null,
-    }))).toMatchObject({ status: "source", sourceVersionId: version, value: { count: texts.length, complete: true } });
+    expect((await scanner.search({ conversationIds: [source.id], needle: "new snapshot only", limit: 1 })).matches).toHaveLength(1);
   });
 
   it.each(["rewrite", "replacement"])("rejects a published %s while preserving an old source version", async mutation => {
     const source = await fixture(["original"]);
     const version = new ConversationSourceStore(db).resolveConversation(source.id)!.currentVersionId!;
-    const cache = new ConversationSearchCache(new SourceBackedConversationSearchSourceAdapter(db), { cachePath: ":memory:" });
-    caches.push(cache);
+    const cache = new ConversationExactScanner(new SourceBackedConversationSearchSourceAdapter(db));
     const pins = { expectedSourceVersions: { [source.id]: version }, expectedBlockCounts: { [source.id]: 1 }, expectedModels: { [source.id]: null } };
-    await cache.search({ conversationIds: [source.id], needle: "session_meta", limit: 1, ...pins });
-    await cache.whenIdle();
     if (mutation === "rewrite") fs.writeFileSync(source.filePath, source.bytes.toString().replace("original", "modified"));
     else { fs.renameSync(source.filePath, `${source.filePath}.old`); fs.writeFileSync(source.filePath, source.bytes); }
     await publishAppend(source, nativeMessage("new snapshot only") + "\n");
-    const result = await cache.search({ conversationIds: [source.id], needle: "absent", limit: 1, ...pins });
+    const result = await cache.search({ conversationIds: [source.id], needle: "new snapshot only", limit: 1, ...pins });
     expect(result.matches).toEqual([]);
     expect(result.failures).toMatchObject([{ conversation_id: source.id, status: "stale" }]);
   });
 
   it("bounds source concurrency across searches and cancels queued scans without waiting for occupied leases", async () => {
     for (const id of ["one", "two", "queued"]) await fixture(["needle"], false, id);
-    const cache = new ConversationSearchCache(new SourceBackedConversationSearchSourceAdapter(db), { cachePath: ":memory:", maxConcurrentColdParses: 2 });
-    caches.push(cache);
+    const cache = new ConversationExactScanner(new SourceBackedConversationSearchSourceAdapter(db), 2);
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     let ready!: () => void;
