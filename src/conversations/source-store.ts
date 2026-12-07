@@ -457,8 +457,11 @@ export class ConversationSourceStore {
     } finally { await prepared.dispose(); }
   }
 
-  /** Prepare source proof and disposable navigation without acquiring the ledger writer. */
-  async prepareConversation(input: RecordConversationSourceInput): Promise<{
+  /**
+   * Prepare source proof and disposable navigation without acquiring the ledger writer.
+   * `cooperate` runs between steps, where no transaction is open and nothing is published.
+   */
+  async prepareConversation(input: RecordConversationSourceInput, cooperate?: () => Promise<void>): Promise<{
     versionId: string;
     publish(): void;
     dispose(): Promise<void>;
@@ -490,6 +493,7 @@ export class ConversationSourceStore {
       && input.expectedContentHash !== snapshot.contentHash) {
       throw new ConversationSourceChangedError("conversation source changed after parser snapshot");
     }
+    await cooperate?.();
     const existingVersion = this.db.prepare(`
       SELECT id
         FROM conversation_source_versions
@@ -563,18 +567,22 @@ export class ConversationSourceStore {
           toolEvidence: metadata.display_tool_origin || metadata.display_tool_execution || metadata.display_tool_frame ? {display_tool_origin:metadata.display_tool_origin,display_tool_execution:metadata.display_tool_execution,display_tool_frame:metadata.display_tool_frame} as import("../parsers/types.js").BlockMetadata : undefined,
         };
       });
-      const priorCount = priorId ? cache.blockCount(input.conversationId, priorId, input) : 0;
+      await cooperate?.();
       const displayParents = new Map(rows.map(row => [row.position, row.parentPosition]));
+      const display = indexDisplayFragments(input.blocks, input.conversationId,
+        position => displayParents.get(position) ?? null);
+      await cooperate?.();
+      const priorCount = priorId ? cache.blockCount(input.conversationId, priorId, input) : 0;
       if (priorId && priorCount === null) throw new ConversationSourceChangedError("append structure generation is missing");
       cache.replaceRows({
         conversation_id: input.conversationId, source_version_id: versionId,
         parser_format: input.parserFormat, parser_version: input.parserVersion,
         normalization_version: input.normalizationVersion, redaction_epoch: input.redactionEpoch,
         block_count: input.blockCount ?? (priorCount ?? 0) + rows.length,
-      }, rows, tools, priorId, indexDisplayFragments(input.blocks, input.conversationId,
-        position => displayParents.get(position) ?? null));
+      }, rows, tools, priorId, display);
       cache.prune(input.conversationId, existingSource?.current_version_id ?? null);
     }
+    await cooperate?.();
     let proof: LogicalSourceHandle | undefined;
     let publicationIdentity = snapshot.filesystemIdentity;
     {
