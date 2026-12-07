@@ -251,8 +251,10 @@ file_rpc_warn_truncated_blocks() {
 
 # The body is a subshell, so its variables are already private. They must not be
 # `local`: `exit` from the signal traps pops function scope before the EXIT trap runs.
+# With report_progress=1 it reports progress on stderr at most once a second.
 conversation_search_read() (
-  request="$1" search_id="" observer_token="" previous_progress="" unchanged=0
+  request="$1" report_progress="${2:-0}" search_id="" observer_token="" previous_progress="" unchanged=0
+  resubmitted=0 reported="" reported_at=-1
   output_file=$(api_temp_file)
   release_search() {
     if [[ -n "$observer_token" ]]; then
@@ -273,6 +275,13 @@ conversation_search_read() (
       api_report_terminal_response GET "$request" "$status" "$output_file"
       return 22
     fi
+    reason=$(printf '%s\n' "$response" | jq -r '.reason // ""')
+    if [[ "$state" == expired && ( "$reason" == snapshot_expired || "$reason" == worker_restarted ) ]] && (( ! resubmitted )); then
+      resubmitted=1 search_id="" observer_token="" previous_progress="" unchanged=0
+      printf 'Search resubmitted (%s).\n' "$reason" >&2
+      current_request="$request"
+      continue
+    fi
     if [[ "$state" != pending ]]; then
       printf '%s\n' "$response"
       return 0
@@ -280,10 +289,18 @@ conversation_search_read() (
     search_id=$(printf '%s\n' "$response" | jq -er '.search_id') || return 1
     observer_token=$(printf '%s\n' "$response" | jq -er '.observer_token') || return 1
     progress=$(printf '%s\n' "$response" | jq -c '[.phase,.progress]')
+    if (( report_progress )) && [[ "$progress" != "$reported" ]] && (( SECONDS > reported_at )); then
+      printf '%s\n' "$response" | jq -r --argjson elapsed "$SECONDS" '.progress as $p | {
+          queued: "Search queued",
+          preparing: "Search preparing: \($p.prepared) of \($p.eligible) conversations checked",
+          scanning: "Search scanning: \($p.scanned) of \($p.eligible) conversations read, \($p.matched) matched"
+        }[.phase] + " (\($elapsed) s)"' >&2
+      reported="$progress" reported_at=$SECONDS
+    fi
     if [[ "$progress" == "$previous_progress" ]]; then unchanged=$((unchanged + 1)); else unchanged=0; fi
     previous_progress="$progress"
     retry_ms=$(printf '%s\n' "$response" | jq -r '.retry_after_ms')
-    delay=$(awk -v retry="$retry_ms" -v repeats="$unchanged" 'BEGIN { backoff = repeats > 5 ? 5000 : 250 * (2 ^ repeats); if (backoff > 5000) backoff = 5000; if (retry < 250) retry = 250; print (retry > backoff ? retry : backoff) / 1000 }')
+    delay=$(awk -v retry="$retry_ms" -v repeats="$unchanged" -v cap="$(( report_progress ? 1000 : 5000 ))" 'BEGIN { backoff = repeats > 5 ? cap : 250 * (2 ^ repeats); if (backoff > cap) backoff = cap; if (retry < 250) retry = 250; print (retry > backoff ? retry : backoff) / 1000 }')
     sleep "$delay"
     current_request="${request}&search_id=$(urlencode "$search_id")&observer_token=$(urlencode "$observer_token")"
   done
@@ -314,15 +331,17 @@ conversation_search_coverage_warning() {
       repair_failed: "transcript could not be indexed",
       repair_unavailable: "transcript could not be indexed"
     } as $text
-    | select(.coverage.complete == false and .coverage.stopped == null)
-    | "Searched \(.coverage.scanned) of \(.coverage.eligible) conversations. Not searched:",
+    | select(.coverage.complete == false and .coverage.stopped != "match_limit")
+    | if .coverage.stopped == "deadline"
+      then "Stopped at the deadline: searched \(.coverage.scanned) of \(.coverage.eligible) conversations."
+      else "Searched \(.coverage.scanned) of \(.coverage.eligible) conversations. Not searched:" end,
       (.coverage.unread | to_entries[] | "  \(.value.count) \($text[.key] // "transcript not indexed yet") (\(.key)), e.g. \(.value.examples | join(", "))")'
 }
 
 conversation_search() {
-  local query="" provider="all" role="" since="" limit=20 title=0 json=0 source request response
+  local query="" provider="all" role="" since="" limit=20 title=0 exact=0 json=0 source request response
   local binding
-  binding=$(mandible_bind_arguments "conversations.search" '{"query":{"position":0},"provider":{"option":"provider"},"role":{"option":"role"},"since":{"option":"since"},"limit":{"option":"limit"},"title":{"option":"title","constant":"1"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "conversations.search" '{"query":{"position":0},"provider":{"option":"provider"},"role":{"option":"role"},"since":{"option":"since"},"limit":{"option":"limit"},"title":{"option":"title","constant":"1"},"exact":{"option":"exact","constant":"1"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
   eval "$binding"
   source=$(conversation_source "$provider")
   request="/api/conversations/search?q=$(urlencode "$query")&limit=$(urlencode "$limit")"
@@ -330,7 +349,8 @@ conversation_search() {
   if [[ -n "$role" ]]; then request="${request}&role=$(urlencode "$role")"; fi
   if [[ -n "$since" ]]; then request="${request}&since=$(urlencode "$since")"; fi
   if (( title )); then request="${request}&title=true"; fi
-  response=$(conversation_search_read "$request") || return $?
+  if (( exact )); then request="${request}&exact=true"; fi
+  response=$(conversation_search_read "$request" "$exact") || return $?
   local state
   state=$(printf '%s\n' "$response" | jq -r '.state // "complete"')
   if [[ "$state" != complete ]]; then

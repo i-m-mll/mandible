@@ -15,11 +15,11 @@ export interface FullTextSearchUnread {
   examples: string[];
 }
 
-/** complete is true only when every eligible conversation was read; unread names those that could not be, stopped those not needed. */
+/** complete is true only when every eligible conversation was read; unread names those that could not be, stopped why the rest were not read. */
 export interface FullTextSearchCoverage extends FullTextSearchProgress {
   failed: number;
   unread: Partial<Record<FullTextSearchUnreadReason, FullTextSearchUnread>>;
-  stopped?: "match_limit";
+  stopped?: "match_limit" | "deadline";
   complete: boolean;
 }
 
@@ -62,3 +62,4 @@ export type FullTextSearchResponse<Result> =
 
 export const FULL_TEXT_SEARCH_RETRY_MS = 250;
 export const FULL_TEXT_SEARCH_OBSERVER_LEASE_MS = 30_000;
+export const EXACT_SEARCH_DEADLINE_MS = 20_000;
