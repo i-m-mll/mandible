@@ -57,7 +57,8 @@ export async function buildByAppends(db: Db, conversationId: string, source: Spl
   }
   const cache = getConversationStructureCache(db);
   const n = published.length;
-  const reader = new ConversationSourceReader(db);
+  // Unmasked: credential masking at the read boundary is not what the split property compares.
+  const reader = new ConversationSourceReader(db, { maskCredentials: false });
   const read = n ? await reader.readRange(conversationId, 0, n - 1) : null;
   if (read && read.status !== 'source') throw new Error(read.reason);
   const facts = n ? { page: cache.readPage(conversationId, version, { offset: 0, limit: n, epochs }), presentation: cache.readPresentationIndex(conversationId, version, epochs),

@@ -7,6 +7,10 @@ import { buildByAppends, expectedHydration, splitFacts } from './helpers/append-
 import { setDb } from '../src/db';
 import { ClaudeParser } from '../src/parsers/claude';
 import { CodexParser } from '../src/parsers/codex';
+import { API_TOKEN_PREFIX } from '../src/client-auth/tokens';
+
+/** A token-shaped string that reads mask but parsing does not; derivation must see what a one-pass parse sees. */
+const UNVERIFIED_TOKEN = `${API_TOKEN_PREFIX}${'T'.repeat(43)}`;
 
 const CLAUDE_SESSION = '11111111-1111-4111-8111-111111111111';
 const claude = (row: Record<string, unknown>) => ({ sessionId: CLAUDE_SESSION, timestamp: '2026-05-16T00:00:00.000Z', cwd: '/tmp/project', ...row });
@@ -75,6 +79,11 @@ const CODEX_ROWS = [
   yielded('continuation', 'function_call_output', 61),
   { type: 'response_item', payload: { type: 'function_call', call_id: 'terminal', name: 'wait', arguments: '{"cell_id":"106"}' } },
   output('terminal', 'Script completed\nWall time 12.3 seconds\nOutput:\nslept'),
+  codexMessage('assistant', 'Checking the environment.', 't2'),
+  { type: 'response_item', payload: { type: 'custom_tool_call', status: 'completed', call_id: 'env', name: 'exec', input: 'const r = await tools.exec_command({cmd:"env"}); text(r);', ...turn('t2') } },
+  { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'env', ...turn('t2'),
+    output: [{ type: 'input_text', text: 'Script completed\nWall time 0.1 seconds\nOutput:\n' }, { type: 'input_text', text: `MANDIBLE_TOKEN=${UNVERIFIED_TOKEN}` }] } },
+  codexMessage('assistant', 'Found it.', 't2'),
 ].map((row, index) => ({ timestamp: `2026-07-02T00:00:${String(index).padStart(2, '0')}.000Z`, ...row }));
 
 type Fixture = { provider: 'claude_code' | 'codex'; rows: readonly unknown[]; file: (root: string) => string; parser: () => ClaudeParser | CodexParser; session: string };

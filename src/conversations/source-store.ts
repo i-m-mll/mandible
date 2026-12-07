@@ -475,7 +475,8 @@ export class ConversationSourceStore {
     Promise<Array<Omit<ConversationBlock, "id" | "conversation_id"> & { parentPosition: number | null }>> {
     if (from >= to) return [];
     const { ConversationSourceReader } = await import("./source-reader.js");
-    const read = await new ConversationSourceReader(this.db).readRange(conversationId, from, to - 1);
+    // Unmasked: derivation must see the bytes a one-pass parse sees; masking belongs to the read boundary.
+    const read = await new ConversationSourceReader(this.db, { maskCredentials: false }).readRange(conversationId, from, to - 1);
     if (read.status !== "source") throw new ConversationSourceChangedError(`resumed display blocks are unreadable: ${read.reason}`);
     return read.value.map(block => {
       if (block.timestamp === null) throw new Error(`resumed block ${block.position} has no timestamp`);
