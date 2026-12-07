@@ -1,4 +1,4 @@
-import { exactAgentRef } from "../ambient-provider-identity.js";
+import { exactAgentRef, parseExactAgentRef } from "../ambient-provider-identity.js";
 import type { SessionOverview, SessionOverviewApproval, SessionOverviewIssue } from "../contracts.js";
 import type { Db } from "../db.js";
 import { resolveSessionRef, shortRefs } from "../entity-refs.js";
@@ -16,6 +16,29 @@ import {
 import { WORK_UNIT_HOLDERS_SQL } from "../work-unit-holders.js";
 import { OVERVIEW_PROVIDERS, overviewItems, type OverviewSession } from "./items.js";
 
+/**
+ * The family's ids and the prefixes of its Claude sessions' exact refs. A Claude subagent's ref extends its session's
+ * prefix, so the family holds what any of its subagents holds, including one whose transcript is not yet indexed.
+ */
+type Family = { ids: readonly string[]; prefixes: readonly string[] };
+
+function overviewFamily(ids: readonly string[]): Family {
+  const prefixes = ids.flatMap((id) => {
+    const identity = parseExactAgentRef(id);
+    return identity?.provider === "claude" && identity.agent_id === identity.session_id ? [id.slice(0, id.lastIndexOf(":") + 1)] : [];
+  });
+  return { ids, prefixes };
+}
+
+/** SQL true when `column` is a key the family holds under; binds ?1 to the family's ids and ?2 to its prefixes. */
+const heldByFamily = (column: string) => `(${column} IN (SELECT value FROM json_each(?1))
+  OR EXISTS (SELECT 1 FROM json_each(?2) prefix WHERE substr(${column}, 1, length(prefix.value)) = prefix.value))`;
+
+const familyHolds = (family: Family, key: string) =>
+  family.ids.includes(key) || family.prefixes.some((prefix) => key.startsWith(prefix));
+
+const familyParams = (family: Family) => [JSON.stringify(family.ids), JSON.stringify(family.prefixes)];
+
 type OverviewIssueRow = Omit<SessionOverviewIssue, "work_units" | "claimed" | "children"> & {
   work_units: string;
   active: number;
@@ -26,7 +49,7 @@ type OverviewIssueRow = Omit<SessionOverviewIssue, "work_units" | "claimed" | "c
  * nested: issues with an open or committed work unit first, then by last
  * activity, newest first.
  */
-function sessionOverviewIssues(db: Db, family: readonly string[]): SessionOverviewIssue[] {
+function sessionOverviewIssues(db: Db, family: Family): SessionOverviewIssue[] {
   const rows = db.prepare(`
     WITH units AS (
       SELECT ledger_issue_id AS issue_id,
@@ -37,7 +60,7 @@ function sessionOverviewIssues(db: Db, family: readonly string[]): SessionOvervi
              MIN(created_at) AS created_at
         FROM work_units
        WHERE ledger_issue_id IS NOT NULL
-         AND id IN (SELECT work_unit_id FROM (${WORK_UNIT_HOLDERS_SQL}) WHERE session_key IN (SELECT value FROM json_each(?1)))
+         AND id IN (SELECT work_unit_id FROM (${WORK_UNIT_HOLDERS_SQL}) WHERE ${heldByFamily("session_key")})
        GROUP BY ledger_issue_id
     )
     SELECT i.id AS issue_id, i.short_id, i.title, i.kind, i.status, i.resolution,
@@ -45,7 +68,7 @@ function sessionOverviewIssues(db: Db, family: readonly string[]): SessionOvervi
       FROM units u
       JOIN ledger_issues i ON i.id = u.issue_id AND i.deleted_at IS NULL
      ORDER BY u.active DESC, u.active_at DESC, i.short_id ASC
-  `).all(JSON.stringify(family)) as OverviewIssueRow[];
+  `).all(...familyParams(family)) as OverviewIssueRow[];
   const progress = issueProgressByIssue(db, rows.map((row) => row.issue_id));
   return rows.map(({ active: _active, ...row }) => ({
     ...row,
@@ -55,7 +78,7 @@ function sessionOverviewIssues(db: Db, family: readonly string[]): SessionOvervi
 }
 
 /** Requests awaiting the user's approval whose responsible agent is one of `family`, oldest first. */
-function sessionOverviewApprovals(db: Db, family: readonly string[]): SessionOverviewApproval[] {
+function sessionOverviewApprovals(db: Db, family: Family): SessionOverviewApproval[] {
   const rows = db.prepare(`
     SELECT * FROM (
       SELECT r.id AS request_id, r.type, r.title, r.created_at,
@@ -65,9 +88,9 @@ function sessionOverviewApprovals(db: Db, family: readonly string[]): SessionOve
         LEFT JOIN work_units w ON w.id = r.custody_work_unit_id
         LEFT JOIN request_responsibility rr ON rr.request_id = r.id
        WHERE r.status = 'pending' AND COALESCE(r.approval_required, 1) = 1
-    ) WHERE holder IN (SELECT value FROM json_each(?))
+    ) WHERE ${heldByFamily("holder")}
      ORDER BY created_at, request_id
-  `).all(JSON.stringify(family)) as Array<Omit<SessionOverviewApproval, "short_id" | "responsibility_session_id"> & { holder: string }>;
+  `).all(...familyParams(family)) as Array<Omit<SessionOverviewApproval, "short_id" | "responsibility_session_id"> & { holder: string }>;
   const shorts = shortRefs(db, "request", rows.map((row) => ({ id: row.request_id })));
   return rows.map(({ holder, ...row }, index) => ({ ...row, short_id: shorts[index], responsibility_session_id: holder }));
 }
@@ -90,8 +113,7 @@ export function sessionOverviewUrl(db: Db, publicOrigin: string, resolution: Ses
 export function sessionOverview(db: Db, resolution: SessionAliasResolution, publicOrigin: string): SessionOverview {
   const session = summarizeResolvedSession(db, resolution);
   const children = sessionDescendants(db, session.id);
-  const family = sessionFamilyAliasIds(resolution, children.items);
-  const familyRefs = new Set(family);
+  const family = overviewFamily(sessionFamilyAliasIds(resolution, children.items));
   const itemSession = overviewSessionOfResolution(resolution);
 
   return {
@@ -103,7 +125,7 @@ export function sessionOverview(db: Db, resolution: SessionAliasResolution, publ
     approvals: sessionOverviewApprovals(db, family),
     reminders: armedRemindersCreatedBy(db, (origin) => {
       const ref = exactAgentRef(origin);
-      return ref !== null && familyRefs.has(ref);
+      return ref !== null && familyHolds(family, ref);
     }),
     children: {
       items: children.items,

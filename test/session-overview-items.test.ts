@@ -20,7 +20,7 @@ import { registerNoticeRoutes } from "../src/routes/notices.js";
 import { Router } from "../src/server.js";
 import { SseManager, setSseManager } from "../src/sse.js";
 import { createUser } from "../src/users/store.js";
-import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
+import { insertRawLedgerIssue, insertRawLedgerProject, migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 
 const ORIGIN = "https://preview-test.mandible.localhost:19421";
 const SESSION = "4be0c2a1-6b44-4a43-9d2e-0d6f1c9a7e21";
@@ -190,6 +190,28 @@ describe("overview derived rows", () => {
     const overview = (await call("GET", "/api/overview", main)).body;
     expect(overview.approvals.map((row: any) => [row.request_id, row.responsibility_session_id])).toEqual([["req-sub", ref(subagent)]]);
     expect(overview.reminders.map((reminder: any) => reminder.revision.payload.message)).toEqual(["check the run"]);
+  });
+});
+
+describe("overview rows held by a subagent not yet indexed", () => {
+  it("counts a pending request and an issue held by any subagent of the session, and none of another session's", async () => {
+    const unseen = ref({ provider: "claude", agent_id: "a9f8e7d6c5b4a3f2e", session_id: SESSION });
+    const stranger = ref({ provider: "claude", agent_id: "a9f8e7d6c5b4a3f2e", session_id: OTHER_SESSION });
+    for (const [id, holder] of [["req-unseen", unseen], ["req-stranger", stranger]]) {
+      db.prepare(`INSERT INTO requests (id, command, title, status, created_at, updated_at, expires_at, type, approval_required)
+        VALUES (?, 'true', ?, 'pending', 1, 1, 9999999999999, 'merge', 1)`).run(id, `title ${id}`);
+      db.prepare("INSERT INTO request_responsibility (request_id, responsibility_session_id) VALUES (?, ?)").run(id, holder);
+    }
+    const project = insertRawLedgerProject(db, { name: "overview-project" });
+    for (const [issue, holder] of [["aaaaaaa1", unseen], ["bbbbbbb1", stranger]]) {
+      insertRawLedgerIssue(db, { id: issue, projectId: project });
+      db.prepare(`INSERT INTO work_units (id, issue_id, ledger_issue_id, repo_id, branch, kind, state, responsibility_session_id, created_at)
+        VALUES (?, ?, ?, 'overview-project', ?, 'feature', 'open', ?, 1)`).run(`wu-${issue}`, issue.slice(0, 7), issue, `feature/${issue}`, holder);
+    }
+
+    const overview = (await call("GET", `/api/sessions/${SESSION}/overview`, null)).body;
+    expect(overview.approvals.map((row: any) => row.request_id)).toEqual(["req-unseen"]);
+    expect(overview.issues.items.map((issue: any) => issue.issue_id)).toEqual(["aaaaaaa1"]);
   });
 });
 
