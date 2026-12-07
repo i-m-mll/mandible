@@ -429,7 +429,6 @@ export function registerRequestRoutes(
       execution_attempts: listRequestExecutionAttempts(db, request.id),
       outcome_report: outcomeReport(request.id),
       return_cause: latestRequestReturnCause(db, request.id),
-      briefing_groups: requestBriefingGroups(db, request),
       // Issue e4c137d — the exact Git message bytes the digest binds, composed on read.
       merge_message: request.type === "merge" && request.commit_message_digest ? composeMergeMessage(request) : null,
       ...detailTags(db, "request", request.id),
@@ -591,6 +590,12 @@ export function registerRequestRoutes(
       res.json({ request_id: request.id, status: request.status, submission_id });
     } catch (error) { handleQueueError(error, res); }
   }, { authenticated: true }), { operation: { id: "post:/api/requests/:id/return", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write"] : ["request:protected"], requestSchema: null, reportingCategory: "request" }, fileRpc: "deny" });
+
+  app.get("/api/requests/:id/briefing-groups", async (req, res) => {
+    const request = await requestQueue.getRequest(req.params.id);
+    if (!request) { res.status(404).json({ error: "Request not found." }); return; }
+    res.json({ briefing_groups: requestBriefingGroups(db, request) });
+  }, { operation: { id: "get:/api/requests/:id/briefing-groups", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:read"] : ["request:protected"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   app.get("/api/requests/:id/actions", (req, res) => {
     try {

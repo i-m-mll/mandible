@@ -21,6 +21,7 @@ const request = (fields: Partial<MandibleRequest>): MandibleRequest => ({
 });
 const reviewFixtures = [
   { name: 'request actions', method: 'GET' as const, path: `/api/requests/${id}/actions`, respond: () => jsonFixture([]) },
+  { name: 'request briefing groups', method: 'GET' as const, path: `/api/requests/${id}/briefing-groups`, respond: () => jsonFixture({ briefing_groups: [] }) },
   { name: 'request review', method: 'GET' as const, path: `/api/requests/${id}/review`, respond: () => jsonFixture({
     round: { id: 'round', owner: { kind: 'request_revision', request_id: id }, bindings: [] },
     versions: [], annotations: [], drafts: [], editable_files: [],

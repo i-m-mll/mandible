@@ -100,7 +100,7 @@ it('reviews changed Git text beside its reasons and uses the same draft in file 
       {files ? <ChangeList files={changeReport.files} scope="narrative-fixture" ariaLabel="File order changes" expandFirst
         loadFile={(_file, index, signal) => getRequestDiffFile(request.id, index, signal)}
         renderTextFile={(_file, pair, index, view) => <RequestReviewTextFile review={review} pair={pair} index={index} view={view} />} /> :
-        <RequestReviewNarrative id={request.id} review={review} onFile={() => setFiles(true)} />}
+        <RequestReviewNarrative id={request.id} review={review} briefingGroups={[]} onFile={() => setFiles(true)} />}
     </>;
   }
   try {

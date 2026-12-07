@@ -1,4 +1,4 @@
-import type { BriefingGroupProposalChanges, BriefingGroupRequestProposal, BriefingMemberSource } from "../../src/contracts";
+import type { BriefingGroupProposalChanges, BriefingGroupRequestProposal, BriefingMemberSource, RequestBriefingGroup } from "../../src/contracts";
 import type { StandingNoteMutation } from '../../src/feedback/standing-notes';
 import type { ReviewRange, StandingNote, StandingNotePresentation } from '../../src/feedback/review-types';
 import type { RequestReview } from '../../src/feedback/request-review';
@@ -1016,6 +1016,11 @@ export async function changeRequestResponsibility(requestId: string, action: 'as
     : `/api/requests/${encodeURIComponent(requestId)}/responsibility/${action}`;
   const response = await apiPost(url, { ...body, ...(workUnitId && action === 'release' ? { id: workUnitId } : {}) });
   if (!response.ok) throw new Error((await response.json()).error ?? 'Responsibility changed; refresh and retry.');
+}
+
+export async function getRequestBriefingGroups(requestId: string, signal?: AbortSignal): Promise<RequestBriefingGroup[]> {
+  const response = await apiGet(`/api/requests/${encodeURIComponent(requestId)}/briefing-groups`, { signal });
+  return (await response.json() as { briefing_groups: RequestBriefingGroup[] }).briefing_groups;
 }
 
 export async function getRequestActions(requestId: string): Promise<RequestAction[]> {
