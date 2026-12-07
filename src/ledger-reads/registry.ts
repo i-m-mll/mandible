@@ -35,7 +35,7 @@ export const ledgerReads = {
   diagnostics_delay: diagnosticsDelay,
 };
 
-/** Async source reads own their cache connection on one dedicated worker. */
+/** Async source reads run on one dedicated worker; their full-text scans, which own the search cache connection, run on another. */
 export const conversationReads = {
   conversation_list: conversationList,
   conversation_sidebar: conversationSidebar,

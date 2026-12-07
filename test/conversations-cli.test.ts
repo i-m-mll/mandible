@@ -144,6 +144,31 @@ describe("conversations CLI", () => {
     expect(result.stderr).not.toContain('Searched');
   });
 
+  it('reports exact-scan progress, resubmits once after a worker restart, and says the deadline stopped it', async () => {
+    let submissions = 0;
+    const { env, responder } = spool((request) => {
+      const url = new URL(String(request.path), 'http://fixture');
+      if (url.searchParams.has('cancel')) return { status: 200, body: {} };
+      if (url.searchParams.has('search_id')) return { status: 409, body: {
+        state: 'expired', search_id: 'search-1', reason: 'worker_restarted',
+        coverage: { eligible: 3, prepared: 3, scanned: 1, matched: 0, failed: 0, unread: {}, complete: false } } };
+      if (++submissions === 1) return { status: 202, body: {
+        state: 'pending', search_id: 'search-1', observer_token: 'observer-1', phase: 'scanning',
+        progress: { eligible: 3, prepared: 3, scanned: 1, matched: 0 }, retry_after_ms: 250 } };
+      return { status: 200, body: { state: 'complete', search_id: 'search-2', snapshot_id: 'search-2', total: 1, limit: 20,
+        results: [{ conversation: { id: 'c1', source: 'codex', started_at: '2026-11-01T00:00:00Z', title: 'Kept' }, block: { role: 'assistant' }, snippet: 'the needle' }],
+        coverage: { eligible: 3, prepared: 3, scanned: 2, matched: 1, failed: 0, unread: {}, stopped: 'deadline', complete: false } } };
+    });
+    const result = await runCli(['conversations', 'search', 'needle', '--exact'], { env });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('the needle');
+    expect(result.stderr).toContain('1 of 3 conversations read');
+    expect(result.stderr).toContain('worker_restarted');
+    expect(result.stderr).toContain('searched 2 of 3 conversations');
+    expect(submissions).toBe(2);
+    expect(responder.requests.every(request => String(request.path).includes('exact=true'))).toBe(true);
+  });
+
   it("lists through the daemon with provider, tag, and limit filters", async () => {
     const db = migratedMemoryDb();
     const insert = db.prepare(`
