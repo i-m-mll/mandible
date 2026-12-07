@@ -322,13 +322,7 @@ describe('Briefing document panel', () => {
     fireEvent.input(composer, { target: { value: 'Revised note.' } });
     fireEvent.keyDown(composer, { key: 'Enter' });
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0].annotations).toEqual([
-      { operation: 'retract', annotation_event_id: 'annotation-1' },
-      {
-        operation: 'set', kind: 'comment', start_offset: bodyStart, end_offset: bodyEnd,
-        quote: 'Plan', body: 'Revised note.', replacement_text: null,
-      },
-    ]);
+    expect(posts[0].annotations).toEqual([{ operation: 'edit', annotation_event_id: 'annotation-1', body: 'Revised note.' }]);
     await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Add a comment…' })).toBeNull());
     fireEvent.click((await screen.findAllByRole('button', { name: 'Delete', exact: true }))[0]);
     await waitFor(() => expect(posts).toHaveLength(2));

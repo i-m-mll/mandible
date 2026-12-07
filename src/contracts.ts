@@ -956,6 +956,7 @@ export const OVERVIEW_ITEM_ANNOTATION_REQUEST = z.object({
   round_id: z.string().min(1),
   mutation: z.union([
     z.object({ operation: z.literal("retract"), annotation_event_id: z.string().min(1) }).strict(),
+    z.object({ operation: z.literal("edit"), annotation_event_id: z.string().min(1), body: z.string().trim().min(1) }).strict(),
     z.object({ operation: z.literal("set"), kind: z.literal("comment"), ...REVIEW_RANGE, body: z.string().trim().min(1) }).strict(),
     z.object({ operation: z.literal("set"), kind: z.literal("suggest_replacement"), ...REVIEW_RANGE,
       body: z.string().trim().min(1).nullable(), replacement_text: z.string() }).strict(),

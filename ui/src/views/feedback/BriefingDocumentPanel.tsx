@@ -236,11 +236,8 @@ export function BriefingDocumentPanel({
       await mutate([{ operation: 'retract', annotation_event_id: annotation.annotation_event_id }]);
     } : undefined,
     onEdit: draftAnnotation && canInteract && !dirty && annotation.annotation_kind === 'comment' ? async body => {
-      await mutate([
-        { operation: 'retract', annotation_event_id: annotation.annotation_event_id },
-        { operation: 'set', annotation_kind: 'comment', start_offset: annotation.start_offset,
-          end_offset: annotation.end_offset, quote: annotation.quote, body },
-      ]);
+      const result = await mutate([{ operation: 'edit', annotation_event_id: annotation.annotation_event_id, body }]);
+      if (result?.annotation_event_ids[0]) comments.select(result.annotation_event_ids[0]);
     } : undefined,
   });
   const workingReplacements = useMemo(() => {

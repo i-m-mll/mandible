@@ -838,10 +838,13 @@ export async function getSessionOverview(
 
 const overviewPath = (sessionRef: string) => `/api/sessions/${encodeURIComponent(sessionRef)}/overview`;
 
-/** The user's comment on, or withdrawal of a comment from, a version of an overview item. */
+/** The user's comment on a version of an overview item, or its edit or withdrawal; the result is the new event's id. */
 export async function annotateOverviewItem(sessionRef: string, ordinal: number,
-  body: OverviewItemAnnotationRequest): Promise<void> {
-  await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/annotations`, body);
+  body: OverviewItemAnnotationRequest): Promise<string> {
+  const response = await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/annotations`, body);
+  const root = await parseMaybeJson(response) as { event_id?: unknown } | null;
+  if (typeof root?.event_id !== 'string') throw new Error('The annotation response is invalid.');
+  return root.event_id;
 }
 
 /** The user's answer to, or retraction from, a field of an overview item's current version. */
@@ -3544,7 +3547,8 @@ export type BriefingAnnotationOperation =
     replacement_text: string;
     body?: string;
   }
-  | { operation: 'retract'; annotation_event_id: string };
+  | { operation: 'retract'; annotation_event_id: string }
+  | { operation: 'edit'; annotation_event_id: string; body: string };
 
 const BRIEFING_ROUND_STATES = new Set(['open', 'submitted']);
 const BRIEFING_RESPONSE_TYPES = new Set<BriefingResponseType>([
@@ -4753,7 +4757,7 @@ export async function postBriefingAnnotations(
   annotations: readonly BriefingAnnotationOperation[],
 ): Promise<{ annotation_event_ids: string[] }> {
   const response = await apiPost(`/api/briefings/${encodeURIComponent(briefingId)}/rounds/${encodeURIComponent(roundId)}/annotations`, {
-    annotations: annotations.map((annotation) => annotation.operation === 'retract'
+    annotations: annotations.map((annotation) => annotation.operation !== 'set'
       ? annotation
       : {
         operation: 'set',

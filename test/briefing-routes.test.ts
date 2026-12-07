@@ -914,6 +914,12 @@ describe("plural Briefing routes", () => {
         quote: "Daily", body: "Final IAB acceptance annotation.", replacement_text: null }] },
     });
     expect(annotation).toMatchObject({ status: 200, body: { annotation_event_ids: [expect.any(String)] } });
+    const edited = await preview.invoke({
+      method: "POST", url: `/api/briefings/${ids.briefing_id}/rounds/${ids.round_id}/annotations`, credential: "operator",
+      body: { annotations: [{ operation: "edit", annotation_event_id: (annotation.body as any).annotation_event_ids[0], body: "Revised." }] },
+    });
+    expect(edited).toMatchObject({ status: 200, body: { annotations: [{ start_offset: 2, end_offset: 7, quote: "Daily", body: "Revised." }] } });
+    expect((edited.body as any).annotations).toHaveLength(1);
   });
 
   it("lets active agents read as the operator on every credential, while responses stay human", async () => {

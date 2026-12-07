@@ -1499,9 +1499,13 @@ export function applyBriefingAnnotations(
       if (annotation.operation === "retract") {
         only(annotation, ["operation", "annotation_event_id"], `annotations[${index}]`);
         mutation = { operation: "retract", annotation_event_id: text(annotation.annotation_event_id, "annotation.annotation_event_id") };
+      } else if (annotation.operation === "edit") {
+        only(annotation, ["operation", "annotation_event_id", "body"], `annotations[${index}]`);
+        mutation = { operation: "edit", annotation_event_id: text(annotation.annotation_event_id, "annotation.annotation_event_id"),
+          body: text(annotation.body, "annotation.body") };
       } else {
         only(annotation, ["operation", "kind", "start_offset", "end_offset", "quote", "body", "replacement_text"], `annotations[${index}]`);
-        if (annotation.operation !== "set") throw new BriefingStoreError("annotation.operation must be set or retract");
+        if (annotation.operation !== "set") throw new BriefingStoreError("annotation.operation must be set, edit or retract");
         const kind = annotation.kind;
         if (kind !== "comment" && kind !== "suggest_replacement") {
           throw new BriefingStoreError("annotation kind must be comment or suggest_replacement");
