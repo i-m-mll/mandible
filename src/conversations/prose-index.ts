@@ -33,6 +33,8 @@ const SLOTS_PER_CONVERSATION = 2 ** 24;
 /** Text written per index transaction during a rebuild; about 20 ms of FTS5 work. */
 const WRITE_CHUNK_BYTES = 256 * 1024;
 const QUERY_TURN_MS = 8;
+/** A query term matching more rows than this is not ranked; it bounds a common word or short prefix to about 100 ms. */
+const MAX_RANKED_ROWS = 20_000;
 const POSITIONS_PER_HIT = 3;
 /** How often the idle writer checks the ledger for a change that needs a pass. */
 const LEDGER_POLL_MS = 2_000;
@@ -111,7 +113,6 @@ interface IndexedRow {
   /** `null` while a rebuild is between transactions. */
   source_version_id: string | null;
   title_hash: string | null;
-  block_rows: number;
 }
 
 interface EligibleConversation {
@@ -196,7 +197,7 @@ function countCoverage(
 }
 
 function readIndexedRows(index: SqliteDatabase): Map<string, IndexedRow> {
-  const rows = index.prepare("SELECT seq, conversation_id, source_version_id, title_hash, block_rows FROM conversations").all() as IndexedRow[];
+  const rows = index.prepare("SELECT seq, conversation_id, source_version_id, title_hash FROM conversations").all() as IndexedRow[];
   return new Map(rows.map(row => [row.conversation_id, row]));
 }
 
@@ -232,8 +233,7 @@ function openIndexFile(file: string): SqliteDatabase {
           seq INTEGER PRIMARY KEY,
           conversation_id TEXT NOT NULL UNIQUE,
           source_version_id TEXT,
-          title_hash TEXT,
-          block_rows INTEGER NOT NULL DEFAULT 0
+          title_hash TEXT
         );
         CREATE TABLE structure_unready (conversation_id TEXT PRIMARY KEY) WITHOUT ROWID;
         CREATE VIRTUAL TABLE prose USING fts5(
@@ -257,10 +257,8 @@ class IndexHandle {
   readonly deleteRow: SqliteStatement;
   readonly upsertConversation: SqliteStatement;
   readonly select: SqliteStatement;
-  readonly clearRows: SqliteStatement;
   readonly markUnready: SqliteStatement;
   readonly markReady: SqliteStatement;
-  readonly countRow: SqliteStatement;
 
   constructor(readonly epoch: string, readonly file: string, readonly db: SqliteDatabase) {
     // REPLACE: a plain insert over an existing rowid of a contentless_delete
@@ -268,8 +266,6 @@ class IndexHandle {
     this.insertRow = db.prepare(`INSERT OR REPLACE INTO prose(rowid, ${PROSE_BLOCK_TYPES.join(", ")}, title) VALUES (?, ${PROSE_BLOCK_TYPES.map(() => "?").join(", ")}, ?)`);
     this.markUnready = db.prepare("INSERT OR IGNORE INTO structure_unready (conversation_id) VALUES (?)");
     this.markReady = db.prepare("DELETE FROM structure_unready WHERE conversation_id = ?");
-    this.clearRows = db.prepare("UPDATE conversations SET block_rows = 0 WHERE seq = ?");
-    this.countRow = db.prepare("UPDATE conversations SET block_rows = block_rows + 1 WHERE seq = ?");
     this.deleteRange = db.prepare("DELETE FROM prose WHERE rowid >= ? AND rowid < ?");
     this.deleteRow = db.prepare("DELETE FROM prose WHERE rowid = ?");
     this.upsertConversation = db.prepare(`
@@ -278,7 +274,7 @@ class IndexHandle {
         title_hash = excluded.title_hash
       RETURNING seq
     `);
-    this.select = db.prepare("SELECT seq, conversation_id, source_version_id, title_hash, block_rows FROM conversations WHERE conversation_id = ?");
+    this.select = db.prepare("SELECT seq, conversation_id, source_version_id, title_hash FROM conversations WHERE conversation_id = ?");
   }
 
   row(conversationId: string): IndexedRow | undefined {
@@ -287,7 +283,6 @@ class IndexHandle {
 
   clear(seq: number): void {
     this.deleteRange.run(rowidOf(seq, 0), rowidOf(seq + 1, 0));
-    this.clearRows.run(seq);
   }
 
   writeTitle(seq: number, title: string): void {
@@ -299,7 +294,6 @@ class IndexHandle {
     if (block.position + 1 >= SLOTS_PER_CONVERSATION) throw new Error(`block position ${block.position} exceeds the prose index slot space`);
     if (!block.content) return;
     this.insertRow.run(rowidOf(seq, block.position + 1), ...PROSE_BLOCK_TYPES.map(type => type === block.type ? block.content : null), null);
-    this.countRow.run(seq);
   }
 
   close(): void {
@@ -734,8 +728,6 @@ export function proseQueryTerms(text: string, types?: readonly string[]): string
 
 interface IndexState {
   bySeq: Map<number, IndexedRow>;
-  /** Rows in the index: one title per conversation plus its block rows. */
-  documents: number;
   coverage: ProseIndexCoverage;
 }
 
@@ -776,11 +768,8 @@ export class ProseIndexSearch {
     const key = `${this.ledger.pragma("data_version", { simple: true })}:${(this.ledger.prepare("SELECT total_changes() AS n").get() as { n: number }).n}:${handle ? handle.db.pragma("data_version", { simple: true }) : "none"}`;
     if (this.memo?.key === key && this.memo.handle === handle) return this.memo.state;
     const indexed = handle ? readIndexedRows(handle.db) : new Map<string, IndexedRow>();
-    let documents = indexed.size;
-    for (const row of indexed.values()) documents += row.block_rows;
     const state: IndexState = {
       bySeq: new Map([...indexed.values()].map(row => [row.seq, row])),
-      documents,
       coverage: countCoverage(currentVersions(this.ledger), indexed, handle ? readStructureUnready(handle.db) : new Set()),
     };
     this.memo = { key, handle, state };
@@ -793,23 +782,27 @@ export class ProseIndexSearch {
 
   async search(query: ProseQuery): Promise<ProseSearchResult> {
     const handle = this.open();
-    const { bySeq, documents, coverage } = this.state(handle);
+    const { bySeq, coverage } = this.state(handle);
     const terms = proseQueryTerms(query.text, query.types);
     if (!handle || terms.length === 0) return { hits: [], terms: terms.length, matchedConversations: 0, coverage };
     const groups = new Map<number, Accumulator>();
     const matching = handle.db.prepare("SELECT rowid FROM prose WHERE prose MATCH ?");
     const ranked = handle.db.prepare("SELECT rowid, rank FROM prose WHERE prose MATCH ?");
     let turn = performance.now();
+    let rows = 0;
+    // Reads the clock every 256 rows; a hot loop visits up to ~400k rows.
     const pace = async (): Promise<void> => {
-      if (performance.now() - turn < QUERY_TURN_MS) return;
+      if ((++rows & 255) !== 0 || performance.now() - turn < QUERY_TURN_MS) return;
       await new Promise<void>(resolve => setImmediate(resolve));
       if (query.signal?.aborted) throw query.signal.reason ?? new Error("prose search cancelled");
       turn = performance.now();
     };
+    let last: Accumulator | null = null;
     const accumulate = (term: number, rowid: number, rank: number): void => {
       const seq = Math.floor(rowid / SLOTS_PER_CONVERSATION);
       const slot = rowid - seq * SLOTS_PER_CONVERSATION;
-      let group = groups.get(seq);
+      // Rows arrive in rowid order, so a conversation's rows are consecutive.
+      let group = last?.seq === seq ? last : groups.get(seq);
       if (!group) {
         group = { seq, best: new Float64Array(terms.length), matched: 0, titleMatched: false, positions: [] };
         groups.set(seq, group);
@@ -817,7 +810,8 @@ export class ProseIndexSearch {
       if (!(group.matched & (1 << term)) || rank < group.best[term]) group.best[term] = rank;
       group.matched |= 1 << term;
       if (slot === 0) group.titleMatched = true;
-      else keepBest(group.positions, { position: slot - 1, rank });
+      else keepBest(group.positions, slot - 1, rank);
+      last = group;
     };
     for (let term = 0; term < terms.length; term += 1) {
       const rowids: number[] = [];
@@ -825,9 +819,10 @@ export class ProseIndexSearch {
         rowids.push(row.rowid);
         await pace();
       }
-      // BM25 clamps the IDF of a term in at least half the documents to ~0, so
-      // its rank orders nothing and computing it is the costliest part of a query.
-      if (rowids.length * 2 >= documents) {
+      // Ranking costs about 3 µs a row, the costliest part of a query, and a
+      // term this frequent has a small IDF, so it counts as matched with no
+      // score; the other terms and recency order its conversations.
+      if (rowids.length > MAX_RANKED_ROWS) {
         for (const rowid of rowids) accumulate(term, rowid, 0);
         continue;
       }
@@ -872,8 +867,9 @@ export function getProseIndexSearch(ledger: Db): ProseIndexSearch {
   return search;
 }
 
-function keepBest(positions: Array<{ position: number; rank: number }>, entry: { position: number; rank: number }): void {
-  if (positions.length === POSITIONS_PER_HIT && entry.rank >= positions[POSITIONS_PER_HIT - 1].rank) return;
+function keepBest(positions: Array<{ position: number; rank: number }>, position: number, rank: number): void {
+  if (positions.length === POSITIONS_PER_HIT && rank >= positions[POSITIONS_PER_HIT - 1].rank) return;
+  const entry = { position, rank };
   if (positions.length === POSITIONS_PER_HIT) positions.pop();
   let index = positions.length;
   while (index > 0 && positions[index - 1].rank > entry.rank) index -= 1;
