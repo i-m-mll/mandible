@@ -116,7 +116,7 @@ export function requestBriefingGroups(db: Db, request: RequestInventory): Reques
     const file_indexes = changed.indexes.get(source_path);
     if (!file_indexes) continue;
     const group = groups.get(group_key) ?? { group_key, name, members: [] };
-    group.members.push({ briefing_ref: shortBriefingRef(db, briefing_id), title, path: source_path, file_indexes });
+    group.members.push({ briefing_ref: shortBriefingRef(db, briefing_id).slice("briefing:".length), title, path: source_path, file_indexes });
     groups.set(group_key, group);
   }
   return [...groups.values()];

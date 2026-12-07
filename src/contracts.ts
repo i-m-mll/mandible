@@ -2059,7 +2059,7 @@ export type BriefingGroupRequestProposal = {
   files: Array<Pick<RequestChangeFile, "old_path" | "new_path" | "additions" | "deletions"> & { index: number }>;
   depends_on: RequestDependencyProjection[];
 };
-/** A group whose members a merge request changes; `file_indexes` index the request's change inventory. */
+/** A group whose members a merge request changes; `briefing_ref` is the route ref of `/briefing/<ref>` and `file_indexes` index the request's change inventory. */
 export type RequestBriefingGroup = {
   group_key: string;
   name: string;
