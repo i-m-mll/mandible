@@ -8,6 +8,7 @@ import {
 import { getRequestDiffFile, type RequestReviewProjection } from '../api';
 import { ChangeFilePanel, ChangeList } from '../components/ChangeList';
 import { Icon } from '../components/icons/Icon';
+import type { RequestBriefingGroup } from '../../../src/contracts';
 import { appTip } from '../components/shared/AppHoverTips';
 import { usePersistedViewState } from '../hooks/usePersistedViewState';
 import { DocumentCommentSurface, type DocumentCommentSelection } from '../components/shared/DocumentComments';
@@ -25,9 +26,10 @@ const noFiles: RequestChangeReport['files'] = [];
 const foldState = (value: unknown): Record<string, boolean> => value && typeof value === 'object'
   ? Object.fromEntries(Object.entries(value).filter(([, expanded]) => typeof expanded === 'boolean')) : {};
 
-export function RequestReviewNarrative({ id, review, onFile }: {
+export function RequestReviewNarrative({ id, review, briefingGroups, onFile }: {
   id: string;
   review: RequestReviewState;
+  briefingGroups: readonly RequestBriefingGroup[];
   onFile: (index: number) => void;
 }) {
   const data = review.data!;
@@ -91,7 +93,7 @@ export function RequestReviewNarrative({ id, review, onFile }: {
   const panel = (key: string, index: number, children: ReactNode) => <ChangeFilePanel file={files[index]}
     className="request-review__narrative-change" expanded={folds[key] ?? true}
     onExpandedChange={expanded => setFolds(current => ({ ...current, [key]: expanded }))}
-    trailingActions={<><RequestFileBriefingLinks review={review} index={index} />{openInFileOrder(index)}</>}>{children}</ChangeFilePanel>;
+    trailingActions={<><RequestFileBriefingLinks groups={briefingGroups} index={index} />{openInFileOrder(index)}</>}>{children}</ChangeFilePanel>;
   const remainingFiles = files.flatMap((file, index) => loaded.get(index) || indices.includes(index) && !loaded.has(index)
     ? [] : [{ file, index }]);
   function openInFileOrder(index: number) {

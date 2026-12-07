@@ -3,7 +3,6 @@ import { appendDirectiveAnswer, readDirectiveAnswer } from "./review-answers.js"
 import { BriefingStoreError } from "./briefing-errors.js";
 import { canEditRequestFile, canEditRequestFiles, requestDrafts } from "./request-drafts.js";
 import type { ReviewChangeEdit } from "./request-draft-types.js";
-import { requestBriefingGroups } from "./briefing-group-context.js";
 import { canonicalJson } from "../canonical-json.js";
 import { requestSnapshotDigest } from "../request-snapshot.js";
 import type { Db } from "../db.js";
@@ -353,7 +352,7 @@ export async function readRequestReview(db: Db, request: MandibleRequest, review
   const questions = requestQuestions(db, request, round, request.status === "pending" ? reviewerId : null);
   const submitted = returned ?? approved;
   return {
-    round, versions, annotations, drafts, editable_files, briefing_groups: requestBriefingGroups(db, request),
+    round, versions, annotations, drafts, editable_files,
     narrative: request.narrative ?? null, narrative_report: request.narrative ? request.change_report ?? null : null,
     narrative_questions: questions.map(question => ({ ...question,
       effective_response: submitted?.answers.find(answer => answer.directive_key === question.directive.key) ?? question.effective_response,

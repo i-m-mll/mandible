@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { setSetting } from "../src/client-auth/settings-kv.js";
 import type { Db } from "../src/db.js";
 import { createBriefingBundle } from "../src/feedback/briefing-bundles.js";
+import { requestBriefingGroups } from "../src/feedback/briefing-group-context.js";
 import { createBriefingGroup, readBriefingGroup } from "../src/feedback/briefing-groups.js";
 import { publishBriefingFromArtifactVersion, resolveBriefingId } from "../src/feedback/briefings.js";
 import { readRequestReview } from "../src/feedback/request-review.js";
@@ -110,11 +111,12 @@ it("reports the groups and briefings a request changes without writing on read",
   const rounds = () => db.prepare("SELECT count(*) AS n FROM review_rounds").get() as { n: number };
   const before = rounds();
 
-  const review = await readRequestReview(db, request, viewer.userId);
-  expect(review.briefing_groups).toEqual([{ group_key: "policy", name: "Policy", members: [
+  const groups = requestBriefingGroups(db, request);
+  await readRequestReview(db, request, viewer.userId);
+  expect(groups).toEqual([{ group_key: "policy", name: "Policy", members: [
     { briefing_ref: expect.any(String), title: "Policy", path: "policy.md", file_indexes: [0] },
   ] }]);
-  expect(resolveBriefingId(db, review.briefing_groups[0]!.members[0]!.briefing_ref, viewer)).toBe(briefingId);
+  expect(resolveBriefingId(db, groups[0]!.members[0]!.briefing_ref, viewer)).toBe(briefingId);
   expect(rounds()).toEqual(before);
 });
 

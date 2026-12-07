@@ -1,3 +1,4 @@
+import { requestBriefingGroups } from "../feedback/briefing-group-context.js";
 import { requestNarrativeProblems } from "../request-narrative-check.js";
 import { BriefingStoreError } from "../feedback/briefing-errors.js";
 import { readChangeEditPatch } from "../feedback/change-edit-git.js";
@@ -428,6 +429,7 @@ export function registerRequestRoutes(
       execution_attempts: listRequestExecutionAttempts(db, request.id),
       outcome_report: outcomeReport(request.id),
       return_cause: latestRequestReturnCause(db, request.id),
+      briefing_groups: requestBriefingGroups(db, request),
       // Issue e4c137d — the exact Git message bytes the digest binds, composed on read.
       merge_message: request.type === "merge" && request.commit_message_digest ? composeMergeMessage(request) : null,
       ...detailTags(db, "request", request.id),

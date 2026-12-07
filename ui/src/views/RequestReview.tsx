@@ -5,7 +5,7 @@ import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
 import { narrativeDraftSpan, narrativeHunkPair, type NarrativeHunk, type TextSpan } from '../../../src/feedback/request-narrative';
 import type { RequestReviewComment } from '../../../src/feedback/request-review';
 import type { ReviewRange, ReviewThreadMutation } from '../../../src/feedback/review-types';
-import type { RequestChangeReport, DiffFilePair } from '../../../src/contracts';
+import type { RequestBriefingGroup, RequestChangeReport, DiffFilePair } from '../../../src/contracts';
 import { isMarkdownFile } from '../../../src/presentation/markdown-file';
 import { DOMAIN_EVENTS } from '../../../src/contracts';
 import {
@@ -246,10 +246,9 @@ function providerOf(author: RequestReviewComment['author']): 'openai' | 'anthrop
 export type RequestReviewState = ReturnType<typeof useRequestReview>;
 
 /** Icon links from a changed file to each briefing that presents it. */
-export function RequestFileBriefingLinks({ review, index }: { review: RequestReviewState; index: number }) {
-  if (review.readOnly) return null;
+export function RequestFileBriefingLinks({ groups, index }: { groups: readonly RequestBriefingGroup[]; index: number }) {
   const briefings = new Map<string, { title: string; groups: string[] }>();
-  for (const group of review.data?.briefing_groups ?? []) {
+  for (const group of groups) {
     for (const member of group.members) {
       if (!member.file_indexes.includes(index)) continue;
       const briefing = briefings.get(member.briefing_ref) ?? { title: member.title, groups: [] };

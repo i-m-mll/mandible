@@ -94,6 +94,7 @@ import {
   type CandidateAcceptanceProjection,
   type RequestPublicationBlocker,
   type ProtectedBaseAudit,
+  type RequestBriefingGroup,
   requestKindName,
 } from '../../../src/contracts';
 import { RequestChangeBreakdown } from './RequestChangeBreakdown';
@@ -209,6 +210,7 @@ export type MandibleRequest = {
   superseded_by_request_id?: string | null;
   /** Why the request last went back to its agent; null when it never did. */
   return_cause?: RequestReturnCause | null;
+  briefing_groups?: RequestBriefingGroup[];
   lifecycle_events?: Array<{
     revision: number;
     event_type: string;
@@ -1220,7 +1222,7 @@ function RequestDetail({
               const label = status === 'conflict' ? 'Draft conflict' : status === 'draft' ? 'Review draft' : file.operator_edited ? 'Operator edit' : null;
               return label && <span className="change-list__badge">{label}</span>;
             }}
-            renderFileActions={(_file, index) => <RequestFileBriefingLinks review={review} index={index} />}
+            renderFileActions={(_file, index) => <RequestFileBriefingLinks groups={review.readOnly ? [] : request.briefing_groups ?? []} index={index} />}
             renderTextFile={(file, pair, index, view) => <RequestReviewTextFile review={review} pair={pair} index={index} view={view}
               headerControls={selectedDiffFile ? selectedDiffFile.oldPath === file.old_path && selectedDiffFile.newPath === file.new_path : index === 0} />}
             contentReady={review.readOnly ? Boolean(review.comparison) || !comparedVersion?.head : requestType === 'merge'
@@ -1330,7 +1332,7 @@ function RequestDetail({
     </span>
   );
   const resolvedAtMs = isHistoryStatus(status) ? getTimestampMs(request.resolved_at ?? null) : null;
-  const briefingGroupLinks = (review.data?.briefing_groups ?? []).map(group => (
+  const briefingGroupLinks = (request.briefing_groups ?? []).map(group => (
     <a key={group.group_key} className="request-detail__briefing-group" href={briefingGroupHref(group.group_key, shortRouteId(fullId))}
       {...appTip('Open the group with this request selected')}>
       <Icon name="briefingBundleExpanded" size={14} />{group.name} · {group.members.length} changed
@@ -1533,7 +1535,7 @@ function RequestDetail({
           </DetailPaneNotice>}
           {!review.readOnly && <RequestReviewDetachedDrafts review={review} />}
           {narrativeOrder
-            ? <RequestReviewNarrative key={review.data!.round.id} id={fullId} review={review} onFile={selectFile} />
+            ? <RequestReviewNarrative key={review.data!.round.id} id={fullId} review={review} briefingGroups={request.briefing_groups ?? []} onFile={selectFile} />
             : reviewedChanges()}
           </div>
       ) : viewMode === 'breakdown' ? (
