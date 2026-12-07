@@ -3073,6 +3073,7 @@ export function ConversationsView({
   );
   const sidebarLoaded = completed !== null;
   const loading = sidebarQuery.isFetching;
+  const indexCoverage = searchMode === 'full' && search.trim() ? sidebarQuery.data?.coverage : undefined;
   const pageError = matchingRequests.map((request) => queryClient.getQueryState(
     sidebarPageKey(request),
   )?.error).find(Boolean);
@@ -3641,6 +3642,16 @@ export function ConversationsView({
               ),
             } : undefined}
           />
+          {indexCoverage && indexCoverage.unindexed > 0 ? (
+            <DetailPaneNotice
+              severity="warning"
+              density="compact"
+              title="Search index incomplete"
+              testId="chat-search-coverage-notice"
+            >
+              {`${indexCoverage.unindexed} of ${indexCoverage.eligible} chats are not searched yet.`}
+            </DetailPaneNotice>
+          ) : null}
           {sidebarOrder.notice ? (
             <DetailPaneNotice
               severity="warning"

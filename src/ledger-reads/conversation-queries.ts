@@ -197,8 +197,8 @@ export async function conversationSearch(db: Db, input: {
   });
   const needles = proseQueryNeedles(text);
   // A cold compressed transcript decodes whole before its block can be read, and decodes run two
-  // at a time. A snippet that misses the budget shows the title instead; its decode continues and
-  // warms the cache.
+  // at a time. A block whose read misses the budget is returned as the index's reference with no
+  // snippet; its decode continues and warms the cache.
   const snippetDeadline = performance.now() + SNIPPET_BUDGET_MS;
   const shown = async (entry: RankedConversation) => {
     const conversation = rows.get(entry.id);
@@ -207,7 +207,9 @@ export async function conversationSearch(db: Db, input: {
       const read = await withinBudget(new ConversationSourceReader(db).readPositions(entry.id, entry.hit.positions.slice(0, 1)), snippetDeadline);
       const chosen = read?.status === "source" ? read.value[0] : undefined;
       if (chosen)
-        return { conversation, block: { ...chosen, content: "" } as Record<string, unknown>, snippet: proseSnippet(maskUnverifiedCandidates(chosen.content).text, needles) };
+        return { conversation, block: { ...chosen, content: "" } as Record<string, unknown>, snippet: proseSnippet(maskUnverifiedCandidates(chosen.content).text, needles) as string | null };
+      const position = entry.hit.positions[0];
+      return { conversation, block: { id: sparseConversationBlockId(entry.id, position), position } as Record<string, unknown>, snippet: null };
     }
     const title = maskUnverifiedCandidates(conversation.title || "").text;
     return { conversation, block: null, snippet: (entry.titleMatch ? snippetFor(title, phrase) : null) ?? title };

@@ -11,6 +11,7 @@ import { DASHBOARD_BADGE_COUNTS, DOMAIN_EVENTS, isBriefingEvent, OPERATOR_PROOF_
 import { parseAppPath } from '../../src/app-routes';
 import { PRODUCTION_ORIGIN } from '../../src/canonical-origin';
 import type { ConversationSidebarSort } from '../../src/conversations/sidebar-order';
+import type { ProseIndexCoverage } from '../../src/conversations/prose-index';
 import { queryClient } from './query/client';
 import { detailKeys, detailKeysForEvent } from './query/detailKeys';
 import { isSpaceDocumentQuery, projectionAffectedByEvent, spacePacketMatches } from './query/resourceInvalidation';
@@ -2014,7 +2015,7 @@ export async function getConversations(params?: {
   session_id?: string;
   tag?: string;
   signal?: AbortSignal;
-}): Promise<{ conversations: Conversation[]; total: number }> {
+}): Promise<{ conversations: Conversation[]; total: number; coverage?: ProseIndexCoverage }> {
   const query = new URLSearchParams();
   if (params?.source) query.set('source', params.source);
   if (params?.starred) query.set('starred', '1');
@@ -2031,7 +2032,7 @@ export async function getConversations(params?: {
   if (params?.tag) query.set('tag', params.tag);
   const qs = query.toString();
   const response = await apiGet(`/api/conversations${qs ? '?' + qs : ''}`, { signal: params?.signal });
-  return await parseMaybeJson(response) as { conversations: Conversation[]; total: number };
+  return await parseMaybeJson(response) as { conversations: Conversation[]; total: number; coverage?: ProseIndexCoverage };
 }
 
 export type ConversationSidebarConversation = Conversation & {
@@ -2057,6 +2058,8 @@ export type ConversationSidebarGroup = {
 export type ConversationSidebarResponse = {
   groups: ConversationSidebarGroup[];
   limit: number;
+  /** Present on a full-text search: how much of the corpus the index answers for. */
+  coverage?: ProseIndexCoverage;
 };
 
 export async function getConversationSidebar(params: {
