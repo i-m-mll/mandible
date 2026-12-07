@@ -153,3 +153,16 @@ it('refuses a native id whose key collides with a different value in the same ge
   } finally { cache.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+
+it('builds a first generation in batches that stay unreadable until the last, and discards one abandoned between batches', () => {
+  const all = transcript(1200);
+  const cache = new ConversationStructureCache(undefined, { cachePath: ':memory:' });
+  try {
+    const batches = cache.replaceRowsInBatches(manifest('conv', 'v1', 1200), rows(all, 0, 1200), tools(all, 0, 1200), derive(all, 0, 1200));
+    batches.next();
+    expect(facts(cache, 'conv', 'v1')).toBeNull();
+    batches.return();
+    for (const _ of cache.replaceRowsInBatches(manifest('conv', 'v1', 1200), rows(all, 0, 1200), tools(all, 0, 1200), derive(all, 0, 1200))) expect(facts(cache, 'conv', 'v1')).toBeNull();
+    expect(facts(cache, 'conv', 'v1')).toEqual(onePass('conv', 'v1', all, 1200));
+  } finally { cache.close(); }
+});

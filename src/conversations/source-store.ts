@@ -617,7 +617,7 @@ export class ConversationSourceStore {
       if (!priorId) {
         const display = indexDisplayFragments(input.blocks, input.conversationId, position => parents.get(position) ?? null);
         await cooperate?.();
-        cache.replaceRows(manifest, rows, tools, display, input.links);
+        for (const _ of cache.replaceRowsInBatches(manifest, rows, tools, display, input.links)) await cooperate?.();
       } else {
         const byPosition = new Map(input.blocks.map(block => [block.position, block]));
         const base = cache.appendBase(input.conversationId, priorId, input, rows.map(row => ({ position: row.position,

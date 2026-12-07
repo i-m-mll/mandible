@@ -436,15 +436,26 @@ export class ConversationStructureCache {
 
   /** Publishes a first build of `manifest` as a new lineage, written in batches. */
   replaceRows(manifest:SourceManifestRow,rows:readonly BlockWrite[],tools:ReadonlyMap<string,number>,display:DerivedDisplay,links:ParsedLinks=NO_LINKS):void {
+    for(const _ of this.replaceRowsInBatches(manifest,rows,tools,display,links));
+  }
+
+  /**
+   * `replaceRows` one committed batch per step. Between steps no transaction is
+   * open and the generation is not ready, so a caller may yield there; a
+   * generator abandoned before its end discards the generation.
+   */
+  *replaceRowsInBatches(manifest:SourceManifestRow,rows:readonly BlockWrite[],tools:ReadonlyMap<string,number>,display:DerivedDisplay,links:ParsedLinks=NO_LINKS):Generator<void,void,void> {
     const id=this.beginGeneration(manifest,{position:display.resume.position??manifest.block_count,seed:display.resume.seed,carry:links.carry},{replaceReady:true});
+    let complete=false;
     try {
       const size=512;
       for(let offset=0;offset<rows.length;offset+=size) {
         const part=rows.slice(offset,offset+size);const first=part[0].position,last=part[part.length-1].position;
         this.appendGeneration(id,{rows:part,display:{positions:display.positions.filter(position=>position.position>=first&&position.position<=last),fragments:display.fragments.filter(fragment=>fragment.coordinate.position>=first&&fragment.coordinate.position<=last),aliases:display.aliases.filter(alias=>alias.position>=first&&alias.position<=last)}});
+        yield;
       }
-      this.appendGeneration(id,{tools,links});this.completeGeneration(id);
-    } catch(error){this.discardGeneration(id);throw error;}
+      this.appendGeneration(id,{tools,links});this.completeGeneration(id);complete=true;
+    } finally {if(!complete)this.discardGeneration(id);}
   }
 
   /**
