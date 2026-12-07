@@ -184,6 +184,7 @@ export const METADATA_BACKUP_TABLES = [
   "review_thread_events",
   "request_review_drafts",
   "request_review_change_edits",
+  "request_narrative_revisions",
   "briefing_submissions",
   "review_submission_change_edits",
   "briefing_submission_answers",
