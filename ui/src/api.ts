@@ -954,9 +954,13 @@ export async function getRequestReviewComparison(requestId: string, target: { ki
   return await response.json() as import('../../src/contracts').RequestChangeReport;
 }
 
+/** The reviewer's comment on, or edit or withdrawal of a comment from, a request's review; the result is the new event's id. */
 export async function annotateRequestReview(requestId: string, precondition: RequestReviewPrecondition,
-  document_binding_id: string, mutation: ReviewAnnotationMutation): Promise<void> {
-  await apiPost(`/api/requests/${encodeURIComponent(requestId)}/review/annotations`, { ...precondition, document_binding_id, mutation });
+  document_binding_id: string, mutation: ReviewAnnotationMutation): Promise<string> {
+  const response = await apiPost(`/api/requests/${encodeURIComponent(requestId)}/review/annotations`, { ...precondition, document_binding_id, mutation });
+  const root = await parseMaybeJson(response) as { annotation_event_id?: unknown } | null;
+  if (typeof root?.annotation_event_id !== 'string') throw new Error('The annotation response is invalid.');
+  return root.annotation_event_id;
 }
 
 export async function answerRequestReview(requestId: string, review: RequestReviewProjection, directive_key: string,

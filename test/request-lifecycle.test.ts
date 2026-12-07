@@ -159,6 +159,16 @@ describe("request immutable lifecycle", () => {
       const code = await add(lines.id, 1, 2, "check this line\n", "Keep this check visible.");
       expect(markdown.status, JSON.stringify(markdown.body)).toBe(201);
       expect(code.status, JSON.stringify(code.body)).toBe(201);
+      const annotate = (mutation: unknown) => invoke("POST", `${base}/review/annotations`,
+        { ...readBefore.precondition, document_binding_id: before.id, mutation });
+      const eventId = (response: { body: unknown }) => (response.body as { annotation_event_id: string }).annotation_event_id;
+      const extra = await add(before.id, 9, 15, "Review", "First thought.");
+      const edited = await annotate({ operation: "edit", annotation_event_id: eventId(extra), body: "Second thought." });
+      expect(edited.status, JSON.stringify(edited.body)).toBe(201);
+      expect((await read(request.id)).annotations.filter(note => note.quote === "Review")).toEqual([expect.objectContaining({
+        annotation_event_id: eventId(edited), start_offset: 9, end_offset: 15, body: "Second thought." })]);
+      expect((await annotate({ operation: "edit", annotation_event_id: eventId(extra), body: "Third." })).status).toBe(409);
+      expect((await annotate({ operation: "retract", annotation_event_id: eventId(edited) })).status).toBe(201);
       const save = (path: string, expected_generation: number, mutation: { operation: "save"; text: string } | { operation: "revert" }) =>
         invoke("POST", `${base}/review/drafts`, {
           ...readBefore.precondition, round_id: readBefore.round.id, path, expected_generation, mutation,
