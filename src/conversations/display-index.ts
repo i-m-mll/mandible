@@ -35,7 +35,19 @@ const fragmentSelect=`SELECT f.position,f.part_kind,f.part_ordinal,f.ordinal,f.k
 /** Every generation a writer touches is its own unbounded latest prefix. */
 const writable=(id:number):CacheGeneration=>({id,count:Number.MAX_SAFE_INTEGER});
 function conversationId(db:SqliteDatabase,id:number):string {const row=db.prepare('SELECT conversation_id FROM cache_conversations WHERE cache_id=?').get(id) as {conversation_id:string}|undefined;if(!row)throw new Error('Missing index generation');return row.conversation_id;}
-export function writeDisplayIndex(db:SqliteDatabase,cacheId:number,input:DisplayIndexInput):void {
+/** Assigns a client intent id to the user message at `position`: its stored id and its intent identity. */
+export function writeClientIntent(db:SqliteDatabase,cacheId:number,position:number,clientId:string):void {
+  if(!db.prepare('UPDATE cache_blocks SET client_intent_id=? WHERE cache_conversation_id=? AND position=?').run(clientId,cacheId,position).changes)throw new Error('Client intent has no source position');
+  const encode=indexKeyEncoder(db,cacheId,conversationId(db,cacheId),cacheEncoder(db,cacheId));
+  const ordinal=(db.prepare('SELECT COALESCE(MAX(ordinal)+1,0) AS next FROM cache_position_identities WHERE cache_conversation_id=? AND position=? AND kind=0').get(cacheId,position) as {next:number}).next;
+  db.prepare(`INSERT INTO cache_position_identities VALUES(?,?,?,?,${KEY_RECIPE_COLUMNS.split(',').map(()=>'?').join(',')})`).run(cacheId,position,0,ordinal,...encode({kind:'intent',id:clientId}));
+}
+
+/**
+ * Writes display facts. `receiptApplies` says whether an alias's receipt still
+ * has to reach its owner row: a receipt reaches each owner row exactly once.
+ */
+export function writeDisplayIndex(db:SqliteDatabase,cacheId:number,input:DisplayIndexInput,receiptApplies:(alias:DisplayIndexInput['aliases'][number])=>boolean=()=>true):void {
   const encoder=cacheEncoder(db,cacheId);
   const encodeKey=indexKeyEncoder(db,cacheId,conversationId(db,cacheId),encoder);
   const update=db.prepare('UPDATE cache_blocks SET revision=?,turn_id=?,response_class=?,usage_key=?,usage_input=?,usage_output=? WHERE cache_conversation_id=? AND position=?');
@@ -89,7 +101,7 @@ export function writeDisplayIndex(db:SqliteDatabase,cacheId:number,input:Display
     insertAlias.run(cacheId,alias.position,alias.owner_position,owner.part_kind,owner.part_ordinal);
     setResult.run(cacheId,alias.owner_position,owner.part_kind,owner.part_ordinal);
     if(alias.failed)setFailed.run(cacheId,alias.owner_position,owner.part_kind,owner.part_ordinal);
-    if(alias.receipt) {
+    if(alias.receipt&&receiptApplies(alias)) {
       const key=`${alias.owner_position}:${owner.part_kind}:${owner.part_ordinal}`;
       const current=readObservations(db,writable(cacheId),[alias.owner_position]).get(key);
       if(current) {

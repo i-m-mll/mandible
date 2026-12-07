@@ -1,7 +1,9 @@
 import { providerEvidenceWriter, readProviderEvidence, type ProviderIndexEvidence } from './index-provider-evidence.js';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
-import { CONVERSATION_CACHE_FORMAT, CONVERSATION_CACHE_TABLES, cacheEncoder, conversationCacheSchemaIdentity, validateConversationCacheColumns, wordSql, type CacheGeneration } from './index-storage.js';
-import { writeDisplayIndex, readCompleteDisplayIndex, readDisplayContextPlan, type DisplayIndexInput, type DisplayContextPlan } from './display-index.js';
+import { CONVERSATION_CACHE_FORMAT, CONVERSATION_CACHE_TABLES, cacheEncoder, conversationCacheSchemaIdentity, validateConversationCacheColumns, wordSql, nativeSql, type CacheGeneration } from './index-storage.js';
+import { writeDisplayIndex, writeClientIntent, readCompleteDisplayIndex, readDisplayContextPlan, type DisplayIndexInput, type DisplayContextPlan } from './display-index.js';
+import type { DerivedDisplay } from './display-indexing.js';
+import type { FoldSeed } from '../presentation/model.js';
 import { nextReadingContext, type ReadingContextEntry, type ReadingContextState } from './reading-context.js';
 import fs from "node:fs";
 import path from "node:path";
@@ -11,7 +13,7 @@ import SqliteDatabase from "../sqlite.js";
 
 import type { Db } from "../db.js";
 import type { BlockType, Role } from "../parsers/types.js";
-import { conversationSourceEpochsMatch, type ConversationSourceEpochs } from "./source-types.js";
+import { conversationSourceEpochsMatch, type ConversationSourceEpochs, type ParsedLinks } from "./source-types.js";
 
 import { cacheRootedLedgerDir, conversationStructureCachePath, CONVERSATION_STRUCTURE_CACHE_VERSION, settleConversationStructureCacheFiles } from "./structure-cache-path.js";
 export { CONVERSATION_STRUCTURE_CACHE_VERSION } from "./structure-cache-path.js";
@@ -161,16 +163,34 @@ function toolKey(toolId: string): Buffer {
   return createHash("sha256").update(toolId).digest().subarray(0, 16);
 }
 
+/** A Codex exec cell's key in `cache_tool_links`, in its own namespace beside tool ids. */
+function cellKey(cellId: string): Buffer {
+  return createHash("sha256").update("codex-cell\0").update(cellId).digest().subarray(0, 16);
+}
+
+const NO_LINKS: ParsedLinks = { intents: [], cells: [], awaitingIntent: null };
+
 /** How long a superseded version stays readable; a reader admitted earlier holds its own WAL snapshot. */
 export const STRUCTURE_RETENTION_WINDOW_MS = 10 * 60_000;
 
 type BlockWrite = Omit<SparseConversationBlockRow,'conversationId'|'sourceVersionId'|'parserFormat'|'parserVersion'|'normalizationVersion'|'redactionEpoch'>;
-type WriteBatch = {rows?:readonly BlockWrite[];display?:DisplayIndexInput;tools?:ReadonlyMap<string,number>;toolKeys?:Array<{key:Uint8Array;position:number}>};
+type WriteBatch = {rows?:readonly BlockWrite[];display?:DisplayIndexInput;tools?:ReadonlyMap<string,number>;toolKeys?:Array<{key:Uint8Array;position:number}>;links?:ParsedLinks};
 /** A version the ledger currently points at, under its epochs; a known block count must also match. */
 export type RetainedStructureVersion = {conversationId:string;sourceVersionId:string;epochs:ConversationSourceEpochs;blockCount?:number};
 
+/**
+ * Where a version's derivations restart: the display fold's resume position and
+ * seed, and the user message still awaiting its client intent event.
+ */
+export type VersionResume = {position:number;seed:FoldSeed;awaitingIntent:number|null};
+/** The version an append continues: its lineage, block count and resume point. */
+export type AppendBase = {cacheId:number;versionId:string;count:number;resume:VersionResume};
+/** An incoming block at a position, as the overlap check compares it with a stored row. */
+export type IncomingBlock = {position:number;revision:string;recordOffset:number;recordLength:number};
+
 const epochsOf=(manifest:SourceManifestRow):ConversationSourceEpochs=>({parserFormat:manifest.parser_format,parserVersion:manifest.parser_version,normalizationVersion:manifest.normalization_version,redactionEpoch:manifest.redaction_epoch});
-const POSITIONED_TABLES=CONVERSATION_CACHE_TABLES.flatMap(table=>{const position=CONVERSATION_CACHE_FORMAT.tables[table].position;return position?[{table,position}]:[];});
+/** Tables holding display facts derived by the fold, rewritten from a version's resume position on. */
+const DERIVED_TABLES=['cache_display_fragments','cache_fragment_disclosures','cache_fragment_operations','cache_operation_targets','cache_execution_steps'] as const;
 
 /**
  * Disposable directory from normalized block positions to exact provider JSONL
@@ -261,7 +281,7 @@ export class ConversationStructureCache {
         check();const source=this.cachedConversation(manifest.conversation_id,manifest.source_version_id,epochsOf(manifest));
         if(!source||source.block_count!==manifest.block_count)continue;
         if(destination.hasCompleteConversation(manifest.conversation_id,manifest.source_version_id,manifest.block_count,epochsOf(manifest)))continue;
-        const target=destination.beginGeneration(manifest);
+        const target=destination.beginGeneration(manifest,this.versionResume(source.cache_id,manifest.source_version_id));
         try {
           const encoder=cacheEncoder(destination.cache,target);
           for(const table of CONVERSATION_CACHE_TABLES) {
@@ -300,7 +320,7 @@ export class ConversationStructureCache {
   }
 
   /** Opens a new lineage holding one version, built in batches before it becomes readable. */
-  beginGeneration(manifest: SourceManifestRow, options:{replaceReady?:boolean}={}): number {
+  beginGeneration(manifest: SourceManifestRow, resume: VersionResume, options:{replaceReady?:boolean}={}): number {
     return this.cache.transaction(() => {
       const existing=this.cachedConversation(manifest.conversation_id,manifest.source_version_id,epochsOf(manifest));
       if(existing&&existing.block_count===manifest.block_count&&!options.replaceReady)return existing.cache_id;
@@ -308,9 +328,20 @@ export class ConversationStructureCache {
         AND cache_id IN (SELECT cache_conversation_id FROM cache_versions WHERE source_version_id=?)`).run(manifest.conversation_id,manifest.source_version_id);
       const id=Number(this.cache.prepare('INSERT INTO cache_conversations(conversation_id,parser_format,parser_version,normalization_version,redaction_epoch,updated_at) VALUES(?,?,?,?,?,?)')
         .run(manifest.conversation_id,manifest.parser_format,manifest.parser_version,manifest.normalization_version,manifest.redaction_epoch,Date.now()).lastInsertRowid);
-      this.cache.prepare('INSERT INTO cache_versions(cache_conversation_id,source_version_id,block_count) VALUES(?,?,?)').run(id,manifest.source_version_id,manifest.block_count);
+      this.insertVersion(id,manifest,resume);
       return id;
     })();
+  }
+
+  private insertVersion(cacheId:number,manifest:SourceManifestRow,resume:VersionResume):void {
+    this.cache.prepare('INSERT OR REPLACE INTO cache_versions(cache_conversation_id,source_version_id,block_count,resume_position,resume_turn,awaiting_intent) VALUES(?,?,?,?,?,?)')
+      .run(cacheId,manifest.source_version_id,manifest.block_count,resume.position,cacheEncoder(this.cache,cacheId).native(resume.seed.renderedTurn),resume.awaitingIntent);
+  }
+
+  private versionResume(cacheId:number,versionId:string):VersionResume {
+    const row=this.cache.prepare(`SELECT v.resume_position,${nativeSql('v','resume_turn')} AS turn,v.awaiting_intent FROM cache_versions v WHERE v.cache_conversation_id=? AND v.source_version_id=?`).get(cacheId,versionId) as {resume_position:number;turn:string|null;awaiting_intent:number|null}|undefined;
+    if(!row)throw new Error('Structure version is missing');
+    return {position:row.resume_position,seed:row.turn===null?{}:{renderedTurn:row.turn},awaitingIntent:row.awaiting_intent};
   }
 
   appendGeneration(cacheId:number,batch:WriteBatch):void {
@@ -321,7 +352,7 @@ export class ConversationStructureCache {
     })();
   }
 
-  private writeBatch(cacheId:number,batch:WriteBatch):void {
+  private writeBatch(cacheId:number,batch:WriteBatch,receiptApplies?:Parameters<typeof writeDisplayIndex>[3]):void {
     const previousRow=this.cache.prepare('SELECT position,type_code,role_code,activity_owner,action_start FROM cache_blocks WHERE cache_conversation_id=? ORDER BY position DESC LIMIT 1').get(cacheId) as {position:number;type_code:number;role_code:number;activity_owner:number|null;action_start:number}|undefined;
     let previous:ReadingContextState|null=previousRow?{position:previousRow.position,type:decodeType(previousRow.type_code),role:decodeRole(previousRow.role_code),activity_owner:previousRow.activity_owner,action_scope:{start:previousRow.action_start,end:previousRow.position}}:null;
     const parent=this.cache.prepare('SELECT activity_owner FROM cache_blocks WHERE cache_conversation_id=? AND position=?');
@@ -336,10 +367,13 @@ export class ConversationStructureCache {
       writeEvidence(row.position,row.toolEvidence);
       insert.run(cacheId,row.position,blockTypeCode(row.type),roleCode(row.role),row.parentPosition,row.recordOffset,row.recordLength,row.recordOrdinal,row.subBlockOrdinal,encoder.word(row.model),row.clientIntentId??null,previous.activity_owner,previous.action_scope.start);
     }
-    if(batch.display)writeDisplayIndex(this.cache,cacheId,batch.display);
+    if(batch.display)writeDisplayIndex(this.cache,cacheId,batch.display,receiptApplies);
     const insertTool=this.cache.prepare('INSERT INTO cache_tool_links VALUES(?,?,?) ON CONFLICT(cache_conversation_id,tool_key) DO UPDATE SET position=excluded.position');
     for(const [key,position] of batch.tools??[])insertTool.run(cacheId,toolKey(key),position);
     for(const {key,position} of batch.toolKeys??[])insertTool.run(cacheId,key,position);
+    const deleteTool=this.cache.prepare('DELETE FROM cache_tool_links WHERE cache_conversation_id=? AND tool_key=?');
+    for(const {cellId,position} of batch.links?.cells??[])position===null?deleteTool.run(cacheId,cellKey(cellId)):insertTool.run(cacheId,cellKey(cellId),position);
+    for(const {position,clientId} of batch.links?.intents??[])writeClientIntent(this.cache,cacheId,position,clientId);
   }
 
   /** Checks the rows at `from <= position` against a version of `count` blocks. */
@@ -378,45 +412,67 @@ export class ConversationStructureCache {
 
   discardGeneration(cacheId:number):void {this.cache.prepare('DELETE FROM cache_conversations WHERE cache_id=? AND ready=0').run(cacheId);}
 
-  /** Removes rows and versions past `count`: a continuation whose ledger publication failed. */
-  private truncate(cacheId:number,count:number):void {
-    for(const {table,position} of POSITIONED_TABLES)this.cache.prepare(`DELETE FROM ${table} WHERE cache_conversation_id=? AND ${position}>=?`).run(cacheId,count);
-    this.cache.prepare('UPDATE cache_reading_scopes SET end=? WHERE cache_conversation_id=? AND end>=?').run(count-1,cacheId,count);
-    this.cache.prepare('DELETE FROM cache_versions WHERE cache_conversation_id=? AND block_count>?').run(cacheId,count);
+  /**
+   * Resolves the version an append from ledger version `priorVersionId`
+   * continues. A lineage longer than the prior holds a continuation whose
+   * ledger publication did not happen: when every incoming block it overlaps
+   * has the stored revision and record range, the append continues from the
+   * lineage's latest version and skips them. Otherwise the lineage is deleted
+   * and null is returned; the conversation is then rebuilt in one pass.
+   */
+  appendBase(conversationId:string,priorVersionId:string,epochs:ConversationSourceEpochs,incoming:readonly IncomingBlock[]):AppendBase|null {
+    return this.cache.transaction(():AppendBase|null=>{
+      const prior=this.cachedConversation(conversationId,priorVersionId,epochs);
+      if(!prior)throw new Error('Append structure generation is missing');
+      const latest=this.cache.prepare('SELECT source_version_id,block_count FROM cache_versions WHERE cache_conversation_id=? ORDER BY block_count DESC LIMIT 1').get(prior.cache_id) as {source_version_id:string;block_count:number};
+      const base=(versionId:string,count:number):AppendBase=>({cacheId:prior.cache_id,versionId,count,resume:this.versionResume(prior.cache_id,versionId)});
+      if(latest.block_count===prior.block_count)return base(priorVersionId,prior.block_count);
+      const stored=this.cache.prepare('SELECT position,revision,record_offset,record_length FROM cache_blocks WHERE cache_conversation_id=? AND position>=? AND position<? ORDER BY position')
+        .all(prior.cache_id,prior.block_count,latest.block_count) as Array<{position:number;revision:Uint8Array|null;record_offset:number;record_length:number}>;
+      const byPosition=new Map(incoming.map(block=>[block.position,block]));
+      const matches=stored.length===latest.block_count-prior.block_count&&stored.every(row=>{const block=byPosition.get(row.position);
+        return block!==undefined&&row.revision!==null&&Buffer.from(row.revision).toString('hex')===block.revision&&row.record_offset===block.recordOffset&&row.record_length===block.recordLength;});
+      if(matches)return base(latest.source_version_id,latest.block_count);
+      this.cache.prepare('DELETE FROM cache_conversations WHERE cache_id=?').run(prior.cache_id);
+      return null;
+    })();
   }
 
-  /**
-   * Publishes `manifest` as structure for its rows. With `priorVersionId`, the
-   * rows continue that version's lineage in place and only they are written;
-   * without it, a new lineage is built from all of them.
-   */
-  replaceRows(manifest:SourceManifestRow,rows:readonly BlockWrite[],tools:ReadonlyMap<string,number>=new Map(),priorVersionId?:string,display?:DisplayIndexInput):void {
-    if(priorVersionId!==undefined) {
-      this.cache.transaction(()=>{
-        const prior=this.cachedConversation(manifest.conversation_id,priorVersionId,epochsOf(manifest));
-        if(!prior)throw new Error('Append structure generation is missing');
-        if(manifest.source_version_id===priorVersionId) {
-          if(manifest.block_count!==prior.block_count||rows.length)throw new Error('Append to an unchanged source version');
-          return;
-        }
-        this.truncate(prior.cache_id,prior.block_count);
-        this.writeBatch(prior.cache_id,{rows,display,tools});
-        this.validateRows(prior.cache_id,prior.block_count,manifest.block_count);
-        this.cache.prepare('INSERT OR REPLACE INTO cache_versions(cache_conversation_id,source_version_id,block_count) VALUES(?,?,?)').run(prior.cache_id,manifest.source_version_id,manifest.block_count);
-        this.cache.prepare('UPDATE cache_versions SET superseded_at=? WHERE cache_conversation_id=? AND source_version_id<>? AND superseded_at IS NULL').run(Date.now(),prior.cache_id,manifest.source_version_id);
-        this.supersedeOtherLineages(prior.cache_id,manifest.conversation_id,manifest.source_version_id);
-      })();
-      return;
-    }
-    const id=this.beginGeneration(manifest,{replaceReady:true});
+  /** Publishes a first build of `manifest` as a new lineage, written in batches. */
+  replaceRows(manifest:SourceManifestRow,rows:readonly BlockWrite[],tools:ReadonlyMap<string,number>,display:DerivedDisplay,links:ParsedLinks=NO_LINKS):void {
+    const id=this.beginGeneration(manifest,{position:display.resume.position??manifest.block_count,seed:display.resume.seed,awaitingIntent:links.awaitingIntent},{replaceReady:true});
     try {
       const size=512;
       for(let offset=0;offset<rows.length;offset+=size) {
         const part=rows.slice(offset,offset+size);const first=part[0].position,last=part[part.length-1].position;
-        this.appendGeneration(id,{rows:part,display:display?{positions:display.positions.filter(position=>position.position>=first&&position.position<=last),fragments:display.fragments.filter(fragment=>fragment.coordinate.position>=first&&fragment.coordinate.position<=last),aliases:display.aliases.filter(alias=>alias.position>=first&&alias.position<=last)}:undefined});
+        this.appendGeneration(id,{rows:part,display:{positions:display.positions.filter(position=>position.position>=first&&position.position<=last),fragments:display.fragments.filter(fragment=>fragment.coordinate.position>=first&&fragment.coordinate.position<=last),aliases:display.aliases.filter(alias=>alias.position>=first&&alias.position<=last)}});
       }
-      this.appendGeneration(id,{tools});this.completeGeneration(id);
+      this.appendGeneration(id,{tools,links});this.completeGeneration(id);
     } catch(error){this.discardGeneration(id);throw error;}
+  }
+
+  /**
+   * Publishes `manifest` by continuing `base` in place, in one transaction.
+   * `rows` are the blocks past the base; `display` is derived from the base's
+   * resume position with its seed, and replaces the derived facts from there on.
+   */
+  appendRows(manifest:SourceManifestRow,base:AppendBase,rows:readonly BlockWrite[],tools:ReadonlyMap<string,number>,display:DerivedDisplay,links:ParsedLinks=NO_LINKS):void {
+    const resume=base.resume.position;
+    if(display.positions.some(position=>position.position<resume)||display.positions[0]?.position!==(resume<manifest.block_count?resume:undefined))
+      throw new Error('Appended display facts do not start at the resume position');
+    this.cache.transaction(()=>{
+      if(manifest.source_version_id!==base.versionId||manifest.block_count!==base.count) {
+        for(const table of DERIVED_TABLES)this.cache.prepare(`DELETE FROM ${table} WHERE cache_conversation_id=? AND position>=?`).run(base.cacheId,resume);
+        this.cache.prepare('DELETE FROM cache_display_aliases WHERE cache_conversation_id=? AND owner_position>=?').run(base.cacheId,resume);
+        // Stored blocks are immutable: only the facts derived by the fold are rewritten below the base.
+        this.writeBatch(base.cacheId,{rows:rows.filter(row=>row.position>=base.count),display:{...display,positions:display.positions.filter(position=>position.position>=base.count)},tools,links},
+          alias=>alias.position>=base.count||alias.owner_position>=resume);
+        this.validateRows(base.cacheId,base.count,manifest.block_count);
+        this.insertVersion(base.cacheId,manifest,{position:display.resume.position??manifest.block_count,seed:display.resume.seed,awaitingIntent:links.awaitingIntent});
+      }
+      this.cache.prepare('UPDATE cache_versions SET superseded_at=CASE WHEN source_version_id=? THEN NULL ELSE COALESCE(superseded_at,?) END WHERE cache_conversation_id=?').run(manifest.source_version_id,Date.now(),base.cacheId);
+      this.supersedeOtherLineages(base.cacheId,manifest.conversation_id,manifest.source_version_id);
+    })();
   }
 
   private cachedConversation(conversationId: string, sourceVersionId: string, epochs?: ConversationSourceEpochs): CacheConversationRow | null {
@@ -719,6 +775,20 @@ export class ConversationStructureCache {
       SELECT MIN(position) AS position FROM cache_blocks
        WHERE cache_conversation_id = ? AND position <= ?
     `).get(conversation.cache_id, position) as { position: number | null }).position;
+  }
+
+  /** The call that opened a still-open Codex exec cell, as of `sourceVersionId`. */
+  findCellPosition(conversationId: string, cellId: string, sourceVersionId: string, epochs: ConversationSourceEpochs): number | null {
+    const conversation = this.cachedConversation(conversationId, sourceVersionId, epochs);
+    if (!conversation) return null;
+    return (this.cache.prepare("SELECT position FROM cache_tool_links WHERE cache_conversation_id = ? AND tool_key = ? AND position < ?")
+      .get(conversation.cache_id, cellKey(cellId), conversation.block_count) as { position: number } | undefined)?.position ?? null;
+  }
+
+  /** The user message awaiting its client intent event as of `sourceVersionId`. */
+  awaitingIntent(conversationId: string, sourceVersionId: string, epochs: ConversationSourceEpochs): number | null {
+    const conversation = this.cachedConversation(conversationId, sourceVersionId, epochs);
+    return conversation ? this.versionResume(conversation.cache_id, sourceVersionId).awaitingIntent : null;
   }
 
   findToolPosition(conversationId: string, toolId: string, sourceVersionId?: string, epochs?: ConversationSourceEpochs): number | null {

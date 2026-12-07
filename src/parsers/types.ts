@@ -296,7 +296,23 @@ export interface ParseResult {
   providerTitle?: string;
   /** Provider record that supplied providerTitle, when precedence matters across batches. */
   providerTitleSource?: "custom-title" | "ai-title";
+  /**
+   * Client intent ids a later record assigns to an earlier user message, each
+   * addressed to that message's position. The message block itself never
+   * carries them, so its revision does not depend on whether the event arrived.
+   */
+  intents: ClientIntent[];
+  /**
+   * Codex exec cells this batch opens (the call the cell's continuations chain
+   * back to) or closes (null), in record order.
+   */
+  cells: Array<{ cellId: string; position: number | null }>;
+  /** The user message still awaiting its client intent event when the batch ends. */
+  awaitingIntent: number | null;
 }
+
+/** A client intent id addressed to the user message at `position`. */
+export type ClientIntent = { position: number; clientId: string };
 
 export interface TranscriptOpening {
   /** Line 1 of the message, classified by the lineage marker grammar. */
@@ -322,15 +338,27 @@ export function firstUserMessageOpening(
   return first ? { line: readOpeningLine(first.content), creator: null, atStart } : null;
 }
 
-export type ToolCallPresentationContext = { id:string; name:string; kind:string };
+/**
+ * Earlier blocks an incremental parse links its records to. A parsed block is
+ * a function of its own record and of earlier records; the parser never writes
+ * onto an earlier block, it only reads one through this resolver.
+ */
+export interface PriorBlockResolver {
+  /** The earlier call block with this native tool id. */
+  toolCall(toolId: string): Promise<Omit<ConversationBlock, "id" | "conversation_id"> | undefined>;
+  /** The earlier call that opened this still-open Codex exec cell. */
+  cell(cellId: string): Promise<Omit<ConversationBlock, "id" | "conversation_id"> | undefined>;
+  /** The user message still awaiting its Codex `user_message` event, as of the earlier records. */
+  awaitingIntent?: number;
+}
 
 export interface IncrementalParseInput {
   filePath: string;
   raw: string;
   /** Verified native session identity when parsing an isolated durable record. */
   nativeSessionId?: string;
-  /** Exact verified parent calls for presentation admission while reading isolated result records. */
-  displayToolCalls?: readonly ToolCallPresentationContext[];
+  /** Earlier blocks the parsed records refer to. Without it, references to earlier records stay unlinked. */
+  resolver?: PriorBlockResolver;
   baseBlockCount: number;
   baseRecordCount?: number;
   sourceHash: string;

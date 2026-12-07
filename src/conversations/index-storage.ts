@@ -43,6 +43,7 @@ export const CONVERSATION_CACHE_FORMAT = {
       updated_at INTEGER NOT NULL,ready INTEGER NOT NULL DEFAULT 0 CHECK(ready IN (0,1)));
     CREATE INDEX idx_cache_lineages ON cache_conversations(conversation_id);
     CREATE TABLE cache_versions (${generation},source_version_id TEXT NOT NULL,block_count INTEGER NOT NULL,superseded_at INTEGER,
+      resume_position INTEGER NOT NULL CHECK(resume_position BETWEEN 0 AND block_count),resume_turn INTEGER,awaiting_intent INTEGER,
       PRIMARY KEY(cache_conversation_id,source_version_id)) WITHOUT ROWID;
     CREATE INDEX idx_cache_versions ON cache_versions(source_version_id);
     CREATE TABLE cache_native_ids (${generation},id INTEGER NOT NULL,value TEXT NOT NULL,PRIMARY KEY(cache_conversation_id,id)) WITHOUT ROWID;

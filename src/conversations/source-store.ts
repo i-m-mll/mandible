@@ -1,10 +1,10 @@
-import { indexDisplayFragments } from './display-indexing.js';
+import { blockRevision, indexDisplayFragments } from './display-indexing.js';
 import { preparePositionSpace, type PositionSpacePublication } from './position-space.js';
 import { openLogicalSource, canonicalSourcePath, type LogicalSourceHandle } from "./logical-source.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import type { Db } from "../db.js";
-import type { ConversationSource, ConversationBlock } from "../parsers/types.js";
+import type { ConversationSource, ConversationBlock, PriorBlockResolver } from "../parsers/types.js";
 import type {
   ConversationSourceAlias,
   ConversationSourceDescriptor,
@@ -22,7 +22,7 @@ import {
   type SourceFilesystemIdentity,
 } from "./source-observer.js";
 export { ConversationSourceChangedError } from "./source-observer.js";
-import { getConversationStructureCache } from "./structure-cache.js";
+import { getConversationStructureCache, parseSparseConversationBlockId } from "./structure-cache.js";
 import { MOVED_ALIAS_IS_FURTHER_SQL, setCurrentPath } from "./current-path.js";
 import { parseJsonObjectStrict } from "../row-coerce.js";
 
@@ -449,6 +449,43 @@ export class ConversationSourceStore {
     })();
   }
 
+  /**
+   * Earlier blocks of the published version, for an append parse: calls by
+   * tool id and open cells through the structure cache, each re-read through
+   * its record offset as hydration reads it.
+   */
+  async priorBlocks(conversationId: string): Promise<PriorBlockResolver | undefined> {
+    const source = this.resolveConversation(conversationId);
+    const version = source?.currentVersionId ? this.db.prepare(`SELECT parser_format, parser_version, normalization_version, redaction_epoch
+      FROM conversation_source_versions WHERE id = ?`).get(source.currentVersionId) as { parser_format: string; parser_version: string; normalization_version: string; redaction_epoch: number } | undefined : undefined;
+    if (!source?.currentVersionId || !version) return undefined;
+    const versionId = source.currentVersionId;
+    const epochs = { parserFormat: version.parser_format, parserVersion: version.parser_version, normalizationVersion: version.normalization_version, redactionEpoch: version.redaction_epoch };
+    const cache = getConversationStructureCache(this.db);
+    const read = async (position: number | null) => position === null ? undefined : (await this.readPublishedBlocks(conversationId, position, position + 1))[0];
+    return {
+      toolCall: async toolId => read(cache.findToolPosition(conversationId, toolId, versionId, epochs)),
+      cell: async cellId => read(cache.findCellPosition(conversationId, cellId, versionId, epochs)),
+      awaitingIntent: cache.awaitingIntent(conversationId, versionId, epochs) ?? undefined,
+    };
+  }
+
+  /** Re-reads published blocks `[from, to)` through their record offsets, as hydration reads them. */
+  private async readPublishedBlocks(conversationId: string, from: number, to: number):
+    Promise<Array<Omit<ConversationBlock, "id" | "conversation_id"> & { parentPosition: number | null }>> {
+    if (from >= to) return [];
+    const { ConversationSourceReader } = await import("./source-reader.js");
+    const read = await new ConversationSourceReader(this.db).readRange(conversationId, from, to - 1);
+    if (read.status !== "source") throw new ConversationSourceChangedError(`resumed display blocks are unreadable: ${read.reason}`);
+    return read.value.map(block => {
+      if (block.timestamp === null) throw new Error(`resumed block ${block.position} has no timestamp`);
+      return { position: block.position, type: block.type, role: block.role, content: block.content, timestamp: block.timestamp,
+      parent_id: block.parent_id, dag_uuid: block.dag_uuid, dag_parent_uuid: block.dag_parent_uuid,
+      metadata: parseJsonObjectStrict(block.metadata_json, "resumed block metadata_json") as ConversationBlock["metadata"],
+      parentPosition: block.parent_id === null ? null : parseSparseConversationBlockId(block.parent_id)?.position ?? null };
+    });
+  }
+
   async recordConversation(input: RecordConversationSourceInput): Promise<string> {
     const prepared = await this.prepareConversation(input);
     try {
@@ -559,20 +596,32 @@ export class ConversationSourceStore {
           parentPosition: parent ?? (tool ? tools.get(tool) ?? cache.findToolPosition(input.conversationId, tool, priorId, input) : null),
           recordOffset: range.offset, recordLength: range.length, recordOrdinal: range.ordinal, subBlockOrdinal,
           model: typeof metadata.model === "string" ? metadata.model : null,
-          clientIntentId: typeof metadata.client_intent_id === "string" ? metadata.client_intent_id : null,
+          clientIntentId: null,
           toolEvidence: metadata.display_tool_origin || metadata.display_tool_execution || metadata.display_tool_frame ? {display_tool_origin:metadata.display_tool_origin,display_tool_execution:metadata.display_tool_execution,display_tool_frame:metadata.display_tool_frame} as import("../parsers/types.js").BlockMetadata : undefined,
         };
       });
-      const priorCount = priorId ? cache.blockCount(input.conversationId, priorId, input) : 0;
-      const displayParents = new Map(rows.map(row => [row.position, row.parentPosition]));
-      if (priorId && priorCount === null) throw new ConversationSourceChangedError("append structure generation is missing");
-      cache.replaceRows({
+      const parents = new Map(rows.map(row => [row.position, row.parentPosition]));
+      const manifest = {
         conversation_id: input.conversationId, source_version_id: versionId,
         parser_format: input.parserFormat, parser_version: input.parserVersion,
         normalization_version: input.normalizationVersion, redaction_epoch: input.redactionEpoch,
-        block_count: input.blockCount ?? (priorCount ?? 0) + rows.length,
-      }, rows, tools, priorId, indexDisplayFragments(input.blocks, input.conversationId,
-        position => displayParents.get(position) ?? null));
+        block_count: input.blockCount ?? rows.length,
+      };
+      if (!priorId) {
+        cache.replaceRows(manifest, rows, tools, indexDisplayFragments(input.blocks, input.conversationId, position => parents.get(position) ?? null), input.links);
+      } else {
+        const priorCount = cache.blockCount(input.conversationId, priorId, input);
+        if (priorCount === null) throw new ConversationSourceChangedError("append structure generation is missing");
+        const byPosition = new Map(input.blocks.map(block => [block.position, block]));
+        const base = cache.appendBase(input.conversationId, priorId, input, rows.map(row => ({ position: row.position,
+          revision: blockRevision(byPosition.get(row.position)!, row.parentPosition), recordOffset: row.recordOffset, recordLength: row.recordLength })));
+        if (!base) throw new ConversationSourceChangedError("append diverges from the cached continuation; rebuild the conversation");
+        const resumed = await this.readPublishedBlocks(input.conversationId, base.resume.position, priorCount);
+        for (const block of resumed) parents.set(block.position, block.parentPosition);
+        cache.appendRows(manifest, base, rows, tools, indexDisplayFragments(
+          [...resumed, ...input.blocks.filter(block => block.position >= Math.max(base.resume.position, priorCount))],
+          input.conversationId, position => parents.get(position) ?? null, base.resume.seed), input.links);
+      }
     }
     let proof: LogicalSourceHandle | undefined;
     let publicationIdentity = snapshot.filesystemIdentity;

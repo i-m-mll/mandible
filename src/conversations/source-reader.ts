@@ -5,7 +5,7 @@ import {
 } from "../credential-leak-scan.js";
 import type { Db } from "../db.js";
 import { getAllParsers } from "../parsers/index.js";
-import type { ConversationBlock, ConversationSource, ToolCallPresentationContext } from "../parsers/types.js";
+import type { ConversationBlock, ConversationSource } from "../parsers/types.js";
 import { ConversationSourceStore } from "./source-store.js";
 import { readConversationSourceGeneration } from "./source-generation.js";
 import {
@@ -528,22 +528,22 @@ export class ConversationSourceReader {
         const record = observed.records.get(key);
         if (!record) continue;
         const baseBlockCount = recordRows[0].position - recordRows[0].sub_block_ordinal;
-        const displayToolCalls:ToolCallPresentationContext[]=[];
+        // The record's results link to their admitted parent calls, parsed earlier in this read.
+        const parentCalls=new Map<string,Omit<ConversationBlock,'id'|'conversation_id'>>();
         const presentationParents:string[]=[];
         for(const row of recordRows) {
           if(row.type!=='tool_result' || !row.parent_block_id) continue;
           const parentRow=rowById.get(row.parent_block_id);
           const parent=parentRow ? parsedByPosition.get(parentRow.position) : undefined;
-          const item=parent?.metadata.chat_item;
-          if(parent?.type!=='tool_use' || item?.type!=='tool-call' || item.phase!=='call' || !item.tool_id || !item.tool_name || !item.tool_kind) continue;
-          displayToolCalls.push({id:item.tool_id,name:item.tool_name,kind:item.tool_kind});
+          if(parent?.type!=='tool_use' || typeof parent.metadata.tool_id!=='string') continue;
+          parentCalls.set(parent.metadata.tool_id,parent);
           presentationParents.push(row.parent_block_id);
         }
         const parsed = await parser.parseIncremental({
           filePath: observed.aliasPath,
           raw: `${record.toString("utf8")}\n`,
           nativeSessionId: observed.nativeSessionId,
-          displayToolCalls,
+          resolver: {toolCall: async id => parentCalls.get(id), cell: async () => undefined},
           baseBlockCount,
           baseRecordCount: recordRows[0].record_ordinal,
           sourceHash: observed.version.content_sha256,
@@ -568,38 +568,19 @@ export class ConversationSourceReader {
       if (!block || block.type !== row.type || block.role !== row.role) {
         return ({ status: "stale", reason: "parser output no longer matches structural identity" });
       }
-      const parent = row.parent_block_id ? rowById.get(row.parent_block_id) : undefined;
-      const parentBlock = parent ? parsedByPosition.get(parent.position) : undefined;
-      const linkedToolName = block.type === "tool_result"
-        && typeof block.metadata.tool_name !== "string"
-        && typeof parentBlock?.metadata.tool_name === "string"
-        ? parentBlock.metadata.tool_name
-        : null;
       block.metadata={...block.metadata,...row.tool_evidence};
       const origin=block.metadata.display_tool_origin;
       const originCall=origin ? parsedByPosition.get(origin.position) : undefined;
       if(origin && originCall?.type==='tool_use' && originCall.metadata.tool_id===origin.native_tool_id && originCall.metadata.tool_kind==='custom_tool_call' && ['exec','functions.exec'].includes(originCall.metadata.tool_name ?? '') && (!origin.native_turn_id || originCall.metadata.display_tool_turn_id===origin.native_turn_id) && originCall.metadata.chat_item?.identity.session_id===origin.session_id && originCall.metadata.source_record_ordinal===origin.source_record_ordinal && originCall.metadata.source_sub_block_ordinal===origin.source_sub_block_ordinal && originCall.metadata.tool_name && originCall.metadata.tool_kind) block.metadata.display_tool_operation={origin,name:originCall.metadata.tool_name,kind:originCall.metadata.tool_kind,input:originCall.metadata.tool_input};
-      const withBoundedLinkage = linkedToolName
-        ? {
-            ...block,
-            metadata: {
-              ...block.metadata,
-              tool_name: linkedToolName,
-              ...(block.metadata.chat_item?.type === "tool-call"
-                ? { chat_item: withToolName(block.metadata.chat_item, linkedToolName) }
-                : {}),
-            },
-          }
-        : block;
       const withCodexModel = conversation?.source === "codex"
         && typeof row.normalization_model === "string" && row.normalization_model.length > 0
-        && (withBoundedLinkage.type === "assistant_message" || withBoundedLinkage.type === "thinking")
-        && withBoundedLinkage.metadata.model === undefined
+        && (block.type === "assistant_message" || block.type === "thinking")
+        && block.metadata.model === undefined
         ? {
-          ...withBoundedLinkage,
-          metadata: { ...withBoundedLinkage.metadata, model: row.normalization_model },
+          ...block,
+          metadata: { ...block.metadata, model: row.normalization_model },
         }
-        : withBoundedLinkage;
+        : block;
       const item = withCodexModel.metadata.chat_item;
       const receipt = item?.type === 'message' && item.role === 'user'
         ? this.db.prepare(`SELECT idempotency_key FROM conversation_control_outbox
@@ -791,21 +772,6 @@ export class ConversationSourceReader {
     }
   }
 
-}
-
-function withToolName(
-  item: Extract<NonNullable<ConversationBlock["metadata"]["chat_item"]>, { type: "tool-call" }>,
-  toolName: string,
-): Extract<NonNullable<ConversationBlock["metadata"]["chat_item"]>, { type: "tool-call" }> {
-  const { tool_kind: toolKind, tool_id: toolId, input, output, ...head } = item;
-  return {
-    ...head,
-    tool_name: toolName,
-    ...(toolKind ? { tool_kind: toolKind } : {}),
-    ...(toolId ? { tool_id: toolId } : {}),
-    ...(input !== undefined ? { input } : {}),
-    ...(output !== undefined ? { output } : {}),
-  };
 }
 
 function boundedRecordRows<T>(rows: T[], range: (row: T) => { offset: number; length: number }, budget = Infinity): T[] {

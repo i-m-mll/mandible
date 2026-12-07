@@ -2191,6 +2191,9 @@ function mergeAppendConversationMetadata(
     createdByAgent: result.createdByAgent,
     spawnTasks: result.spawnTasks,
     blocks: result.blocks,
+    intents: result.intents,
+    cells: result.cells,
+    awaitingIntent: result.awaitingIntent,
     ...(result.providerTitle ? { providerTitle: result.providerTitle } : {}),
     ...(result.providerTitleSource ? { providerTitleSource: result.providerTitleSource } : {}),
   };
@@ -2624,6 +2627,7 @@ async function ingestFilePass(
         result = await parser.parseIncremental({
           filePath,
           raw: append.raw,
+          resolver: await new ConversationSourceStore(db).priorBlocks(existing.id),
           baseBlockCount: alreadyIngestedCount,
           baseRecordCount: appendState?.line_count ?? 0,
           sourceHash: append.sourceHash,
@@ -2993,6 +2997,7 @@ async function ingestFilePass(
       structuralMode: isDeltaAppend ? "append" : "replace",
       blockCount: result.conversation.block_count,
       blocks: newBlocks,
+      links: { intents: result.intents, cells: result.cells, awaitingIntent: result.awaitingIntent },
       ...CURRENT_CONVERSATION_SOURCE_EPOCHS,
     });
     let previousVersionId: string | null = null;

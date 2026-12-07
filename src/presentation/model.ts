@@ -29,7 +29,18 @@ export type StreamState = {
   nodes: RenderNode[];
   initEvent: SystemInitEvent | null;
   resultEvent: ResultEvent | null;
+  /** Where a fold over a longer stream must restart to reproduce every node from here on. */
+  resume: FoldResume;
 };
+
+/**
+ * The fold state carried across a restart: the native turn last rendered before
+ * the restart point. A native turn id does not recur once another has started,
+ * so no earlier rendered turn can affect a later node.
+ */
+export type FoldSeed = { renderedTurn?: string };
+/** The earliest source position whose node is still open, or none, with the seed at that point. */
+export type FoldResume = { position: number | null; seed: FoldSeed };
 
 let turnIndexCounter = 0;
 export const TOOL_RESULT_EXCERPT_CHARS = 12000;
@@ -137,7 +148,7 @@ export function boundToolResultBlock(
   };
 }
 
-export function buildStreamState(events: StreamEvent[], standaloneItems = false): StreamState {
+export function buildStreamState(events: StreamEvent[], standaloneItems = false, seed: FoldSeed = {}): StreamState {
   turnIndexCounter = 0;
 
   const nodes: RenderNode[] = [];
@@ -146,7 +157,9 @@ export function buildStreamState(events: StreamEvent[], standaloneItems = false)
   let pendingAssistant: AssistantEvent | null = null;
   let pendingCanonicalTurnId: string | undefined;
   let pendingCanonicalRowKey: string | undefined;
-  const renderedCanonicalTurns = new Set<string>();
+  const renderedCanonicalTurns = new Set<string>(seed.renderedTurn ? [seed.renderedTurn] : []);
+  let renderedTurn = seed.renderedTurn;
+  let pendingStart: FoldResume = { position: null, seed };
   const pendingResults = new Map<string, ToolResultContentBlock>();
   let userMsgIdx = 0;
 
@@ -160,7 +173,10 @@ export function buildStreamState(events: StreamEvent[], standaloneItems = false)
       // after gaps or activity keep distinct content identities.
       const key = pendingCanonicalTurnId && !renderedCanonicalTurns.has(pendingCanonicalTurnId)
         ? pendingCanonicalTurnId : pendingCanonicalRowKey ?? turn.id;
-      if (pendingCanonicalTurnId) renderedCanonicalTurns.add(pendingCanonicalTurnId);
+      if (pendingCanonicalTurnId) {
+        renderedCanonicalTurns.add(pendingCanonicalTurnId);
+        renderedTurn = pendingCanonicalTurnId;
+      }
       nodes.push({
         kind: 'assistant_turn',
         key,
@@ -239,6 +255,7 @@ export function buildStreamState(events: StreamEvent[], standaloneItems = false)
         });
       } else if (item.type === 'message' || item.type === 'plan') {
         if (!pendingAssistant) {
+          pendingStart = { position: source?.position ?? null, seed: { renderedTurn } };
           pendingAssistant = {
             type: 'assistant',
             uuid: turnEventId,
@@ -268,6 +285,7 @@ export function buildStreamState(events: StreamEvent[], standaloneItems = false)
         const toolId = toolItem.phase === 'call' ? source?.blockId ?? nativeToolId : source?.parentBlockId ?? nativeToolId;
         if (toolItem.phase === 'call') {
           if (!pendingAssistant) {
+            pendingStart = { position: source?.position ?? null, seed: { renderedTurn } };
             pendingAssistant = {
               type: 'assistant',
               uuid: turnEventId,
@@ -276,7 +294,7 @@ export function buildStreamState(events: StreamEvent[], standaloneItems = false)
               message: { id: turnEventId, role: 'assistant', content: [] },
             };
             pendingCanonicalTurnId = turnId;
-          pendingCanonicalRowKey = key;
+            pendingCanonicalRowKey = key;
           }
           pendingAssistant.message.content.push({
             type: 'tool_use',
@@ -402,9 +420,10 @@ export function buildStreamState(events: StreamEvent[], standaloneItems = false)
     }
   }
 
+  const resume: FoldResume = pendingAssistant ? pendingStart : { position: null, seed: { renderedTurn } };
   flushPendingTurn();
 
-  return { nodes, initEvent, resultEvent };
+  return { nodes, initEvent, resultEvent, resume };
 }
 
 export function extractTurns(nodes: RenderNode[]): RenderedTurn[] {

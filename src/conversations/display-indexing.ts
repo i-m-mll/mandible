@@ -11,15 +11,31 @@ import {isRoutineActivityStatus} from '../presentation/model.js';
 import { createHash } from 'node:crypto';
 import { readingSpeaker } from './reading-context.js';
 import { defaultDisplayEventsFromBlocks, displayFragmentId } from './display-context.js';
-import { projectDisplayFragments } from '../presentation/fragments.js';
+import { projectResumableDisplayFragments } from '../presentation/fragments.js';
+import type { FoldResume, FoldSeed } from '../presentation/model.js';
 import { presentActivityItems, activityDetailLines } from '../presentation/activity-presentation.js';
 import type { ConversationBlock } from '../parsers/types.js';
 
+/** A digest of everything a block contributes to its derived facts; equal digests mean equal facts. */
+export function blockRevision(block: Omit<ConversationBlock, 'id' | 'conversation_id'>, parentPosition: number | null): string {
+  return createHash('sha256').update(JSON.stringify([block.type, block.role, block.content, block.timestamp, block.metadata, parentPosition])).digest('hex');
+}
+
+/** Display facts derived from a run of blocks, and where the next derivation over a longer transcript restarts. */
+export type DerivedDisplay = IndexWriteBatch & { resume: FoldResume };
+
+/**
+ * Derives display facts from `blocks`, folding from `seed`. To extend a
+ * transcript, pass the blocks from the previous derivation's resume position
+ * on, with its seed: the facts at and after that position then equal a
+ * derivation over the whole transcript.
+ */
 export function indexDisplayFragments(blocks: readonly Omit<ConversationBlock, 'id' | 'conversation_id'>[],
-  conversationId: string, parentPosition: (position: number) => number | null): IndexWriteBatch {
+  conversationId: string, parentPosition: (position: number) => number | null, seed: FoldSeed = {}): DerivedDisplay {
   const events = defaultDisplayEventsFromBlocks(blocks.map(block => ({ ...block, parentPosition: parentPosition(block.position) })), conversationId);
   const sourceByPosition=new Map(blocks.map(block=>[block.position,block]));
-  const fragments = projectDisplayFragments(events, true).flatMap(fragment => {
+  const projected = projectResumableDisplayFragments(events, true, seed);
+  const fragments = projected.fragments.flatMap(fragment => {
     if (fragment.position === undefined) return [];
     const node = fragment.node;
     const coordinate = { position: fragment.position, part: fragment.part };
@@ -65,9 +81,7 @@ export function indexDisplayFragments(blocks: readonly Omit<ConversationBlock, '
   const positions = blocks.map(block => {
     const item = block.metadata.chat_item;
     const usage = block.metadata.token_usage;
-    return { position: block.position, speaker: readingSpeaker(block.role), revision: createHash('sha256').update(JSON.stringify([
-      block.type, block.role, block.content, block.timestamp, block.metadata, parentPosition(block.position),
-    ])).digest('hex'), handoff: [...(item ? [chatItemIdentityRecipe(item,{allowTranscriptCoordinates:true})].filter((key):key is IndexKeyRecipe=>key!==null) : []),...(block.metadata.client_intent_id ? [{kind:'intent' as const,id:block.metadata.client_intent_id}] : [])],
+    return { position: block.position, speaker: readingSpeaker(block.role), revision: blockRevision(block, parentPosition(block.position)), handoff: [...(item ? [chatItemIdentityRecipe(item,{allowTranscriptCoordinates:true})].filter((key):key is IndexKeyRecipe=>key!==null) : [])],
       turnId: item?.identity.native_turn_id,
       ...(block.metadata.display_tool_origin ? {presentationDependencies:[block.metadata.display_tool_origin.position]} : {}),
       ...(item?.type==='message'&&item.role==='assistant' ? {response:{identity:item.provenance.source==='verified-provider-transcript' ? {kind:'response-record' as const,provider:item.identity.provider,sessionId:item.identity.session_id,recordOrdinal:item.identity.source_record_ordinal} : {kind:'response-native' as const,provider:item.identity.provider,sessionId:item.identity.session_id,turnId:item.identity.native_turn_id??null,nativeId:item.identity.native_item_id??null},classification:item.content_completion==='complete'?item.assistant_response??'unknown':'unknown'}} : {}),
@@ -76,7 +90,7 @@ export function indexDisplayFragments(blocks: readonly Omit<ConversationBlock, '
         ? { usage: { key: typeof block.metadata.provider_message_id === 'string' ? block.metadata.provider_message_id : `record:${item.identity.source_record_ordinal}`,
           input: usage.input, output: usage.output } } : {}) };
   });
-  return { fragments, aliases, positions };
+  return { fragments, aliases, positions, resume: projected.resume };
 }
 
 /** Source-backed nodes use the same explicit constructors as their hydrated disclosures. */
