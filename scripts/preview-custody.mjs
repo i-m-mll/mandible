@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolvesToProductionDbPath as samePath } from '../cli/production-db-guard.cjs';
-import { getUserHome } from '../src/platform-paths.ts';
+import { getMandibleCacheDir, getUserHome } from '../src/platform-paths.ts';
 import { ownedRunIdentityMatches, saveOwnedMetadata, ownedRunReceipt, processReleaseBlocked } from './owned-run.mjs';
 import { withPreviewLock } from './preview-lock.mjs';
 
@@ -121,7 +121,7 @@ export async function releasePreviewConsumer(reservation) {
   });
 }
 
-const defaultPreviewBaseDir = () => path.join(getUserHome(), '.cache', 'mandible', 'previews');
+const defaultPreviewBaseDir = () => path.join(getMandibleCacheDir(), 'previews');
 const defaultMandibleHome = () => path.join(getUserHome(), '.mandible');
 
 /** Whether `base` is the user's default previews cache, whose previews keep their sockets and outboxes in the user's local-API directory. */

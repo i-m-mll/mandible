@@ -32,6 +32,7 @@ import {
   seedPreviewUserPreferences,
   seedProjectedConversationStructureCache,
 } from "./iab-preview.mjs";
+import { getMandibleCacheDir } from "../src/platform-paths.ts";
 
 const USAGE = `Usage: bun scripts/route-cost-sweep.ts [options]
 
@@ -1223,7 +1224,7 @@ async function main() {
   if (opts.representative && (opts.diagnostic || opts["cpu-prof"] || opts["fresh-each"] || opts.evict || opts.only || passes !== 2 || thresholdMs !== HANDLER_TURN_BUDGET_MS)) throw new Error("Representative plan requires two passes, the production threshold and no diagnostic/only/fresh-each/eviction/profile overrides");
   budget = sweepBudgetForEnvironment(totalMs);
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "");
-  const workRoot = path.resolve(opts["work-root"] ?? path.join(os.homedir(), ".cache", "mandible", "route-cost-sweep"));
+  const workRoot = path.resolve(opts["work-root"] ?? path.join(getMandibleCacheDir(), "route-cost-sweep"));
   fs.mkdirSync(workRoot, { recursive: true, mode: 0o700 });
   const root = fs.mkdtempSync(path.join(workRoot, `run-${stamp}-`));
   const dbCopy = path.join(root, "mandible.db");
@@ -1296,7 +1297,7 @@ async function main() {
       projectedDb: dbCopy,
       signal: budget.controller.signal,
     }));
-    await phase("cache_preparation", () => copySqlite(path.join(os.homedir(), ".cache", "mandible", "conversations", "search-cache.db"), path.join(conversationsDir, "search-cache.db")));
+    await phase("cache_preparation", () => copySqlite(path.join(getMandibleCacheDir(), "conversations", "search-cache.db"), path.join(conversationsDir, "search-cache.db")));
     const cacheSnapshot = path.join(root, "seeded-conversations");
     fs.mkdirSync(conversationsDir, { recursive: true });
     if (!opts.representative) await phase("cache_preparation", () => fs.cpSync(conversationsDir, cacheSnapshot, { recursive: true }));
@@ -1541,7 +1542,7 @@ async function supervisedMain() {
   const started = parentBudget.started;
   const totalMs = parentBudget.totalMs;
   if (!Number.isFinite(totalMs) || totalMs <= 5_000 || (opts.diagnostic && totalMs > 45_000)) throw new Error("Invalid sweep total budget");
-  const workRoot = path.resolve(opts["work-root"] ?? path.join(os.homedir(), ".cache", "mandible", "route-cost-sweep"));
+  const workRoot = path.resolve(opts["work-root"] ?? path.join(getMandibleCacheDir(), "route-cost-sweep"));
   fs.mkdirSync(workRoot, { recursive: true, mode: 0o700 });
   const review = Date.parse(opts['review-by'] ?? '');
   if (opts.keep && (!opts.project || !opts['work-unit'] || !opts.reason?.trim() || !Number.isFinite(review) || review <= Date.now() || review > Date.now() + 7 * 86400000)) throw new Error('--keep requires --project, --work-unit, --reason and --review-by within seven days');

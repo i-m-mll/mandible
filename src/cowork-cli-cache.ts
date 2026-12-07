@@ -4,8 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Logger } from "./types.js";
+import { getMandibleCacheDir } from "./platform-paths.js";
 
-const DEFAULT_COWORK_CLI_CACHE_DIR = path.join(userHome(), ".cache", "mandible", "cli");
+const DEFAULT_COWORK_CLI_CACHE_DIR = path.join(getMandibleCacheDir(), "cli");
 const CLI_SOURCE_DIR = "cli";
 const CLI_REFERENCE_SOURCE = path.join("docs", "cli-reference.md");
 

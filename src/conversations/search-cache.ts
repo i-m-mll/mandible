@@ -7,7 +7,7 @@ import SqliteDatabase from "../sqlite.js";
 import { maskUnverifiedCandidates } from "../credential-leak-scan.js";
 import { getDaemonLogger } from "../daemon-log.js";
 import type { Db } from "../db.js";
-import { getUserHome } from "../platform-paths.js";
+import { getMandibleCacheDir } from "../platform-paths.js";
 import { ConversationSourceReader, type SourceScanProgress } from "./source-reader.js";
 import type { SourceReadResult, SourceReadFailureKind } from "./source-types.js";
 import { ConversationSourceStore } from "./source-store.js";
@@ -176,7 +176,7 @@ export function defaultConversationSearchCachePath(db?: Db): string {
   if ((process.env.VITEST === "true" || process.env.NODE_ENV === "test") && dbName && dbName !== ":memory:") {
     return `${dbName}.conversation-cache.db`;
   }
-  return path.join(getUserHome(), ".cache", "mandible", "conversations", "search-cache.db");
+  return path.join(getMandibleCacheDir(), "conversations", "search-cache.db");
 }
 
 export class SourceBackedConversationSearchSourceAdapter implements ConversationSearchSourceAdapter {
