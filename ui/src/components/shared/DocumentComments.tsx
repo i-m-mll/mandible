@@ -1,12 +1,14 @@
-import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, type RefObject, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FadeText } from '@window-shell/react/indicators';
 import { ArrowUp, Check, History, Link, MessageSquare, Pencil, Trash2, UserRound } from 'lucide-react';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { usePersistedViewState } from '../../hooks/usePersistedViewState';
 import { formatRelativeTime } from '../../lib/format';
-import type { MarkdownDocumentHandle, MarkdownSourceRange } from '../MarkdownDocument';
+import type { CommentedDocument, MarkdownSourceRange } from '../MarkdownDocument';
 import { movedCommentRangeKey } from '../../retired-view-state';
 import { appTip } from './AppHoverTips';
+import { CommentHighlightsContext } from './comment-highlights';
+import { commentPlacement, type CommentPlacement } from './comment-margin';
 import { ContextualAction } from './ContextualAction';
 import { DetailPaneNotice } from './DetailPaneNotice';
 import { OfficialProviderMark, type OfficialProviderMarkKind } from './OfficialProviderMark';
@@ -283,10 +285,10 @@ type PaneGeometry = {
   marginStart: number;
   popupLeft: number;
   popupRight: number;
-  shift: number | null;
+  placement: CommentPlacement;
 };
 
-const commentCardWidthRem = 16;
+const commentCardWidthRem = { min: 12, max: 16 };
 
 function commentScrollports(element: HTMLElement) {
   const scrollports: HTMLElement[] = [];
@@ -308,7 +310,7 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
   selection: DocumentCommentSelection | null;
   gutterSelection?: { range: MarkdownSourceRange; send: CommentWrite };
   readingMeasure?: 'prose' | 'document';
-  documentRef?: RefObject<MarkdownDocumentHandle | null>;
+  documentRef?: RefObject<CommentedDocument | null>;
   position?: (range: MarkdownSourceRange, id?: string) => DOMRect | null;
   drawer?: boolean;
   navigationKey?: string;
@@ -387,9 +389,9 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
       }
       const next: Record<string, Geometry> = {};
       const origin = outer.getBoundingClientRect();
-      const textWidth = content.getBoundingClientRect().width;
+      const text = content.getBoundingClientRect();
       const gap = parseFloat(getComputedStyle(flow).columnGap) || 0;
-      const cardWidth = commentCardWidthRem * parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
       const body = detailBody?.getBoundingClientRect();
       let left = Math.max(0, body?.left ?? 0);
       let right = Math.min(document.documentElement.clientWidth, body?.right ?? window.innerWidth);
@@ -403,13 +405,12 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
         top = Math.max(top, bounds.top + port.clientTop);
       }
       const bottom = Math.min(window.innerHeight, body?.bottom ?? window.innerHeight);
-      const marginStart = textWidth + gap;
-      const shift = Math.max(0, origin.left + marginStart + cardWidth - right);
       const pane = {
         left: left - origin.left, right: right - origin.left, top: top - origin.top, bottom: bottom - origin.top,
-        gap, marginStart,
+        gap, marginStart: text.right - origin.left + gap,
         popupLeft: Math.max(left, origin.left) - origin.left, popupRight: Math.min(right, origin.right) - origin.left,
-        shift: shift <= Math.max(0, origin.left - left) ? shift : null,
+        placement: commentPlacement({ textRight: text.right, paneRight: right, gap,
+          minCard: commentCardWidthRem.min * rem, maxCard: commentCardWidthRem.max * rem }),
       };
       const measure = (key: string, range: MarkdownSourceRange, id?: string) => {
         const rect = position?.(range, id) ?? documentRef?.current?.bounds(range);
@@ -451,22 +452,44 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
 
   useLayoutEffect(() => refreshGeometry.current?.());
 
+  const shownIds = shown.map(thread => thread.id).join('\n');
+  const highlights = useMemo(() => ({
+    threads: new Set(shownIds ? shownIds.split('\n') : []),
+    active: new Set([controller.selected, controller.hovered].filter((id): id is string => id !== null)),
+  }), [shownIds, controller.selected, controller.hovered]);
+  const focusTarget = useRef<{ kind: 'card' | 'highlight'; id: string } | null>(null);
   useLayoutEffect(() => {
-    const content = documentContent.current;
-    if (!content) return;
-    const mark = () => {
-      for (const element of content.querySelectorAll<HTMLElement>('[data-markdown-range-id]')) {
-        if (element.closest('.document-comment-surface__text') !== content) continue;
-        const id = element.dataset.markdownRangeId;
-        element.toggleAttribute('data-comment-active', id === controller.selected || id === controller.hovered);
-      }
-    };
-    mark();
-    const observer = new MutationObserver(mark);
-    observer.observe(content, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [controller.selected, controller.hovered]);
-
+    const target = focusTarget.current;
+    if (!target) return;
+    focusTarget.current = null;
+    const id = CSS.escape(target.id);
+    const element = target.kind === 'highlight'
+      ? documentContent.current?.querySelector<HTMLElement>(`[data-markdown-range-id="${id}"][tabindex]`)
+      : surface.current?.querySelector<HTMLElement>(pane?.placement.kind === 'margin'
+        ? `[data-thread="${id}"] > .document-comment` : '.document-comments__thread-popover > .document-comment');
+    element?.focus({ preventScroll: true });
+  });
+  const openFromHighlight = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target instanceof HTMLElement && event.target.matches('[data-markdown-range-id][tabindex]') ? event.target : null;
+    const id = target?.dataset.markdownRangeId;
+    if (!id || !shown.some(thread => thread.id === id)) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      focusTarget.current = { kind: 'card', id };
+      controller.select(id);
+    } else if (event.key === 'Escape' && controller.selected === id) {
+      event.preventDefault();
+      controller.select(null);
+    }
+  };
+  const closeToHighlight = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    const id = (event.target as Element).closest<HTMLElement>('[data-thread]')?.dataset.thread ?? controller.selected;
+    if (!id) return;
+    event.preventDefault();
+    focusTarget.current = { kind: 'highlight', id };
+    controller.select(null);
+  };
   const hoveredId = (target: EventTarget | null) => {
     if (!(target instanceof Element) || target.closest('.document-comment-surface__text') !== documentContent.current) return null;
     return target.closest<HTMLElement>('[data-markdown-range-id]')?.dataset.markdownRangeId ?? null;
@@ -536,13 +559,15 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
     rail.style.visibility = 'visible';
   });
 
-  const wide = pane?.shift != null;
-  const shift = (ordered.length > 0 || compose) ? pane?.shift ?? 0 : 0;
-  return <div className="document-comment-surface" ref={surface} data-reading-measure={readingMeasure} data-comment-margin={wide}
-    style={{ '--comment-card-width': `${commentCardWidthRem}rem`, '--comment-margin-start': `${pane?.marginStart ?? 0}px`,
+  const placement = pane?.placement ?? { kind: 'popover' };
+  return <CommentHighlightsContext.Provider value={highlights}>
+  <div className="document-comment-surface" ref={surface} data-reading-measure={readingMeasure}
+    data-comment-margin={placement.kind === 'margin'}
+    style={{ '--comment-card-width': placement.kind === 'margin' ? `${placement.cardWidth}px` : `${commentCardWidthRem.max}rem`,
+      '--comment-margin-start': `${pane?.marginStart ?? 0}px`,
       '--comment-pane-left': `${pane?.popupLeft ?? 0}px`, '--comment-pane-right': `${pane?.popupRight ?? 0}px` }}>
-    <div className="document-comment-surface__layout" ref={layout} style={{ insetInlineStart: `${-shift}px` }}>
-      <div className="document-comment-surface__text" ref={documentContent}
+    <div className="document-comment-surface__layout" ref={layout}>
+      <div className="document-comment-surface__text" ref={documentContent} onKeyDown={openFromHighlight}
         onPointerDown={event => {
           if (event.button === 0 && event.target instanceof Element
             && event.target.closest('.document-comment-surface__text') === documentContent.current) {
@@ -566,7 +591,7 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
           const origin = surface.current!.getBoundingClientRect();
           setContextMenu({ x: event.clientX - origin.left, y: event.clientY - origin.top });
         }}>{children}</div>
-      {ordered.length > 0 && <div className="document-comments__margin" ref={margin}>
+      {ordered.length > 0 && <div className="document-comments__margin" ref={margin} onKeyDown={closeToHighlight}>
         {ordered.map(thread => {
           const top = Math.max(geometry[thread.id].top, lowerEdge);
           const gap = top - lowerEdge;
@@ -582,16 +607,6 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
       </div>}
     </div>
     {panelError && <DetailPaneNotice severity="error" density="compact">{panelError}</DetailPaneNotice>}
-    {ordered.length > 0 && <div className="document-comments__gutter">
-      {ordered.map(thread => <div key={thread.id} style={{ top: geometry[thread.id].top }}>
-        <ContextualAction presentation="compact" aria-label="Open comment" {...appTip('Comment')}
-          aria-pressed={controller.selected === thread.id}
-          onPointerEnter={() => controller.hover(thread.id)} onPointerLeave={() => controller.hover(null)}
-          onClick={() => controller.select(controller.selected === thread.id ? null : thread.id)}>
-          <MessageSquare className="app-icon" aria-hidden="true" />
-        </ContextualAction>
-      </div>)}
-    </div>}
     {liveSelection && railVisible && <div ref={railRef} className="sidebar-search-filter__panel sidebar-search-filter__panel--popover document-comments__popover document-comments__rail"
       role={contextMenu ? 'group' : 'toolbar'} aria-label="Selection actions"
       onPointerDown={event => event.preventDefault()}
@@ -603,9 +618,10 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
         }
       }}>{actions}</div>}
     {activeThread && popup && !composer && <div className="sidebar-search-filter__panel sidebar-search-filter__panel--popover document-comments__popover document-comments__thread-popover"
-      style={{ '--comment-x': `${popup.center}px`, '--comment-y': `${popup.bottom}px` }}>
+      style={{ '--comment-x': `${popup.center}px`, '--comment-y': `${popup.bottom}px` }} onKeyDown={closeToHighlight}>
       <DocumentCommentCard key={activeThread.id} controller={controller} thread={activeThread} />
     </div>}
     {drawer && <DocumentCommentsDrawer key={controller.scopeKey} controller={controller} threads={threads} onNavigate={navigation} />}
-  </div>;
+  </div>
+  </CommentHighlightsContext.Provider>;
 }

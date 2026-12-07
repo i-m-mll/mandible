@@ -20,7 +20,7 @@ function Fixture(): JSX.Element {
       {Array.from({ length: 6 }, (_, index) => <p key={index}>{filler}</p>)}
       <p><span id="selection-anchor">selection</span> {filler}</p>
       {Array.from({ length: 2 }, (_, index) => <p key={index}>{filler}</p>)}
-      <p>{filler} <span id="thread-anchor">thread anchor</span></p>
+      <p>{filler} <span id="thread-anchor" data-markdown-range-id="thread" tabIndex={0} role="button" aria-label="Open comment">thread anchor</span></p>
       {Array.from({ length: 6 }, (_, index) => <p key={index}>{filler}</p>)}
     </DocumentCommentSurface>
   </div>;

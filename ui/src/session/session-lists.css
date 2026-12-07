@@ -97,10 +97,36 @@ button.session-list__link:hover .session-list__name {
   text-align: right;
 }
 
-.session-overview-list__item .session-list__link > svg {
+.session-overview-list__toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+.session-overview-list__ordinal:hover { color: var(--text-secondary); }
+
+.session-overview-list__ordinal:focus-visible,
+.session-overview-list__chevron:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.session-overview-list__chevron {
+  display: flex;
   flex: none;
-  align-self: center;
+  align-items: center;
+  align-self: flex-start;
+  height: calc(var(--list-row-line-height) * var(--list-row-text-size));
   color: var(--text-muted);
+}
+
+.session-overview-list__title {
+  min-width: 0;
+  color: var(--text-primary);
 }
 
 .session-overview-list__outcome {
@@ -113,4 +139,14 @@ button.session-list__link:hover .session-list__name {
 
 .session-overview-list__body {
   padding: 4px 0 8px calc(1.5ch + 6px);
+}
+
+.session-overview-list__item > .reference-row__detail {
+  grid-column: 1 / -1;
+}
+
+.session-overview-list__title > .markdown-document {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
 }
