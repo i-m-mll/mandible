@@ -15,7 +15,7 @@ let cacheDir = "";
 let db: Db;
 let writer: ProseIndexWriter;
 let search: ProseIndexSearch;
-const saved = { HOME: process.env.HOME, MANDIBLE_CONFIG_DIR: process.env.MANDIBLE_CONFIG_DIR, MANDIBLE_CONVERSATION_CACHE_DB: process.env.MANDIBLE_CONVERSATION_CACHE_DB };
+const saved = { HOME: process.env.HOME, MANDIBLE_CONFIG_DIR: process.env.MANDIBLE_CONFIG_DIR, MANDIBLE_CONVERSATION_CACHE_DIR: process.env.MANDIBLE_CONVERSATION_CACHE_DIR };
 
 function record(sessionId: string, uuid: string, role: "user" | "assistant", text: string, second: number): string {
   return `${JSON.stringify({
@@ -45,7 +45,7 @@ beforeEach(() => {
   cacheDir = path.join(tempDir, "cache");
   process.env.HOME = path.join(tempDir, "home");
   process.env.MANDIBLE_CONFIG_DIR = path.join(tempDir, "config");
-  process.env.MANDIBLE_CONVERSATION_CACHE_DB = path.join(cacheDir, "search-cache.db");
+  process.env.MANDIBLE_CONVERSATION_CACHE_DIR = cacheDir;
   db = migratedMemoryDb();
   setDb(db);
   configureIngestionWorker(() => {}, () => {});
@@ -70,18 +70,21 @@ it("backfills unindexed conversations and ranks a conversation holding every que
   const one = writeSession("22222222-2222-4222-8222-222222222222", [["user", "Tell me about the quokka habitat"], ["assistant", "It lives on islands."]]);
   await ingestBatchForWorker([both, one], true);
 
-  expect((await search.search({ text: "quokka", mode: "words", limit: 10 })).coverage).toMatchObject({ eligible: 2, indexed: 0, unindexed: 2 });
+  expect((await search.search({ text: "quokka", limit: 10 })).coverage).toMatchObject({ eligible: 2, indexed: 0, unindexed: 2 });
 
   const pass = await writer.backfill();
   expect(pass.indexed).toBe(2);
 
-  const words = await search.search({ text: "Narwhal QUOKKA", mode: "words", limit: 10 });
+  const words = await search.search({ text: "Narwhal QUOKKA", limit: 10 });
   expect(words.coverage).toMatchObject({ eligible: 2, indexed: 2, unindexed: 0 });
   expect(words.hits.map(hit => hit.conversationId)).toEqual([conversationFor(both), conversationFor(one)]);
   expect(words.hits[0].matchedTerms).toBe(2);
 
-  expect((await search.search({ text: "quokka habitat", mode: "phrase", limit: 10 })).hits.map(hit => hit.conversationId)).toEqual([conversationFor(one)]);
-  expect((await search.search({ text: "habitat quokka", mode: "phrase", limit: 10 })).hits).toEqual([]);
+  expect((await search.search({ text: '"quokka habitat"', limit: 10 })).hits.map(hit => hit.conversationId)).toEqual([conversationFor(one)]);
+  expect((await search.search({ text: '"habitat quokka"', limit: 10 })).hits).toEqual([]);
+  const mixed = await search.search({ text: '"quokka habitat" islands', limit: 10 });
+  expect(mixed.terms).toBe(2);
+  expect(mixed.hits.map(hit => [hit.conversationId, hit.matchedTerms])).toEqual([[conversationFor(one), 2]]);
 });
 
 it("indexes a live append through the ingestion publication without a backfill", async () => {
@@ -92,7 +95,7 @@ it("indexes a live append through the ingestion publication without a backfill",
   fs.appendFileSync(file, record(sessionId, `${sessionId}-2`, "user", "Now mention the axolotl", 2));
   await ingestBatchForWorker([file], false);
 
-  const result = await search.search({ text: "axolotl", mode: "words", limit: 10 });
+  const result = await search.search({ text: "axolotl", limit: 10 });
   expect(result.hits.map(hit => hit.conversationId)).toEqual([conversationFor(file)]);
   expect(result.coverage).toMatchObject({ eligible: 1, indexed: 1, unindexed: 0 });
 });
@@ -119,7 +122,7 @@ it("prepares conversations without a ready structure generation before indexing 
   await writer.backfill();
 
   expect(prepared.sort()).toEqual([...ids].sort());
-  const result = await search.search({ text: "okapi", mode: "words", limit: 10 });
+  const result = await search.search({ text: "okapi", limit: 10 });
   expect(result.hits.map(hit => hit.conversationId)).toEqual([ids[0]]);
   expect(result.coverage).toMatchObject({ eligible: 2, indexed: 1, unindexed: 1 });
 });
@@ -133,10 +136,10 @@ it("reindexes into a new file when the redaction epoch changes", async () => {
   createUser(db, { slug: "agent", kind: "agent", display_name: "Agent" });
   addCredential(db, "agent", { type: "api_token", fingerprint: "f".repeat(64), label: "token" } as never);
 
-  expect((await search.search({ text: "pangolin", mode: "words", limit: 10 })).coverage).toMatchObject({ indexed: 0, unindexed: 1 });
+  expect((await search.search({ text: "pangolin", limit: 10 })).coverage).toMatchObject({ indexed: 0, unindexed: 1 });
   await writer.backfill();
   const after = indexFiles();
   expect(after).toHaveLength(1);
   expect(after).not.toEqual(before);
-  expect((await search.search({ text: "pangolin", mode: "words", limit: 10 })).hits.map(hit => hit.conversationId)).toEqual([conversationFor(file)]);
+  expect((await search.search({ text: "pangolin", limit: 10 })).hits.map(hit => hit.conversationId)).toEqual([conversationFor(file)]);
 });

@@ -331,11 +331,15 @@ conversation_search_coverage_warning() {
       repair_failed: "transcript could not be indexed",
       repair_unavailable: "transcript could not be indexed"
     } as $text
-    | select(.coverage.complete == false and .coverage.stopped != "match_limit")
-    | if .coverage.stopped == "deadline"
-      then "Stopped at the deadline: searched \(.coverage.scanned) of \(.coverage.eligible) conversations."
-      else "Searched \(.coverage.scanned) of \(.coverage.eligible) conversations. Not searched:" end,
-      (.coverage.unread | to_entries[] | "  \(.value.count) \($text[.key] // "transcript not indexed yet") (\(.key)), e.g. \(.value.examples | join(", "))")'
+    | if .coverage.unindexed != null then
+        select(.coverage.unindexed > 0) | "\(.coverage.unindexed) of \(.coverage.eligible) conversations are not indexed yet; --exact scans them."
+      else
+        select(.coverage.complete == false and .coverage.stopped != "match_limit")
+        | if .coverage.stopped == "deadline"
+          then "Stopped at the deadline: searched \(.coverage.scanned) of \(.coverage.eligible) conversations."
+          else "Searched \(.coverage.scanned) of \(.coverage.eligible) conversations. Not searched:" end,
+          (.coverage.unread | to_entries[] | "  \(.value.count) \($text[.key] // "transcript not indexed yet") (\(.key)), e.g. \(.value.examples | join(", "))")
+      end'
 }
 
 conversation_search() {

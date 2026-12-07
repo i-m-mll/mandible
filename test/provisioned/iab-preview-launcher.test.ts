@@ -612,7 +612,7 @@ function previewContractEnv(details: {
     ),
     MANDIBLE_PREVIEW_ROOT: details.previewRoot,
     MANDIBLE_CONVERSATION_STRUCTURE_DB: path.join(conversations, "structure.db"),
-    MANDIBLE_CONVERSATION_CACHE_DB: path.join(conversations, "search-cache.db"),
+    MANDIBLE_CONVERSATION_CACHE_DIR: conversations,
     MANDIBLE_STDERR_LOG_PATH: path.join(details.previewRoot, "stderr.log"),
     MANDIBLE_STDOUT_LOG_PATH: path.join(details.previewRoot, "stdout.log"),
     MANDIBLE_CLI_CACHE_DIR: path.join(details.previewRoot, "cli"),
@@ -1128,7 +1128,7 @@ describe("iab-preview launcher", () => {
       MANDIBLE_FILE_RPC_DIR: path.join(previewRoot, "agent-rpc"),
       MANDIBLE_CONFIG_DIR: path.join(previewRoot, "config"),
       MANDIBLE_CONVERSATION_STRUCTURE_DB: path.join(previewConversations, "structure.db"),
-      MANDIBLE_CONVERSATION_CACHE_DB: path.join(previewConversations, "search-cache.db"),
+      MANDIBLE_CONVERSATION_CACHE_DIR: previewConversations,
       MANDIBLE_STDERR_LOG_PATH: path.join(previewRoot, "stderr.log"),
       MANDIBLE_CLI_CACHE_DIR: path.join(previewRoot, "cli"),
     });
@@ -1140,15 +1140,15 @@ describe("iab-preview launcher", () => {
     const sharedCache = path.join(os.homedir(), ".cache", "mandible");
     expect(payload.instanceEnv.MANDIBLE_CONVERSATION_STRUCTURE_DB)
       .not.toBe(path.join(sharedCache, "conversations", "structure.db"));
-    expect(payload.instanceEnv.MANDIBLE_CONVERSATION_CACHE_DB)
-      .not.toBe(path.join(sharedCache, "conversations", "search-cache.db"));
+    expect(payload.instanceEnv.MANDIBLE_CONVERSATION_CACHE_DIR)
+      .not.toBe(path.join(sharedCache, "conversations"));
     expect(payload.instanceEnv.MANDIBLE_STDERR_LOG_PATH)
       .not.toBe(path.join(sharedCache, "launchd-stderr.log"));
     expect(payload.instanceEnv.MANDIBLE_CLI_CACHE_DIR)
       .not.toBe(path.join(sharedCache, "cli"));
     for (const key of [
       "MANDIBLE_CONVERSATION_STRUCTURE_DB",
-      "MANDIBLE_CONVERSATION_CACHE_DB",
+      "MANDIBLE_CONVERSATION_CACHE_DIR",
       "MANDIBLE_STDERR_LOG_PATH",
       "MANDIBLE_CLI_CACHE_DIR",
       "MANDIBLE_ARTIFACT_DIR",

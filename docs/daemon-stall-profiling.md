@@ -221,8 +221,8 @@ budget gate. Candidate acceptance runs it before the native build.
   `~/.cache/mandible/route-cost-sweep/`, then starts a preview daemon of the
   checkout on that copy. The backup preserves the source's page layout rather
   than compacting it, so `--evict` cold reads reflect the live ledger's layout.
-  The saved database used to restore measurement trials and the search-cache
-  copy use the same backup API. The preview also gets a projected copy of the
+  The saved database used to restore measurement trials and the copy of the
+  conversation prose index use the same backup API. The preview also gets a projected copy of the
   conversation structure cache.
 - The route list is `operations.routes` from `/api/instance`, which is the
   router's operation catalog.

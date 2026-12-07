@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { fullTextQueryKey, isFullTextSearch, pendingSearch, type SearchUpdate, type SearchQuery } from "../conversations/full-text-search-jobs.js";
+import { fullTextQueryKey, isExactSearchJob, pendingSearch, type SearchUpdate, type SearchQuery } from "../conversations/full-text-search-jobs.js";
 import { FULL_TEXT_SEARCH_OBSERVER_LEASE_MS, unsettledCoverage, type FullTextSearchPending, type FullTextSearchProgress } from "../conversations/full-text-search-contract.js";
 import { repairConversationSourceReadiness } from "../ingestion.js";
 import { Worker } from "node:worker_threads";
@@ -166,7 +166,7 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
       if (closing)
         return Promise.reject(new Error("ledger reader pool is closing"));
       const query = "query" in params ? params.query as SearchQuery : undefined;
-      if (query && isFullTextSearch(kind, query)) {
+      if (query && isExactSearchJob(kind, query)) {
         const key = fullTextQueryKey(kind, query);
         const requested = query.search_id;
         const previousId = searchKeys.get(key);
