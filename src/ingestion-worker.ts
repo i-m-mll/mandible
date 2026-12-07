@@ -1,11 +1,14 @@
 import { isSqliteBusy } from "./sqlite.js";
 import { parentPort, workerData } from "node:worker_threads";
 import { openDb, setDb } from "./db.js";
+import { ProseIndexWriter } from "./conversations/prose-index.js";
 import {
   configureIngestionWorker,
+  configureProseIndexWriter,
   ingestBatchForWorker,
   ingestedPathNeedsFollowup,
   reconcileForWorker,
+  repairConversationSourceReadiness,
   triggerFullIngestForWorker,
 } from "./ingestion.js";
 import type { IngestionWorkerRequest, IngestionWorkerResponse } from "./ingestion-worker-protocol.js";
@@ -72,10 +75,25 @@ const service = new IngestionWorkerService({
   reconcile: (startup, cooperate, ingest) => withBusyRetry(() => reconcileForWorker(startup, cooperate, ingest)),
   fullIngest: (cooperate, ingest) => withBusyRetry(() => triggerFullIngestForWorker(cooperate, ingest)),
 });
+// The backfill prepares structure through this worker's own queue as a
+// non-priority request, so selected reads are served ahead of it.
+const proseIndex = new ProseIndexWriter(db, {
+  prepare: (conversationId) => repairConversationSourceReadiness(db, conversationId, {
+    priority: false,
+    actor: {
+      ingest: async (paths, forceFull = false, bypassSameMtimeUnchanged = false, priority = false) => {
+        await service.execute({ kind: "ingest", paths, forceFull, bypassSameMtimeUnchanged, priority });
+      },
+    },
+  }),
+});
+const proseIndexStop = new AbortController();
+configureProseIndexWriter(proseIndex);
 port.on("message", (request: IngestionWorkerRequest) => {
   void handle(request);
 });
 send({ kind: "ready" });
+void proseIndex.run({ signal: proseIndexStop.signal, log: logger });
 
 async function handle(
   request: IngestionWorkerRequest,
@@ -122,5 +140,7 @@ async function withBusyRetry<T>(operation: () => Promise<T>): Promise<T> {
 process.once("exit", () => {
   clearInterval(checkpointTimer);
   clearInterval(structureSweepTimer);
+  proseIndexStop.abort();
+  try { proseIndex.close(); } catch { /* best effort */ }
   try { db.close(); } catch { /* best effort */ }
 });

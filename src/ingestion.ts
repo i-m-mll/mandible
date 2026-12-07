@@ -51,6 +51,7 @@ import type {
 } from "./parsers/types.js";
 import { canUseDefaultIngestionWorker, IngestionActor } from "./ingestion-actor.js";
 import { ConversationSourceChangedError, ConversationSourceStore } from "./conversations/source-store.js";
+import type { ProseIndexPublication, ProseIndexWriter } from "./conversations/prose-index.js";
 import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from "./conversations/source-types.js";
 import { readConversationSourceReadiness, type ConversationSourceReadiness } from "./conversations/source-readiness.js";
 import { backfillConversationLineageOnce } from "./conversations/lineage-backfill.js";
@@ -1000,15 +1001,18 @@ export function selectedConversationSourceEpochIsCurrent(db: Db, sourceId: strin
   return readiness.status === "ready" && readiness.sourceId === sourceId;
 }
 
-/** Repair native metadata through the serialized writer, never on the request thread. */
+/**
+ * Repair native metadata through the serialized writer, never on the request thread.
+ * Inside the ingestion worker `actor` is the worker's own request service.
+ */
 export async function repairConversationSourceReadiness(
   db: Db,
   conversationId: string,
-  options: { priority?: boolean } = {},
+  options: { priority?: boolean; actor?: Pick<IngestionActor, "ingest"> } = {},
 ): Promise<ConversationSourceReadiness> {
   const readiness = readConversationSourceReadiness(db, conversationId);
   if (readiness.status !== "repair_needed") return readiness;
-  const actor = ingestionActor;
+  const actor = options.actor ?? ingestionActor;
   if (!ingestionActive || !actor || !readiness.sourcePath || !getParserForFile(readiness.sourcePath)) {
     return { ...readiness, status: "unavailable", reason: "repair_unavailable" };
   }
@@ -1426,6 +1430,22 @@ export async function convergeProjectedConversationTitlesForWorker(
     });
   }
   return result;
+}
+
+let proseIndexWriter: ProseIndexWriter | null = null;
+
+/** Only the ingestion worker configures the writer, so the index has a single writer. */
+export function configureProseIndexWriter(writer: ProseIndexWriter | null): void {
+  proseIndexWriter = writer;
+}
+
+/** The index is disposable: a failed write leaves the conversation for the backfill to reindex. */
+function recordProsePublication(publication: ProseIndexPublication, filePath: string): void {
+  if (!proseIndexWriter) return;
+  try { proseIndexWriter.recordPublication(publication); }
+  catch (error) {
+    logger("warn", "prose_index_publication_failed", { file: filePath, conversation_id: publication.conversationId, error: String(error) });
+  }
 }
 
 export function configureIngestionWorker(
@@ -2975,7 +2995,9 @@ async function ingestFilePass(
       blocks: newBlocks,
       ...CURRENT_CONVERSATION_SOURCE_EPOCHS,
     });
+    let previousVersionId: string | null = null;
     const publish = db.transaction(() => {
+      previousVersionId = new ConversationSourceStore(db).resolveConversation(conversationId)?.currentVersionId ?? null;
       const metadata = preservedConversationMetadata(db, conversationId);
       detachPathFromOtherConversations(db, filePath, conversationId);
       // Insert conversation
@@ -3033,7 +3055,13 @@ async function ingestFilePass(
       prepared.publish();
       writeAppendState(db, nextAppendState);
     });
-    try { publish.immediate(); }
+    try {
+      publish.immediate();
+      recordProsePublication({
+        conversationId, previousVersionId, versionId: prepared.versionId,
+        mode: isDeltaAppend ? "append" : "replace", title: result.conversation.title, blocks: newBlocks,
+      }, filePath);
+    }
     finally {
       try { await prepared.dispose(); }
       catch (error) {
