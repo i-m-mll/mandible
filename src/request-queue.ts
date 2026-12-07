@@ -97,7 +97,7 @@ import {
   canonicalReviewField,
   composeMergeMessage,
 } from "./request-change-message.js";
-import type { RequestHook, RebuildFailure } from "./types.js";
+import type { RebuildFailure } from "./types.js";
 import type { RuntimePublicationBinding } from "./runtime-handoff-proof.js";
 import { validateRuntimeSource, verifyRuntimeHandoffAuthority } from "./runtime-handoff-proof.js";
 import { runtimeHandoffLockRefusal, type RuntimeHandoffLock } from "../scripts/runtime-handoff-lock.mjs";
@@ -115,7 +115,7 @@ import {
 } from "./candidate-acceptance.js";
 import type { RequestPublicationBlocker, CandidateAcceptanceProjection, ProtectedBaseAudit } from "./contracts.js";
 import { ACCEPTANCE_EXPECTED_TOTAL_MS } from "../scripts/acceptance-progress.mjs";
-import { REQUEST_HOOK_ENV_ALLOWLIST, RequestHookManager, requestHookPath, formatHookExecutionResult, MANDIBLE_REBUILD_HOOK_ID, type RuntimeCleanupDebt, type RuntimeHandoffReconcileScope, type RuntimeVerificationResult } from "./request-hooks.js";
+import { REQUEST_HOOK_ENV_ALLOWLIST, RequestHookManager, type PlannedRequestHook, requestHookPath, formatHookExecutionResult, MANDIBLE_REBUILD_HOOK_ID, type RuntimeCleanupDebt, type RuntimeHandoffReconcileScope, type RuntimeVerificationResult } from "./request-hooks.js";
 import { getMandibleCacheDir, getMandibleHome, getUserHome } from "./platform-paths.js";
 import {
   describeRecomputeRefusal,
@@ -4419,11 +4419,17 @@ export class RequestQueue {
     }));
   }
 
-  private async planApprovalHooks(request: MandibleRequest): Promise<void> {
+  /**
+   * Plan the hooks every landing runs, whatever its approval tier: the
+   * configured hooks and the target checkout's native post-commit and
+   * post-merge, which publication by ref update does not fire. Like Git, a
+   * native hook runs once; a non-zero exit fails it.
+   */
+  private async planLandingHooks(request: MandibleRequest): Promise<void> {
     const observed = this.observationToken(request.id, request);
-    const nativeHooks: RequestHook[] = [];
+    const nativeHooks: PlannedRequestHook[] = [];
     if (request.type === "merge") {
-      if (!request.cwd) throw new RequestQueueError("merge_check_failed", "Protected hook context is unavailable.");
+      if (!request.cwd) throw new RequestQueueError("merge_check_failed", "Landing hook context is unavailable.");
       const quote = (value: string) => "'" + value.replace(/'/g, "'\"'\"'") + "'";
       const names = ["post-commit", "post-merge"] as const;
       const paths = (await this.nativeHookPaths(request.cwd, names));
@@ -4440,7 +4446,7 @@ export class RequestQueue {
         const command = `current=$(/usr/bin/git rev-parse HEAD) || exit 1; [ "$current" = "$MANDIBLE_REQUEST_MERGE_COMMIT_SHA" ] || { echo 'Native ${name} recovery requires its published checkout; later protected bytes will not be changed.' >&2; exit 1; }; actual=$(/usr/bin/shasum -a 256 ${quote(hookPath)}) || exit 1; [ "\${actual%% *}" = ${quote(digest)} ] || { echo 'Reviewed native ${name} hook changed; operator inspection is required.' >&2; exit 1; }; exec ${quote(hookPath)}${args}`;
         nativeHooks.push({ id: `native-git-${name}`, repo_pattern: request.repo ?? "", request_type: "merge", command,
           label: `Git ${name}`, enabled: true, builtin: true, required: true, position: name === "post-commit" ? -2 : -1,
-          created_at: this.now(), updated_at: this.now() });
+          max_attempts: 1, created_at: this.now(), updated_at: this.now() });
       }
     }
     this.assertObservation(request.id, observed);
@@ -4612,7 +4618,7 @@ export class RequestQueue {
         if (request.type === "merge" && (request.execution_mode === "remote" || (await this.hasNativeMergeHooks(request.cwd)))) {
           throw new RequestQueueError("merge_check_failed", "Protected candidate publication requires a local checkout without unsupported native hooks. No protected state changed.");
         }
-        (await this.planApprovalHooks(request));
+        (await this.planLandingHooks(request));
         const observed = this.observationToken(request.id, request);
         if (request.merge_effective_head_sha) await this.approveTimePreflightEnv(request);
         await this.assertReviewedCandidateCurrent(request);
@@ -4908,6 +4914,7 @@ export class RequestQueue {
         throw new RequestQueueError("lifecycle_conflict", "A Mandible update holds publication into this repository; retry the merge after it.");
       }
       this.assertObservation(request.id, observed);
+      await this.planLandingHooks(request);
       const now = this.now();
       const gated = this.db.transaction(() => {
         this.assertLifecycleCas(request, custody, expectedRevision, expectedGeneration);

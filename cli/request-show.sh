@@ -55,4 +55,6 @@ printf '%s\n' "$response" | jq -r '
     ([$kinds[] as $k | [$steps[] | select(.kind == $k and .state == "done")] | length | select(. > 0) as $n
       | "\($n) \($noun[$k][if $n == 1 then 0 else 1 end])"] | select(length > 0) | "  done: " + join(", ")),
     ($kinds[] as $k | [$steps[] | select(.kind == $k and .state != "done")] | group_by([.state, .reason])[]
-      | "  \($k | gsub("_"; " ")) \(.[0].state)\(if .[0].reason then ", \(.[0].reason)" else "" end) (\(length)): \(map(subject) | join(", "))"))'
+      | "  \($k | gsub("_"; " ")) \(.[0].state)\(if .[0].reason then ", \(.[0].reason)" else "" end) (\(length)): \(map(subject) | join(", "))"),
+    ($steps[] | select(.kind == "hook" and .state == "failed" and .detail) |
+      "  \(.hook_id) output:", (.detail | split("\n")[] | "    \(.)")))'

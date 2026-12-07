@@ -352,7 +352,7 @@ Execute a merge that needs no approval, as its current responsible actor. The su
 
 **Request body:** `{ "merge_commit_sha": "<full commit id>", "expected_revision": 1, "expected_custody_generation": 1 }`
 
-The daemon checks that the commit's tree, parents and message are the admitted candidate's, re-reads the project's protected branches in the transaction that moves the request to `executing`, and publishes the commit through the same compare-and-swap and checkout synchronization as an approved merge, followed by the same finalization (issue closures, work-unit resolution, branch and worktree removal). It answers when execution has settled.
+The daemon checks that the commit's tree, parents and message are the admitted candidate's, re-reads the project's protected branches in the transaction that moves the request to `executing`, and publishes the commit through the same compare-and-swap and checkout synchronization as an approved merge, followed by the same finalization (issue closures, work-unit resolution, branch and worktree removal) and the same post-merge hooks, the target checkout's native `post-commit` and `post-merge` included. It answers when execution has settled.
 
 **Response:** `200 OK`
 

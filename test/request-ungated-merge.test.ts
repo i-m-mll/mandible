@@ -19,6 +19,8 @@ import {
   REQUEST_MERGE_REVIEW, commitOnBranch, createRequestCheckRepo, createLedgerProject, createMigratedDb, git, registerWorkRepo,
 } from "./helpers/request-queue-fixtures.js";
 import { createLedgerIssue, SYSTEM_ACTOR } from "./helpers/ledger-fixtures.js";
+import { createOutcomeReporter } from "../src/notices/report.js";
+import { renderNotice } from "../src/notices/render.js";
 
 const REQUEST_MERGE = path.join(process.cwd(), "cli", "request-land.sh");
 
@@ -144,6 +146,46 @@ describe("ungated merge", () => {
     await expect(execute(request, commitCandidate(request))).rejects.toThrow("became protected");
     expect(git(repo, ["rev-parse", "main"])).toBe(base);
     expect(await queue.getRequest(request.id)).toMatchObject({ status: "pending", approval_required: true });
+  });
+});
+
+/** Install an executable native hook in the target checkout. */
+function nativeHook(name: string, body: string): void {
+  const hookPath = path.join(repo, ".git", "hooks", name);
+  fs.mkdirSync(path.dirname(hookPath), { recursive: true });
+  fs.writeFileSync(hookPath, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+}
+
+function hookRun(requestId: string, hookId: string) {
+  return db.prepare("SELECT state, attempts, exit_code FROM request_hook_executions WHERE request_id = ? AND hook_id = ?").get(requestId, hookId);
+}
+
+describe("ungated merge native hooks", () => {
+  it("runs the target's post-merge hook on the published checkout", async () => {
+    const marker = path.join(repo, ".git", "post-merge-ran");
+    nativeHook("post-merge", `git rev-parse HEAD > ${JSON.stringify(marker)}`);
+    deliverable("feature/hooked");
+    const request = await submit("feature/hooked");
+    const merge = commitCandidate(request);
+    const executed = await execute(request, merge);
+    expect(executed.status, executed.error ?? "").toBe("completed");
+    expect(hookRun(request.id, "native-git-post-merge")).toEqual({ state: "complete", attempts: 1, exit_code: 0 });
+    expect(fs.readFileSync(marker, "utf8").trim()).toBe(merge);
+  });
+
+  it("reports a failed post-merge hook with its stderr to the request's notice after one attempt", async () => {
+    nativeHook("post-merge", "echo 'deploy: studio build failed' >&2\nexit 3");
+    deliverable("feature/broken-hook");
+    const request = await submit("feature/broken-hook");
+    const executed = await execute(request, commitCandidate(request));
+    expect(executed.status, executed.error ?? "").toBe("completed");
+    expect(hookRun(request.id, "native-git-post-merge")).toEqual({ state: "failed", attempts: 1, exit_code: 3 });
+    const report = createOutcomeReporter(db)(request.id)!;
+    expect(report.steps).toContainEqual(expect.objectContaining({
+      kind: "hook", hook_id: "native-git-post-merge", state: "failed", reason: "exit 3", detail: "deploy: studio build failed",
+    }));
+    const notice = renderNotice(report, { provider: "claude", session_id: "s", agent_id: null }, "main");
+    expect(notice).toContain("deploy: studio build failed");
   });
 });
 
