@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import SqliteDatabase, { type SqliteStatement } from "../sqlite.js";
+import SqliteDatabase, { isSqliteCorrupt, type SqliteStatement } from "../sqlite.js";
 import { maskActiveCredentialsInText, maskUnverifiedCandidates } from "../credential-leak-scan.js";
 import type { Db } from "../db.js";
 import type { Logger } from "../types.js";
@@ -21,7 +21,8 @@ import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from "./source-types.js";
  * The ingestion worker is the only writer. Each file belongs to one redaction
  * epoch; a new epoch is indexed into a new file and older files are removed.
  */
-export const PROSE_INDEX_VERSION = 1;
+export const PROSE_INDEX_VERSION = 2;
+/** The indexed block types; each is its own FTS5 column, so a query can be confined to some of them. */
 export const PROSE_BLOCK_TYPES: readonly string[] = Object.freeze(["user_message", "assistant_message", "plan"]);
 
 /** The trigram search cache the index replaced; any copy left beside the index is removed. */
@@ -33,7 +34,12 @@ const SLOTS_PER_CONVERSATION = 2 ** 24;
 const WRITE_CHUNK_BYTES = 256 * 1024;
 const QUERY_TURN_MS = 8;
 const POSITIONS_PER_HIT = 3;
-const BACKFILL_IDLE_MS = 30_000;
+/** How often the idle writer checks the ledger for a change that needs a pass. */
+const LEDGER_POLL_MS = 2_000;
+/** How long a conversation whose preparation or read failed waits before it is retried. */
+const DEFERRED_RETRY_MS = 60_000;
+/** The shortest final query word read as a prefix; shorter prefixes expand to too many terms. */
+const MIN_PREFIX_CHARS = 3;
 /** Per-conversation term coverage is a 31-bit mask. */
 const MAX_QUERY_TERMS = 31;
 
@@ -115,62 +121,78 @@ interface EligibleConversation {
   title: string;
 }
 
-/** Conversations with a current source version, newest first; the source is the one `resolveConversation` picks. */
-function eligibleConversations(ledger: Db): EligibleConversation[] {
+/**
+ * Conversations whose source, the one the source reader picks, is available at a
+ * current version, newest first, and the number whose picked source is not
+ * available. An unavailable conversation cannot be read, so it has no index rows.
+ */
+function eligibleConversations(ledger: Db): { eligible: EligibleConversation[]; unavailable: number } {
   const rows = ledger.prepare(`
-    SELECT cs.conversation_id, cs.current_version_id, c.title, c.block_count
+    SELECT cs.conversation_id, cs.current_version_id, cs.availability, c.title, c.block_count
       FROM conversation_sources cs JOIN conversations c ON c.id = cs.conversation_id
      ORDER BY COALESCE(c.ended_at, c.started_at, c.updated_at) DESC, cs.conversation_id, cs.updated_at DESC, cs.id
-  `).all() as Array<{ conversation_id: string; current_version_id: string | null; title: string | null; block_count: number }>;
+  `).all() as Array<{ conversation_id: string; current_version_id: string | null; availability: string; title: string | null; block_count: number }>;
   const seen = new Set<string>();
   const eligible: EligibleConversation[] = [];
+  let unavailable = 0;
   for (const row of rows) {
     if (seen.has(row.conversation_id)) continue;
     seen.add(row.conversation_id);
-    if (row.current_version_id) {
+    if (row.availability !== "available") unavailable += 1;
+    else if (row.current_version_id) {
       eligible.push({ conversationId: row.conversation_id, sourceVersionId: row.current_version_id, blockCount: row.block_count, title: row.title ?? "" });
     }
   }
-  return eligible;
+  return { eligible, unavailable };
 }
 
 export interface ProseIndexCoverage {
+  /** Conversations whose source is available at a current version. */
   eligible: number;
   /** Indexed at the conversation's current source version. */
   indexed: number;
   /**
    * Missing either part of its derived state: prose not indexed at the current
    * source version, or no ready structure generation. The backfill prepares and
-   * indexes them; one whose source is unavailable or whose repair failed stays
-   * here and is retried on a later pass.
+   * indexes them; one whose repair or read failed stays here and is retried.
    */
   unindexed: number;
+  /** Conversations whose source is not available; they are not searchable until it returns. */
+  unavailable: number;
 }
 
-/** The ledger side of coverage only: each conversation's current source version. */
-function currentVersions(ledger: Db): Map<string, string> {
-  const rows = ledger.prepare("SELECT conversation_id, current_version_id, updated_at, id FROM conversation_sources")
-    .all() as Array<{ conversation_id: string; current_version_id: string | null; updated_at: number; id: string }>;
-  const chosen = new Map<string, { current_version_id: string | null; updated_at: number; id: string }>();
+/**
+ * The ledger side of coverage only: the current source version of each
+ * conversation whose picked source is available, and the number whose picked
+ * source is not. The pick matches `eligibleConversations`.
+ */
+function currentVersions(ledger: Db): { versions: Map<string, string>; unavailable: number } {
+  const rows = ledger.prepare("SELECT conversation_id, current_version_id, availability, updated_at, id FROM conversation_sources")
+    .all() as Array<{ conversation_id: string; current_version_id: string | null; availability: string; updated_at: number; id: string }>;
+  const chosen = new Map<string, (typeof rows)[number]>();
   for (const row of rows) {
     const held = chosen.get(row.conversation_id);
     if (!held || row.updated_at > held.updated_at || (row.updated_at === held.updated_at && row.id < held.id)) chosen.set(row.conversation_id, row);
   }
   const versions = new Map<string, string>();
-  for (const [conversationId, row] of chosen) if (row.current_version_id) versions.set(conversationId, row.current_version_id);
-  return versions;
+  let unavailable = 0;
+  for (const [conversationId, row] of chosen) {
+    if (row.availability !== "available") unavailable += 1;
+    else if (row.current_version_id) versions.set(conversationId, row.current_version_id);
+  }
+  return { versions, unavailable };
 }
 
 function countCoverage(
-  versions: ReadonlyMap<string, string>,
+  ledger: { versions: ReadonlyMap<string, string>; unavailable: number },
   indexed: ReadonlyMap<string, IndexedRow>,
   structureUnready: ReadonlySet<string>,
 ): ProseIndexCoverage {
   let current = 0;
-  for (const [conversationId, versionId] of versions) {
+  for (const [conversationId, versionId] of ledger.versions) {
     if (indexed.get(conversationId)?.source_version_id === versionId && !structureUnready.has(conversationId)) current += 1;
   }
-  return { eligible: versions.size, indexed: current, unindexed: versions.size - current };
+  return { eligible: ledger.versions.size, indexed: current, unindexed: ledger.versions.size - current, unavailable: ledger.unavailable };
 }
 
 function readIndexedRows(index: SqliteDatabase): Map<string, IndexedRow> {
@@ -183,6 +205,18 @@ function readStructureUnready(index: SqliteDatabase): Set<string> {
     .map(row => row.conversation_id));
 }
 
+/** The file at an index path is some other database, so it is replaced. */
+class ForeignIndexFile extends Error {}
+
+/** The writer discards an index file it cannot use and builds a new one. */
+function isUnusableIndex(error: unknown): boolean {
+  return error instanceof ForeignIndexFile || isSqliteCorrupt(error);
+}
+
+function removeIndexFamily(file: string): void {
+  for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(`${file}${suffix}`, { force: true });
+}
+
 function openIndexFile(file: string): SqliteDatabase {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const index = new SqliteDatabase(file);
@@ -191,7 +225,7 @@ function openIndexFile(file: string): SqliteDatabase {
     const applicationId = index.pragma("application_id", { simple: true }) as number;
     const userVersion = index.pragma("user_version", { simple: true }) as number;
     if (applicationId === APPLICATION_ID && userVersion === PROSE_INDEX_VERSION) return index;
-    if (applicationId !== 0 || userVersion !== 0) throw new Error(`${file} is not a prose index v${PROSE_INDEX_VERSION}`);
+    if (applicationId !== 0 || userVersion !== 0) throw new ForeignIndexFile(`${file} is not a prose index v${PROSE_INDEX_VERSION}`);
     index.transaction(() => {
       index.exec(`
         CREATE TABLE conversations (
@@ -203,9 +237,9 @@ function openIndexFile(file: string): SqliteDatabase {
         );
         CREATE TABLE structure_unready (conversation_id TEXT PRIMARY KEY) WITHOUT ROWID;
         CREATE VIRTUAL TABLE prose USING fts5(
-          body, title, content = '', contentless_delete = 1, detail = full, tokenize = 'unicode61'
+          ${PROSE_BLOCK_TYPES.join(", ")}, title, content = '', contentless_delete = 1, detail = full, tokenize = 'unicode61'
         );
-        INSERT INTO prose(prose, rank) VALUES ('rank', 'bm25(1.0, 4.0)');
+        INSERT INTO prose(prose, rank) VALUES ('rank', 'bm25(${[...PROSE_BLOCK_TYPES.map(() => "1.0"), "4.0"].join(", ")})');
         PRAGMA application_id = ${APPLICATION_ID};
         PRAGMA user_version = ${PROSE_INDEX_VERSION};
       `);
@@ -229,7 +263,9 @@ class IndexHandle {
   readonly countRow: SqliteStatement;
 
   constructor(readonly epoch: string, readonly file: string, readonly db: SqliteDatabase) {
-    this.insertRow = db.prepare("INSERT INTO prose(rowid, body, title) VALUES (?, ?, ?)");
+    // REPLACE: a plain insert over an existing rowid of a contentless_delete
+    // table keeps the old row's tokens.
+    this.insertRow = db.prepare(`INSERT OR REPLACE INTO prose(rowid, ${PROSE_BLOCK_TYPES.join(", ")}, title) VALUES (?, ${PROSE_BLOCK_TYPES.map(() => "?").join(", ")}, ?)`);
     this.markUnready = db.prepare("INSERT OR IGNORE INTO structure_unready (conversation_id) VALUES (?)");
     this.markReady = db.prepare("DELETE FROM structure_unready WHERE conversation_id = ?");
     this.clearRows = db.prepare("UPDATE conversations SET block_rows = 0 WHERE seq = ?");
@@ -256,13 +292,13 @@ class IndexHandle {
 
   writeTitle(seq: number, title: string): void {
     this.deleteRow.run(rowidOf(seq, 0));
-    if (title) this.insertRow.run(rowidOf(seq, 0), null, title);
+    if (title) this.insertRow.run(rowidOf(seq, 0), ...PROSE_BLOCK_TYPES.map(() => null), title);
   }
 
   writeBlock(seq: number, block: ProseBlock): void {
     if (block.position + 1 >= SLOTS_PER_CONVERSATION) throw new Error(`block position ${block.position} exceeds the prose index slot space`);
     if (!block.content) return;
-    this.insertRow.run(rowidOf(seq, block.position + 1), block.content, null);
+    this.insertRow.run(rowidOf(seq, block.position + 1), ...PROSE_BLOCK_TYPES.map(type => type === block.type ? block.content : null), null);
     this.countRow.run(seq);
   }
 
@@ -288,8 +324,8 @@ export interface ProseIndexBackfillPass {
   /** Structure generations repaired this pass. */
   prepared: number;
   indexed: number;
-  /** Left incomplete this pass: source unavailable, repair failed, a source change, or a superseding publication. */
-  deferred: number;
+  /** Left incomplete this pass because preparation or the read failed; they are retried after a delay. */
+  deferred: string[];
   retitled: number;
   removed: number;
   elapsedMs: number;
@@ -297,17 +333,22 @@ export interface ProseIndexBackfillPass {
 
 type RebuildOutcome = "indexed" | "deferred" | "superseded";
 
-/**
- * The single writer. `recordPublication` runs synchronously after each
- * ingestion publish; `run` backfills everything else newest-first.
- */
 export type PrepareConversation = (conversationId: string) => Promise<ConversationSourceReadiness>;
 
+/**
+ * The single writer. `recordPublication` runs synchronously after each
+ * ingestion publish; `run` backfills everything else newest-first, and passes
+ * again when the redaction epoch, the set of available sources, or the set of
+ * conversations changes, or when `wake` reports work a publication could not do.
+ */
 export class ProseIndexWriter {
   private handle: IndexHandle | null = null;
   private readonly reader: ConversationSourceReader;
   /** Conversations a rebuild is writing; a publication for one of them supersedes the rebuild. */
   private readonly rebuilding = new Map<string, { superseded: boolean }>();
+  /** Set when work arrives that only a full pass does. */
+  private dirty = true;
+  private wakeIdle: (() => void) | null = null;
 
   private readonly prefix: string;
   private readonly prepare: PrepareConversation;
@@ -323,15 +364,37 @@ export class ProseIndexWriter {
     this.prepare = options.prepare ?? (async conversationId => readConversationSourceReadiness(ledger, conversationId));
   }
 
+  /** Asks the running backfill for a full pass, for a change it cannot observe itself, such as a retitle. */
+  wake(): void {
+    this.dirty = true;
+    this.wakeIdle?.();
+  }
+
   private open(): IndexHandle {
     const epoch = conversationRedactionEpoch(this.ledger);
     if (this.handle?.epoch === epoch) return this.handle;
     this.handle?.close();
     this.handle = null;
     const file = proseIndexPath(this.prefix, epoch);
-    this.handle = new IndexHandle(epoch, file, openIndexFile(file));
+    let db: SqliteDatabase;
+    try {
+      db = openIndexFile(file);
+    } catch (error) {
+      if (!isUnusableIndex(error)) throw error;
+      removeIndexFamily(file);
+      db = openIndexFile(file);
+    }
+    this.handle = new IndexHandle(epoch, file, db);
     this.removeOtherFiles(file);
     return this.handle;
+  }
+
+  /** Drops the current file after it proved unusable; the next pass builds a new one. */
+  private discard(): void {
+    const file = this.handle?.file;
+    this.close();
+    if (file) removeIndexFamily(file);
+    this.dirty = true;
   }
 
   private removeOtherFiles(current: string): void {
@@ -351,58 +414,72 @@ export class ProseIndexWriter {
     const blocks = publication.blocks
       .filter(block => PROSE_BLOCK_TYPES.includes(block.type))
       .map(block => ({ position: block.position, type: block.type, content: maskedProse(this.ledger, block.content) }));
-    handle.db.transaction(() => {
-      handle.markReady.run(publication.conversationId);
-      const row = handle.row(publication.conversationId);
-      if (publication.mode === "append") {
-        if (!row || row.source_version_id === null || row.source_version_id !== publication.previousVersionId) return;
-        if (row.title_hash !== hash) handle.writeTitle(row.seq, title);
-        for (const block of blocks) handle.writeBlock(row.seq, block);
-        handle.upsertConversation.get(publication.conversationId, publication.versionId, hash);
-        return;
-      }
-      const { seq } = handle.upsertConversation.get(publication.conversationId, publication.versionId, hash) as { seq: number };
-      if (row) handle.clear(seq);
-      handle.writeTitle(seq, title);
-      for (const block of blocks) handle.writeBlock(seq, block);
-    }).immediate();
+    let skipped = false;
+    try {
+      handle.db.transaction(() => {
+        handle.markReady.run(publication.conversationId);
+        const row = handle.row(publication.conversationId);
+        if (publication.mode === "append") {
+          if (!row || row.source_version_id === null || row.source_version_id !== publication.previousVersionId) { skipped = true; return; }
+          if (row.title_hash !== hash) handle.writeTitle(row.seq, title);
+          for (const block of blocks) handle.writeBlock(row.seq, block);
+          handle.upsertConversation.get(publication.conversationId, publication.versionId, hash);
+          return;
+        }
+        const { seq } = handle.upsertConversation.get(publication.conversationId, publication.versionId, hash) as { seq: number };
+        if (row) handle.clear(seq);
+        handle.writeTitle(seq, title);
+        for (const block of blocks) handle.writeBlock(seq, block);
+      }).immediate();
+    } catch (error) {
+      if (isUnusableIndex(error)) this.discard();
+      throw error;
+    }
+    // An append onto a version the index lacks needs the whole conversation.
+    if (skipped) this.wake();
   }
 
   /**
    * One newest-first pass over every eligible conversation whose derived state
    * is incomplete: no ready structure generation, or prose not indexed at its
    * current source version. Each is prepared, then indexed, one at a time.
+   * With `only`, the pass visits just those conversations and removes nothing.
    */
-  async backfill(options: { signal?: AbortSignal; cooperate?: () => Promise<void> } = {}): Promise<ProseIndexBackfillPass> {
+  async backfill(options: { signal?: AbortSignal; cooperate?: () => Promise<void>; only?: ReadonlySet<string> } = {}): Promise<ProseIndexBackfillPass> {
     const started = performance.now();
     const cooperate = options.cooperate ?? (() => new Promise<void>(resolve => setImmediate(resolve)));
     const handle = this.open();
     const structure = getConversationStructureCache(this.ledger);
-    const eligible = eligibleConversations(this.ledger);
+    const { eligible, unavailable } = eligibleConversations(this.ledger);
     const indexed = readIndexedRows(handle.db);
     const live = new Set<string>();
     const work: EligibleConversation[] = [];
     const unready: string[] = [];
     const retitle: EligibleConversation[] = [];
+    let incomplete = 0;
     let turn = performance.now();
     for (const conversation of eligible) {
       live.add(conversation.conversationId);
+      if (options.only && !options.only.has(conversation.conversationId)) continue;
       const row = indexed.get(conversation.conversationId);
       const proseCurrent = row?.source_version_id === conversation.sourceVersionId;
       const structureReady = structure.hasCompleteConversation(conversation.conversationId, conversation.sourceVersionId,
         conversation.blockCount, CURRENT_CONVERSATION_SOURCE_EPOCHS);
       if (!structureReady) unready.push(conversation.conversationId);
-      if (!proseCurrent || !structureReady) work.push(conversation);
+      if (!proseCurrent || !structureReady) { work.push(conversation); incomplete += 1; }
       else if (row.title_hash !== titleHash(conversation.title)) retitle.push(conversation);
       if (performance.now() - turn >= QUERY_TURN_MS) { await cooperate(); turn = performance.now(); }
     }
-    const orphans = [...indexed.values()].filter(row => !live.has(row.conversation_id)).map(row => row.seq);
+    const orphans = options.only ? [] : [...indexed.values()].filter(row => !live.has(row.conversation_id)).map(row => row.seq);
     const pass: ProseIndexBackfillPass = {
-      epoch: handle.epoch, coverage: { eligible: eligible.length, indexed: eligible.length - work.length, unindexed: work.length },
-      prepared: 0, indexed: 0, deferred: 0, retitled: retitle.length, removed: orphans.length, elapsedMs: 0,
+      epoch: handle.epoch,
+      coverage: options.only
+        ? countCoverage({ versions: new Map(eligible.map(item => [item.conversationId, item.sourceVersionId])), unavailable }, indexed, readStructureUnready(handle.db))
+        : { eligible: eligible.length, indexed: eligible.length - incomplete, unindexed: incomplete, unavailable },
+      prepared: 0, indexed: 0, deferred: [], retitled: retitle.length, removed: orphans.length, elapsedMs: 0,
     };
     handle.db.transaction(() => {
-      handle.db.exec("DELETE FROM structure_unready");
+      if (!options.only) handle.db.exec("DELETE FROM structure_unready");
       for (const conversationId of unready) handle.markUnready.run(conversationId);
       for (const seq of orphans) {
         handle.clear(seq);
@@ -417,8 +494,8 @@ export class ProseIndexWriter {
     for (const conversation of work) {
       if (options.signal?.aborted || this.handle !== handle) break;
       const outcome = await this.complete(handle, conversation, cooperate, options.signal);
-      if (outcome === "deferred" || outcome === "superseded") pass.deferred += 1;
-      else {
+      if (outcome === "deferred") pass.deferred.push(conversation.conversationId);
+      else if (outcome !== "superseded") {
         if (outcome.prepared) pass.prepared += 1;
         if (outcome.indexed) pass.indexed += 1;
       }
@@ -505,28 +582,74 @@ export class ProseIndexWriter {
     }
   }
 
-  /** Backfills until stopped; idles between passes that found nothing to do. */
-  async run(options: { signal: AbortSignal; log: Logger; idleMs?: number }): Promise<void> {
-    const idleMs = options.idleMs ?? BACKFILL_IDLE_MS;
+  /**
+   * What decides whether a full pass is due: the redaction epoch, how many
+   * sources are available, and how many conversations exist. A publication
+   * changes none of them, and it indexes its own conversation.
+   */
+  private ledgerSignature(): string {
+    const counts = this.ledger.prepare(`
+      SELECT (SELECT COUNT(*) FROM conversation_sources WHERE availability = 'available') AS available,
+             (SELECT COUNT(*) FROM conversations) AS conversations
+    `).get() as { available: number; conversations: number };
+    return `${conversationRedactionEpoch(this.ledger)}:${counts.available}:${counts.conversations}`;
+  }
+
+  /**
+   * Backfills until stopped. A full pass runs at start, on `wake`, and when
+   * the ledger signature changes; conversations a pass deferred are retried
+   * alone after `retryMs`.
+   */
+  async run(options: { signal: AbortSignal; log: Logger; pollMs?: number; retryMs?: number }): Promise<void> {
+    const pollMs = options.pollMs ?? LEDGER_POLL_MS;
+    const retryMs = options.retryMs ?? DEFERRED_RETRY_MS;
+    let signature: string | null = null;
+    let deferred = new Set<string>();
+    let retryAt = Infinity;
     while (!options.signal.aborted) {
       let pass: ProseIndexBackfillPass;
       try {
-        pass = await this.backfill({ signal: options.signal });
+        const current = this.ledgerSignature();
+        const full = this.dirty || current !== signature;
+        if (!full && !(deferred.size && performance.now() >= retryAt)) {
+          await this.idle(Math.min(pollMs, retryAt - performance.now()), options.signal);
+          continue;
+        }
+        signature = current;
+        this.dirty = false;
+        pass = await this.backfill({ signal: options.signal, only: full ? undefined : deferred });
       } catch (error) {
+        if (isUnusableIndex(error)) {
+          options.log("warn", "prose_index_recreated", { file: this.handle?.file, error: String(error) });
+          this.discard();
+          continue;
+        }
         options.log("warn", "prose_index_backfill_failed", { error: String(error) });
-        await sleep(idleMs, options.signal);
+        this.dirty = true;
+        await this.idle(retryMs, options.signal);
         continue;
       }
-      const worked = pass.prepared + pass.indexed + pass.retitled + pass.removed;
-      if (worked > 0) {
+      deferred = new Set(pass.deferred);
+      retryAt = deferred.size ? performance.now() + retryMs : Infinity;
+      if (pass.prepared + pass.indexed + pass.retitled + pass.removed + pass.deferred.length > 0) {
         options.log("info", "prose_index_backfill_pass", {
-          epoch: pass.epoch, prepared: pass.prepared, indexed: pass.indexed, deferred: pass.deferred,
+          epoch: pass.epoch, prepared: pass.prepared, indexed: pass.indexed, deferred: pass.deferred.length,
           retitled: pass.retitled, removed: pass.removed, elapsed_ms: pass.elapsedMs,
-          remaining: pass.coverage.unindexed - pass.prepared - pass.indexed, eligible: pass.coverage.eligible,
+          eligible: pass.coverage.eligible, unavailable: pass.coverage.unavailable,
         });
       }
-      if (pass.deferred === 0 || worked === 0) await sleep(idleMs, options.signal);
     }
+  }
+
+  /** Waits `ms`, or until `wake` or the signal. */
+  private idle(ms: number, signal: AbortSignal): Promise<void> {
+    return new Promise(resolve => {
+      if (signal.aborted || this.dirty) { resolve(); return; }
+      const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); this.wakeIdle = null; resolve(); };
+      const timer = setTimeout(done, Math.max(0, ms));
+      signal.addEventListener("abort", done);
+      this.wakeIdle = done;
+    });
   }
 
   close(): void {
@@ -535,19 +658,16 @@ export class ProseIndexWriter {
   }
 }
 
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise(resolve => {
-    if (signal.aborted) { resolve(); return; }
-    const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
-    const timer = setTimeout(done, ms);
-    signal.addEventListener("abort", done);
-  });
-}
-
 export interface ProseQuery {
-  /** Each whitespace-separated word matches independently; a double-quoted segment matches as a phrase. */
+  /**
+   * Each whitespace-separated word matches independently and a double-quoted
+   * segment matches as a phrase; an unquoted final word of at least three
+   * characters also matches as a prefix.
+   */
   text: string;
   limit: number;
+  /** Confines matches to these block types; titles then match nothing. */
+  types?: readonly string[];
   /** Applied before `limit`, so callers can filter on ledger fields without losing ranked hits. */
   accept?: (conversationId: string) => boolean;
   signal?: AbortSignal;
@@ -575,19 +695,41 @@ export interface ProseSearchResult {
   coverage: ProseIndexCoverage;
 }
 
-/** The query's words and quoted phrases, lowercased and distinct, in query order. */
-export function proseQueryNeedles(text: string): string[] {
-  const needles: string[] = [];
-  for (const match of text.matchAll(/"([^"]*)"?|(\S+)/g)) {
+interface QueryNeedle {
+  text: string;
+  prefix: boolean;
+}
+
+/**
+ * The query's words and quoted phrases, lowercased and distinct, in query
+ * order. A needle without a letter or digit is dropped: the tokenizer reads it
+ * as separators only, so it could match nothing.
+ */
+function queryNeedles(text: string): QueryNeedle[] {
+  const needles: QueryNeedle[] = [];
+  const matches = [...text.matchAll(/"([^"]*)"?|(\S+)/g)];
+  for (const [index, match] of matches.entries()) {
     const needle = (match[1] ?? match[2]).trim().replace(/\s+/g, " ").toLowerCase();
-    if (needle && !needles.includes(needle)) needles.push(needle);
+    if (!/[\p{L}\p{N}]/u.test(needle)) continue;
+    const prefix = index === matches.length - 1 && match[2] !== undefined && [...needle].length >= MIN_PREFIX_CHARS;
+    const held = needles.find(entry => entry.text === needle);
+    if (held) held.prefix ||= prefix;
+    else needles.push({ text: needle, prefix });
   }
   return needles.slice(0, MAX_QUERY_TERMS);
 }
 
-/** FTS5 strings for each needle: a quoted string is a phrase of its tokens. */
-export function proseQueryTerms(text: string): string[] {
-  return proseQueryNeedles(text).map(needle => `"${needle.replaceAll('"', '""')}"`);
+/** The text of each query needle, as `ProseQuery.text` describes them. */
+export function proseQueryNeedles(text: string): string[] {
+  return queryNeedles(text).map(needle => needle.text);
+}
+
+/** FTS5 expressions for each needle: a quoted string is a phrase of its tokens, confined to the columns of `types`. */
+export function proseQueryTerms(text: string, types?: readonly string[]): string[] {
+  const unknown = types?.filter(type => !PROSE_BLOCK_TYPES.includes(type));
+  if (types && (types.length === 0 || unknown!.length)) throw new Error(`block types [${types.join(", ")}] are not a set of indexed types`);
+  const columns = types ? `{${types.join(" ")}} : ` : "";
+  return queryNeedles(text).map(needle => `${columns}"${needle.text.replaceAll('"', '""')}"${needle.prefix ? "*" : ""}`);
 }
 
 interface IndexState {
@@ -652,7 +794,7 @@ export class ProseIndexSearch {
   async search(query: ProseQuery): Promise<ProseSearchResult> {
     const handle = this.open();
     const { bySeq, documents, coverage } = this.state(handle);
-    const terms = proseQueryTerms(query.text);
+    const terms = proseQueryTerms(query.text, query.types);
     if (!handle || terms.length === 0) return { hits: [], terms: terms.length, matchedConversations: 0, coverage };
     const groups = new Map<number, Accumulator>();
     const matching = handle.db.prepare("SELECT rowid FROM prose WHERE prose MATCH ?");

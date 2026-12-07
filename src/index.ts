@@ -115,6 +115,7 @@ import { registerDashboardRoutes } from "./routes/dashboard.js";
 import { attachDashboardBadgePublisher, readDashboardBadgeCounts } from "./dashboard-badges.js";
 import { startIngestion, startBackgroundIngestion, stopIngestionGracefully, triggerTargetedIngest } from "./ingestion.js";
 import { ensureExactConversationFresh } from "./conversations/freshness.js";
+import { cacheRootedLedgerDir, settleConversationStructureCacheFiles } from "./conversations/structure-cache-path.js";
 import { WorkUnitReconciler } from "./work-unit-reconciler.js";
 import { ChildRetentionScheduler } from "./conversations/retention.js";
 import { defaultCodexNativeArchiveAdapter } from "./conversation-control/codex-native-archive.js";
@@ -218,6 +219,9 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   // write lock rather than failing: clients do not retry writes, and the
   // longest measured ingestion transaction (a 1.4 GB transcript) holds the lock
   // for about 0.9 s, within openDb's busy budget. Issue: 29e81ab.
+  // Settled once, before any connection or worker opens the structure cache.
+  const structureCacheDir = cacheRootedLedgerDir(path.resolve(dbPath), process.env.MANDIBLE_CONVERSATION_STRUCTURE_DB);
+  if (structureCacheDir) settleConversationStructureCacheFiles(path.resolve(dbPath), structureCacheDir);
   const db = openDb(dbPath);
   traceBoot("ledger_opened");
   const ledgerWarm = instance.role === "main"

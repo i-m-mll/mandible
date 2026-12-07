@@ -11,7 +11,7 @@ import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 
 let tempDir = "";
 let db: Db;
-const saved = { HOME: process.env.HOME, MANDIBLE_CONFIG_DIR: process.env.MANDIBLE_CONFIG_DIR, MANDIBLE_CONVERSATION_CACHE_DB: process.env.MANDIBLE_CONVERSATION_CACHE_DB };
+const saved = { HOME: process.env.HOME, MANDIBLE_CONFIG_DIR: process.env.MANDIBLE_CONFIG_DIR };
 
 function writeSession(sessionId: string, turns: number): string {
   const dir = path.join(tempDir, "home", ".claude", "projects", "-tmp-project");
@@ -40,7 +40,6 @@ beforeEach(() => {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-ingestion-preemption-"));
   process.env.HOME = path.join(tempDir, "home");
   process.env.MANDIBLE_CONFIG_DIR = path.join(tempDir, "config");
-  process.env.MANDIBLE_CONVERSATION_CACHE_DB = path.join(tempDir, "cache", "search-cache.db");
   db = migratedMemoryDb();
   setDb(db);
   configureIngestionWorker(() => {}, () => {});

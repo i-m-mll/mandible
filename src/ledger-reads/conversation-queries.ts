@@ -172,7 +172,7 @@ export async function conversationSearch(db: Db, input: {
   const titleOnly = query.title === "true" || query.title === "1";
   const blockType = titleOnly ? null : blockTypeFromRole(query.role);
   const phrase = titlePhrase(text);
-  const prose = titleOnly ? null : await getProseIndexSearch(db).search({ text, limit: Number.MAX_SAFE_INTEGER });
+  const prose = titleOnly ? null : await getProseIndexSearch(db).search({ text, limit: Number.MAX_SAFE_INTEGER, types: blockType ? [blockType] : undefined });
   const { ranked, rows, tags } = readSnapshot(db, () => {
     const candidates = conversationSearchCandidates(db, { source, since, needle: phrase });
     const admitted = new Map(candidates.map((candidate, recency) => [candidate.id, { candidate, recency }]));
@@ -184,50 +184,40 @@ export async function conversationSearch(db: Db, input: {
       seen.add(hit.conversationId);
       ranked.push({ id: hit.conversationId, hit, titleMatch: entry.candidate.title_match, recency: entry.recency });
     }
-    for (const [id, { candidate, recency }] of admitted)
-      if (candidate.title_match && !seen.has(id)) ranked.push({ id, hit: null, titleMatch: true, recency });
+    if (!blockType) {
+      for (const [id, { candidate, recency }] of admitted)
+        if (candidate.title_match && !seen.has(id)) ranked.push({ id, hit: null, titleMatch: true, recency });
+    }
     ranked.sort((left, right) => Number(right.titleMatch) - Number(left.titleMatch)
       || (right.hit?.matchedTerms ?? 0) - (left.hit?.matchedTerms ?? 0)
       || (left.hit?.score ?? 0) - (right.hit?.score ?? 0)
       || left.recency - right.recency);
-    // A role filter can drop ranked conversations, so it hydrates them all; otherwise only the page.
-    const shown = blockType ? ranked : ranked.slice(offset, offset + limit);
-    const ids = shown.map(entry => entry.id);
+    const ids = ranked.slice(offset, offset + limit).map(entry => entry.id);
     return { ranked, rows: conversationSearchRows(db, { ids }), tags: conversationTags(db, ids) };
   });
   const needles = proseQueryNeedles(text);
   // A cold compressed transcript decodes whole before its block can be read, and decodes run two
-  // at a time. Without a role filter, a block whose read misses the budget is returned as the
-  // index's reference with no snippet; its decode continues and warms the cache.
+  // at a time. A block whose read misses the budget is returned as the index's reference with no
+  // snippet; its decode continues and warms the cache.
   const snippetDeadline = performance.now() + SNIPPET_BUDGET_MS;
   const shown = async (entry: RankedConversation) => {
     const conversation = rows.get(entry.id);
     if (!conversation) return null;
     if (entry.hit?.positions.length) {
-      const positions = blockType ? entry.hit.positions : entry.hit.positions.slice(0, 1);
-      const reading = new ConversationSourceReader(db).readPositions(entry.id, positions);
-      const read = blockType ? await reading : await withinBudget(reading, snippetDeadline);
-      const byPosition = read?.status === "source" ? new Map(read.value.map(value => [value.position, value])) : new Map();
-      const chosen = positions.map(position => byPosition.get(position)).find(value => value && (!blockType || value.type === blockType));
+      const read = await withinBudget(new ConversationSourceReader(db).readPositions(entry.id, entry.hit.positions.slice(0, 1)), snippetDeadline);
+      const chosen = read?.status === "source" ? read.value[0] : undefined;
       if (chosen)
         return { conversation, block: { ...chosen, content: "" } as Record<string, unknown>, snippet: proseSnippet(maskUnverifiedCandidates(chosen.content).text, needles) as string | null };
-      if (!blockType)
-        return { conversation, block: { id: sparseConversationBlockId(entry.id, positions[0]), position: positions[0] } as Record<string, unknown>, snippet: null };
+      const position = entry.hit.positions[0];
+      return { conversation, block: { id: sparseConversationBlockId(entry.id, position), position } as Record<string, unknown>, snippet: null };
     }
-    if (blockType) return null;
     const title = maskUnverifiedCandidates(conversation.title || "").text;
     return { conversation, block: null, snippet: (entry.titleMatch ? snippetFor(title, phrase) : null) ?? title };
   };
+  const page = ranked.slice(offset, offset + limit);
   const results = [];
-  let skipped = 0;
-  const pending = blockType ? ranked : ranked.slice(offset, offset + limit);
-  for (let start = 0; start < pending.length && results.length < limit; start += limit) {
-    for (const [index, item] of (await Promise.all(pending.slice(start, start + limit).map(shown))).entries()) {
-      if (!item || results.length >= limit) continue;
-      if (blockType && skipped++ < offset) continue;
-      const id = pending[start + index].id;
-      results.push({ conversation: mapSearchConversation(item.conversation, tags.get(id)!), block: item.block, snippet: item.snippet });
-    }
+  for (const [index, item] of (await Promise.all(page.map(shown))).entries()) {
+    if (item) results.push({ conversation: mapSearchConversation(item.conversation, tags.get(page[index].id)!), block: item.block, snippet: item.snippet });
   }
   return response(200, { results, total: ranked.length, limit, ...(prose ? { coverage: prose.coverage } : {}) });
 }
