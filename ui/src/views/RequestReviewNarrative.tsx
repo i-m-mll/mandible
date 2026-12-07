@@ -12,7 +12,7 @@ import { appTip } from '../components/shared/AppHoverTips';
 import { usePersistedViewState } from '../hooks/usePersistedViewState';
 import { DocumentCommentSurface, type DocumentCommentSelection } from '../components/shared/DocumentComments';
 import type { MarkdownDirective, MarkdownDirectiveRenderer, MarkdownDocumentHandle, MarkdownSelection } from '../components/MarkdownDocument';
-import { RequestReviewMarkdown, RequestReviewTextFile, requestReviewDocumentThreads, requestReviewMarkdownMarks, type RequestReviewBinding, type RequestReviewState } from './RequestReview';
+import { RequestFileBriefingLinks, RequestReviewMarkdown, RequestReviewTextFile, requestReviewDocumentThreads, requestReviewMarkdownMarks, type RequestReviewBinding, type RequestReviewState } from './RequestReview';
 import { BRIEFING_MARKDOWN_PREVIEW, BriefingDirectiveControls } from './feedback/BriefingDirectiveControls';
 import { requestReviewHref } from './request-review-navigation';
 
@@ -91,7 +91,7 @@ export function RequestReviewNarrative({ id, review, onFile }: {
   const panel = (key: string, index: number, children: ReactNode) => <ChangeFilePanel file={files[index]}
     className="request-review__narrative-change" expanded={folds[key] ?? true}
     onExpandedChange={expanded => setFolds(current => ({ ...current, [key]: expanded }))}
-    trailingActions={openInFileOrder(index)}>{children}</ChangeFilePanel>;
+    trailingActions={<><RequestFileBriefingLinks review={review} index={index} />{openInFileOrder(index)}</>}>{children}</ChangeFilePanel>;
   const remainingFiles = files.flatMap((file, index) => loaded.get(index) || indices.includes(index) && !loaded.has(index)
     ? [] : [{ file, index }]);
   function openInFileOrder(index: number) {

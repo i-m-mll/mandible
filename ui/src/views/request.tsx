@@ -1,10 +1,10 @@
 import type { InheritedTag, Result, Tag } from '../../../src/tags/tag';
-import { GroupContextDisclosure, GroupContextDocumentPanel } from './feedback/GroupContextDocumentPanel';
+import { briefingGroupHref } from './briefing-routes';
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { tagsCommand } from '../components/shared/EntityTagsEditor';
 import { Icon } from '../components/icons/Icon';
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { RequestReviewRejectComposer, RequestReviewMarkdown, RequestReviewTextFile, RequestReviewDetachedDrafts, RequestReviewComments, RequestReviewCommentsButton, requestReviewVersions, RequestReviewComparison,
+import { RequestFileBriefingLinks, RequestReviewRejectComposer, RequestReviewMarkdown, RequestReviewTextFile, RequestReviewDetachedDrafts, RequestReviewComments, RequestReviewCommentsButton, requestReviewVersions, RequestReviewComparison,
   useRequestReview, type RequestReviewState } from './RequestReview';
 import { RequestReviewNarrative } from './RequestReviewNarrative';
 import { SegmentedControl } from '../components/shared/SegmentedControl';
@@ -109,12 +109,6 @@ import { DiffStat } from '../components/shared/DiffStat';
 
 const changeOrders = [{ value: 'narrative', label: 'Narrative order' }, { value: 'files', label: 'File order' }] as const;
 const REQUESTS_FILTER_STORAGE_KEY = 'mandible_requests_filter:v1';
-
-function GroupContextDocuments({ documents }: { documents: import('../../../src/contracts').GroupContextDocument[] }) {
-  return <ul>{documents.map(doc => <li key={`${doc.project_id}:${doc.path}`}>
-    <GroupContextDocumentPanel document={doc} />
-  </li>)}</ul>;
-}
 
 const RETAINED_FINALIZED_AUTH_KEY = 'mandible.request.retained-finalized-selection';
 
@@ -1226,6 +1220,7 @@ function RequestDetail({
               const label = status === 'conflict' ? 'Draft conflict' : status === 'draft' ? 'Review draft' : file.operator_edited ? 'Operator edit' : null;
               return label && <span className="change-list__badge">{label}</span>;
             }}
+            renderFileActions={(_file, index) => <RequestFileBriefingLinks review={review} index={index} />}
             renderTextFile={(file, pair, index, view) => <RequestReviewTextFile review={review} pair={pair} index={index} view={view}
               headerControls={selectedDiffFile ? selectedDiffFile.oldPath === file.old_path && selectedDiffFile.newPath === file.new_path : index === 0} />}
             contentReady={review.readOnly ? Boolean(review.comparison) || !comparedVersion?.head : requestType === 'merge'
@@ -1335,9 +1330,18 @@ function RequestDetail({
     </span>
   );
   const resolvedAtMs = isHistoryStatus(status) ? getTimestampMs(request.resolved_at ?? null) : null;
+  const briefingGroupLinks = (review.data?.briefing_groups ?? []).map(group => (
+    <a key={group.group_key} className="request-detail__briefing-group" href={briefingGroupHref(group.group_key, shortRouteId(fullId))}
+      {...appTip('Open the group with this request selected')}>
+      <Icon name="briefingBundleExpanded" size={14} />{group.name} · {group.members.length} changed
+    </a>
+  ));
   const infoMetadata = metadataItems(
     branchMetadata,
-    statsSummary,
+    statsSummary || briefingGroupLinks.length ? <>
+      {statsSummary}
+      {briefingGroupLinks.map((link, index) => <span key={link.key}>{statsSummary || index ? ' · ' : null}{link}</span>)}
+    </> : null,
     resolvedAtMs !== null
       ? `${statusEntry.label} ${formatRelativeTime(resolvedAtMs, { style: 'recent' })}`
       : <EntityTimestamps createdAt={request.created_at} updatedAt={request.updated_at} createdBy={requesterDisplayName} />,
@@ -1528,35 +1532,6 @@ function RequestDetail({
             {review.comparisonError}
           </DetailPaneNotice>}
           {!review.readOnly && <RequestReviewDetachedDrafts review={review} />}
-          {!review.readOnly && review.data?.group_context?.length ? (
-            <section aria-label="Briefing groups">
-              {review.data.group_context.map(group => (
-                <GroupContextDisclosure key={group.group_id} title={group.name}>
-                  <ul>{group.members.flatMap(member => member.file_indexes.map(index => (
-                    <li key={`${member.project_id}:${member.path}:${index}`}>
-                      <button type="button" onClick={() => {
-                        const file = request.change_report?.files[index];
-                        if (file) {
-                          review.setNavigation(null);
-                          review.clearSelection();
-                          navigateRequestReviewView(fullId, 'diff', { oldPath: file.old_path, newPath: file.new_path });
-                        }
-                      }}>{member.path}</button>
-                    </li>
-                  )))}</ul>
-                  <GroupContextDocuments documents={group.documents} />
-                </GroupContextDisclosure>
-              ))}
-            </section>
-          ) : null}
-          {!review.readOnly && review.data?.group_context_history?.map(receipt => (
-            <GroupContextDisclosure key={receipt.round_id} title={`Briefing groups · review ${receipt.revision}`}>
-              {receipt.groups.map(group => <section key={group.group_id} aria-label={group.name}>
-                <h4>{group.name}</h4>
-                <GroupContextDocuments documents={group.documents} />
-              </section>)}
-            </GroupContextDisclosure>
-          ))}
           {narrativeOrder
             ? <RequestReviewNarrative key={review.data!.round.id} id={fullId} review={review} onFile={selectFile} />
             : reviewedChanges()}

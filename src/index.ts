@@ -322,8 +322,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     candidateAcceptanceExecutor: instance.role === "main" && operationalMutationsAllowed ? runCandidateAcceptance : null,
     outcomeReporter: createOutcomeReporter(db),
   });
-  const allowGroupContextRetention = operationalMutationsAllowed && instance.allowed_effects.includes("files:production");
-  registerRequestRoutes(router, requestQueue, ledgerReader, allowGroupContextRetention);
+  registerRequestRoutes(router, requestQueue, ledgerReader);
   const overviewTurns = new OverviewTurns();
   registerNoticeRoutes(router, requestQueue.notices!, db, { reconciler: wakeReconciler }, overviewTurns);
   const repoScanner = registerRepoRoutes(router, new RepoScanner({

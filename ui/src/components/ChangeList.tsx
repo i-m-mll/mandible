@@ -102,6 +102,8 @@ export type ChangeListProps = {
   onLineSelection?: (file: ChangeListFile, index: number, range: DiffLineRange | null, quote?: string) => void;
   lineTarget?: DiffLineRange & { token: string };
   renderFileStatus?: (file: ChangeListFile) => ReactNode;
+  /** Controls placed before the file header's viewed checkmark. */
+  renderFileActions?: (file: ChangeListFile, index: number) => ReactNode;
   renderTextFile?: (file: ChangeListFile, pair: Extract<DiffFilePair, { kind: 'text' }>, index: number, view: ChangeTextFileView) => ReactNode;
   openInEditor?: (path: string) => Promise<void>;
 };
@@ -229,7 +231,7 @@ export function ChangeList(props: ChangeListProps) {
 }
 
 export function ChangeInventoryList({
-  files = emptyFiles, scope, revision, ariaLabel, emptyLabel = 'No changes', loadFile, target, contentReady = true, onTargetReady, onLineSelection, lineTarget, renderTextFile, renderFileStatus, expandFirst, openInEditor,
+  files = emptyFiles, scope, revision, ariaLabel, emptyLabel = 'No changes', loadFile, target, contentReady = true, onTargetReady, onLineSelection, lineTarget, renderTextFile, renderFileStatus, renderFileActions, expandFirst, openInEditor,
 }: ChangeListProps) {
   const [editorError, setEditorError] = useState<{ key: string; message: string }>();
   const [view, setView] = usePersistedViewState(`mandible:changes:${scope}`, viewState, defaultView);
@@ -292,6 +294,7 @@ export function ChangeInventoryList({
             {viewed !== undefined && viewed !== fileRevision && <span className="change-list__badge">Changed since viewed</span>}
           </>}
           trailingActions={<>
+            {renderFileActions?.(file, index)}
             <button type="button" className="change-list__control" {...appTip("Mark viewed")}
               aria-label={`Viewed ${name}`} aria-pressed={viewed === fileRevision}
               onClick={() => toggleViewed(key, fileRevision)}>

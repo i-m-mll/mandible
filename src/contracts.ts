@@ -2059,16 +2059,11 @@ export type BriefingGroupRequestProposal = {
   files: Array<Pick<RequestChangeFile, "old_path" | "new_path" | "additions" | "deletions"> & { index: number }>;
   depends_on: RequestDependencyProjection[];
 };
-/** A member document pinned at a protected commit, as a request review round stores it. */
-export type GroupContextReference = { project_id: string; project_key: string; commit_sha: string | null; path: string };
-export type GroupContextDocument = GroupContextReference & { content: string | null };
-/** The members of one group as a request review round shows them, matched against the request's changes. */
-export type GroupContext<Document extends GroupContextReference = GroupContextDocument> = {
-  group_id: string;
+/** A group whose members a merge request changes; `file_indexes` index the request's change inventory. */
+export type RequestBriefingGroup = {
   group_key: string;
   name: string;
-  members: BriefingGroupMemberMatch[];
-  documents: Document[];
+  members: Array<{ briefing_ref: string; title: string; path: string; file_indexes: number[] }>;
 };
 
 export type BriefingBundle = {

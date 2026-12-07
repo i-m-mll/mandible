@@ -182,6 +182,19 @@
   pointer-events: none;
 }
 
+.request-detail__briefing-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: bottom;
+  color: inherit;
+  text-decoration: none;
+}
+
+.request-detail__briefing-group:hover {
+  color: var(--text-primary);
+}
+
 .request-detail__branch-meta {
   min-inline-size: 0;
   overflow-wrap: anywhere;

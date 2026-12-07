@@ -127,9 +127,6 @@ it("freezes and lands the reviewed merge with a single signature and exact revie
     const caller = operatorCaller(credential.operatorId);
     const actor = { user_id: credential.operatorId, evidence_method: "local_default", authority_path: "operator" as const };
     const first = await readRequestReview(db, request, actor.user_id);
-    expect(first.group_context[0]?.documents[0]).toMatchObject({ commit_sha: base,
-      content: requesterText.replace("Requester change.", "Original proposal.")
-        .replace("Base wording.", "Independent protected update.") });
     expect(readBriefingGroup(db, group.id, viewer).request_proposals[0]).toMatchObject({ request_id: request.id });
     const report = first.narrative_report!;
     const reference = requestNarrativeChanges(first.narrative!, report.files)[0]!;
@@ -288,8 +285,6 @@ it("freezes and lands the reviewed merge with a single signature and exact revie
     const currentGroup = readBriefingGroup(db, group.id, viewer);
     expect(currentGroup.current!.layout[0]).toMatchObject({ kind: "briefing",
       source: { project_id: project.id, project_key: "frozen-fixture", path: "docs/notes.md" } });
-    expect(completed.group_context_history[0]?.groups).toEqual(first.group_context);
-    expect(completed.group_context[0]?.documents[0]?.commit_sha).toBe(base);
     expect(completed.narrative_questions[0]?.effective_response)
       .toMatchObject({ response_event_id: finalAnswer, value: { verdict: "dismiss" } });
     for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND sql LIKE '%immutable%'").all() as Array<{ name: string }>) {

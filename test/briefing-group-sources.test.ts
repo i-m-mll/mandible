@@ -3,7 +3,7 @@ import { setSetting } from "../src/client-auth/settings-kv.js";
 import type { Db } from "../src/db.js";
 import { createBriefingBundle } from "../src/feedback/briefing-bundles.js";
 import { createBriefingGroup, readBriefingGroup } from "../src/feedback/briefing-groups.js";
-import { publishBriefingFromArtifactVersion } from "../src/feedback/briefings.js";
+import { publishBriefingFromArtifactVersion, resolveBriefingId } from "../src/feedback/briefings.js";
 import { readRequestReview } from "../src/feedback/request-review.js";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
 import { recordArtifactVersion } from "../src/provider-artifacts.js";
@@ -98,22 +98,24 @@ it("lists merge requests that change or rename a member's file in its own projec
   });
 });
 
-it("shows a request review's group context at the protected commit of its first review", async () => {
+it("reports the groups and briefings a request changes without writing on read", async () => {
   const target = project("context");
   writeFile(target.root, "policy.md", "Policy.\n");
+  writeFile(target.root, "other.md", "Other.\n");
   const base = commit(target.root, "Policy");
   const { briefingId } = repositoryBriefing(target, "policy.md", base, "Policy");
-  group([briefingId]);
+  const { briefingId: otherId } = repositoryBriefing(target, "other.md", base, "Other");
+  group([briefingId, otherId]);
   const request = await submitMerge(target, () => writeFile(target.root, "policy.md", "Proposed policy.\n"));
+  const rounds = () => db.prepare("SELECT count(*) AS n FROM review_rounds").get() as { n: number };
+  const before = rounds();
 
-  const first = await readRequestReview(db, request, viewer.userId);
-  expect(first.group_context).toHaveLength(1);
-  expect(first.group_context[0]!.documents).toEqual([
-    { project_id: target.id, project_key: "context", commit_sha: base, path: "policy.md", content: "Policy.\n" },
-  ]);
-  writeFile(target.root, "policy.md", "Policy moved on.\n");
-  commit(target.root, "Advance the protected branch");
-  expect((await readRequestReview(db, request, viewer.userId)).group_context).toEqual(first.group_context);
+  const review = await readRequestReview(db, request, viewer.userId);
+  expect(review.briefing_groups).toEqual([{ group_key: "policy", name: "Policy", members: [
+    { briefing_ref: expect.any(String), title: "Policy", path: "policy.md", file_indexes: [0] },
+  ] }]);
+  expect(resolveBriefingId(db, review.briefing_groups[0]!.members[0]!.briefing_ref, viewer)).toBe(briefingId);
+  expect(rounds()).toEqual(before);
 });
 
 it("compares a proposal with the Base member's branch text, not its older round", () => {

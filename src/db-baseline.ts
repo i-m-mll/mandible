@@ -13,7 +13,7 @@ import { OVERVIEW_ITEM_SCHEMA } from "./session-overview/schema.js";
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 287;
+export const BASELINE_SCHEMA_VERSION = 288;
 
 /** Every schema object of a head database, in creation order. */
 const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
@@ -488,9 +488,6 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE TRIGGER responsibility_events_immutable_delete BEFORE DELETE ON responsibility_events\n    BEGIN SELECT RAISE(ABORT, 'responsibility events are immutable'); END",
   "CREATE TABLE request_responsibility (request_id TEXT PRIMARY KEY REFERENCES requests(id),\n    owner_user_id TEXT, responsibility_session_id TEXT, custody_generation INTEGER NOT NULL DEFAULT 0)",
   "CREATE TRIGGER request_narrative_immutable BEFORE UPDATE OF narrative ON requests\n    WHEN OLD.narrative IS NOT NEW.narrative BEGIN\n      SELECT RAISE(ABORT, 'Request narratives are immutable');\n    END",
-  "CREATE TABLE briefing_request_group_snapshots (\n      round_id TEXT PRIMARY KEY REFERENCES review_rounds(id) ON DELETE RESTRICT,\n      snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json))\n    )",
-  "CREATE TRIGGER briefing_request_group_snapshots_immutable_update BEFORE UPDATE ON briefing_request_group_snapshots BEGIN\n      SELECT RAISE(ABORT, 'Briefing review snapshots are immutable');\n    END",
-  "CREATE TRIGGER briefing_request_group_snapshots_immutable_delete BEFORE DELETE ON briefing_request_group_snapshots BEGIN\n      SELECT RAISE(ABORT, 'Briefing review snapshots are immutable');\n    END",
   "CREATE TABLE conversations (\n  id TEXT PRIMARY KEY,\n  source TEXT NOT NULL CHECK(source IN ('claude_code', 'codex', 'antigravity')),\n  source_hash TEXT NOT NULL,\n  source_mtime INTEGER NOT NULL,\n  title TEXT NOT NULL DEFAULT '',\n  summary TEXT,\n  started_at TEXT NOT NULL,\n  ended_at TEXT,\n  block_count INTEGER NOT NULL DEFAULT 0,\n  session_id TEXT NOT NULL,\n  project_path TEXT,\n  cwd TEXT,\n  branch TEXT,\n  model TEXT,\n  cli_version TEXT,\n  starred INTEGER NOT NULL DEFAULT 0,\n  notes TEXT,\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  updated_at TEXT NOT NULL DEFAULT (datetime('now')),\n  parent_conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,\n  is_sidechain INTEGER NOT NULL DEFAULT 0,\n  agent_id TEXT,\n  started_at_ms INTEGER,\n  ended_at_ms INTEGER,\n  created_at_ms INTEGER,\n  updated_at_ms INTEGER,\n  parent_source TEXT CHECK(parent_source IN ('claude_code', 'codex', 'antigravity')),\n  parent_session_id TEXT CHECK((parent_source IS NULL) = (parent_session_id IS NULL)),\n  opening_lineage TEXT CHECK(opening_lineage IN ('unread', 'none', 'child', 'successor', 'malformed', 'mismatched', 'legacy-prose')),\n  opening_line TEXT,\n  agent_created INTEGER NOT NULL DEFAULT 0 CHECK(agent_created IN (0, 1))\n, effort TEXT, forked_from_session_id TEXT)",
   "CREATE INDEX idx_conv_agent ON conversations(agent_id) WHERE agent_id IS NOT NULL",
   "CREATE INDEX idx_conv_declared_parent ON conversations(parent_session_id) WHERE parent_session_id IS NOT NULL",

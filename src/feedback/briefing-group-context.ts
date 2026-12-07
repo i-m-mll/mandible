@@ -1,12 +1,9 @@
 /**
  * Briefing group members against merge requests: a member whose artifact is a
  * repository file is proposed by every pending merge request that changes that
- * file, and a request's review shows the groups it touches at one protected
- * commit per project.
+ * file, and a request's review shows the groups whose members it changes.
  */
-import { retainReviewCommit } from "../artifact-commit-source.js";
-import { protectedHead, readPinnedRepositoryFiles, type ProtectedHead } from "../artifact-current-text.js";
-import type { BriefingGroupMemberMatch, BriefingGroupRequestProposal, GroupContext, GroupContextReference } from "../contracts.js";
+import type { BriefingGroupMemberMatch, BriefingGroupRequestProposal, RequestBriefingGroup } from "../contracts.js";
 import type { Db } from "../db.js";
 import { shortRef } from "../entity-refs.js";
 import { resolveProjectRef } from "../ledger/project-registry.js";
@@ -14,6 +11,7 @@ import { requestDependencies } from "../request-dependency.js";
 import { decodeRequestDependencies, parseChangeReport } from "../request-row.js";
 import type { MandibleRequest } from "../types.js";
 import { MEMBER_SOURCE_COLUMNS, MEMBER_SOURCE_SQL } from "./briefing-bundles.js";
+import { shortBriefingRef } from "./briefings.js";
 
 type RequestInventory = Pick<MandibleRequest, "repo" | "target_repo_root" | "type" | "change_report">;
 type MemberPath = { project_id: string; project_key: string; path: string };
@@ -97,57 +95,29 @@ export function briefingGroupRequestProposals(db: Db, bundleId: string): Briefin
 }
 
 /**
- * The active groups whose Base has a member the request changes, each with all
- * of its repository members pinned at the current protected head of their
- * project. `retain` keeps those heads reachable once the round stores them.
+ * The active groups whose Base has a member the request changes, with the
+ * members it changes. Computed from the change inventory and the members'
+ * artifact sources alone: no Git reads and no writes.
  */
-export function requestGroupContext(db: Db, request: RequestInventory) {
+export function requestBriefingGroups(db: Db, request: RequestInventory): RequestBriefingGroup[] {
   const changed = inventory(db, request);
-  if (!changed) return null;
-  const rows = db.prepare(`SELECT g.id AS group_id, g.key AS group_key, g.name, ${MEMBER_SOURCE_COLUMNS}
+  if (!changed) return [];
+  const rows = db.prepare(`SELECT g.key AS group_key, g.name, b.id AS briefing_id, b.title, ${MEMBER_SOURCE_COLUMNS}
     FROM briefing_groups g
     JOIN briefing_bundle_members bm ON bm.bundle_id = g.current_bundle_id
     JOIN briefings b ON b.id = bm.briefing_id
     ${MEMBER_SOURCE_SQL}
-    WHERE g.archived_at IS NULL AND src_project.id IS NOT NULL
-    ORDER BY g.created_at, g.id, bm.layout_position, bm.subgroup_position`).all() as Array<{
-      group_id: string; group_key: string; name: string;
-      source_project_id: string; source_project_key: string; source_path: string;
+    WHERE g.archived_at IS NULL AND src_project.id = ?
+    ORDER BY g.created_at, g.id, bm.layout_position, bm.subgroup_position`).all(changed.projectId) as Array<{
+      group_key: string; name: string; briefing_id: string; title: string; source_path: string;
     }>;
-  const groups = new Map<string, { group_id: string; group_key: string; name: string; paths: MemberPath[] }>();
-  for (const { group_id, group_key, name, source_project_id, source_project_key, source_path } of rows) {
-    const group = groups.get(group_id) ?? { group_id, group_key, name, paths: [] };
-    group.paths.push({ project_id: source_project_id, project_key: source_project_key, path: source_path });
-    groups.set(group_id, group);
+  const groups = new Map<string, RequestBriefingGroup>();
+  for (const { group_key, name, briefing_id, title, source_path } of rows) {
+    const file_indexes = changed.indexes.get(source_path);
+    if (!file_indexes) continue;
+    const group = groups.get(group_key) ?? { group_key, name, members: [] };
+    group.members.push({ briefing_ref: shortBriefingRef(db, briefing_id), title, path: source_path, file_indexes });
+    groups.set(group_key, group);
   }
-  const heads = new Map<string, ProtectedHead | null>();
-  const head = (projectId: string) => {
-    if (!heads.has(projectId)) heads.set(projectId, protectedHead(db, projectId));
-    return heads.get(projectId)!;
-  };
-  const references: GroupContext<GroupContextReference>[] = [...groups.values()].flatMap(({ paths, ...group }) => {
-    const members = matchMembers(paths, changed);
-    return members.length ? [{ ...group, members, documents: paths.map(({ project_id, project_key, path }) =>
-      ({ project_id, project_key, commit_sha: head(project_id)?.commit ?? null, path })) }] : [];
-  });
-  const retain = () => {
-    for (const pinned of heads.values()) if (pinned) retainReviewCommit(pinned.root, pinned.commit);
-  };
-  return { references, retain };
-}
-
-export function readGroupContext(db: Db, references: readonly GroupContext<GroupContextReference>[]): GroupContext[] {
-  const documents = readPinnedRepositoryFiles(db, references.flatMap(group => group.documents));
-  let offset = 0;
-  return references.map(group => {
-    const read = documents.slice(offset, offset + group.documents.length);
-    offset += read.length;
-    return { ...group, documents: read };
-  });
-}
-
-export function storedGroupContext(db: Db, roundId: string): GroupContext[] | null {
-  const stored = db.prepare("SELECT snapshot_json FROM briefing_request_group_snapshots WHERE round_id = ?")
-    .get(roundId) as { snapshot_json: string } | undefined;
-  return stored ? readGroupContext(db, JSON.parse(stored.snapshot_json) as GroupContext<GroupContextReference>[]) : null;
+  return [...groups.values()];
 }

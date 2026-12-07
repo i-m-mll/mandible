@@ -24,6 +24,7 @@ import { ContextualAction } from '../components/shared/ContextualAction';
 import { appTip } from '../components/shared/AppHoverTips';
 import type { SignedActions } from '../components/shared/SignedAction';
 import { Icon } from '../components/icons/Icon';
+import { entityHref } from '../routing';
 import { ChoiceDropdown } from '../components/shared/ChoiceDropdown';
 import type { DetailPaneHeaderVersions } from '../components/shared/DetailPaneHeader';
 import { STATES } from '../components/shared/status';
@@ -243,6 +244,22 @@ function providerOf(author: RequestReviewComment['author']): 'openai' | 'anthrop
 }
 
 export type RequestReviewState = ReturnType<typeof useRequestReview>;
+
+/** Icon links from a changed file to each briefing that presents it. */
+export function RequestFileBriefingLinks({ review, index }: { review: RequestReviewState; index: number }) {
+  if (review.readOnly) return null;
+  const briefings = new Map<string, { title: string; groups: string[] }>();
+  for (const group of review.data?.briefing_groups ?? []) {
+    for (const member of group.members) {
+      if (!member.file_indexes.includes(index)) continue;
+      const briefing = briefings.get(member.briefing_ref) ?? { title: member.title, groups: [] };
+      briefing.groups.push(group.name);
+      briefings.set(member.briefing_ref, briefing);
+    }
+  }
+  return <>{[...briefings].map(([ref, { title, groups }]) => <a key={ref} className="change-list__control" href={entityHref('briefing', ref)}
+    aria-label={`Open briefing ${title}`} {...appTip(`${title} · ${groups.join(', ')}`)}><Icon name="briefing" /></a>)}</>;
+}
 
 function range(comment: RequestReviewComment) {
   return comment.anchor.status === 'detached' ? null : { start: comment.anchor.start_offset, end: comment.anchor.end_offset };
