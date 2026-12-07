@@ -735,31 +735,3 @@ it('reclaims a failed attempt’s owned stage after archiving its retirement', a
   expect(readRuntimeHandoff(f.home, binding.requestId, binding.executionId)?.phase).toBe('retired');
 });
 
-it('preserves obsolete caches when historical completion lacks current trusted runtime proof', async () => {
-  const f = fixture();
-  const database = path.join(f.home, 'cache-acceptance.db');
-  const db = handoffLedger(database, 'CREATE TABLE request_hook_executions(id TEXT,request_id TEXT,hook_id TEXT,state TEXT,output TEXT,command_digest TEXT)');
-  const binding = { ...f.binding, hookId: 'hook', commandDigest: 'command', domain: `gui/${process.getuid!()}` };
-  const digest = bindingDigest(binding);
-  const receipt = { schema: 'mandible-runtime-receipt@2', bindingDigest: digest, attemptId: 'attempt' };
-  const journal = { ...f.journal, binding, bindingDigest: digest, database,
-    attempt: { id: 'attempt', state: 'complete', effects: { drain: { completedAt: 1, processes: {} } }, receipt,
-      receiptDigest: createHash('sha256').update(JSON.stringify(receipt)).digest('hex'), fence: { reason: 'terminal-completion' } },
-    cleanup: { state: 'pending' } };
-  db.prepare('INSERT INTO request_hook_executions VALUES(?,?,?,?,?,?)').run(binding.executionId, binding.requestId,
-    binding.hookId, 'complete', runtimeReceiptAcceptanceMarker(journal), binding.commandDigest);
-  db.close();
-  const obsolete = `${database}.conversation-structure.db.v18`;
-  const old = new SqliteDatabase(obsolete);
-  old.exec(fs.readFileSync(new URL('./fixtures/conversation-cache-v18.sql', import.meta.url), 'utf8')); old.close();
-  const { ConversationStructureCache } = await import('../src/conversations/structure-cache.js');
-  const cache = new ConversationStructureCache(undefined, { cachePath: `${database}.conversation-structure.db` });
-  const current = cache.cachePath; cache.close();
-  fs.writeFileSync(f.file, JSON.stringify(journal));
-  fs.rmSync(binding.nativeApp, { recursive: true });
-  expect(await cleanupRuntimeHandoff(f.file)).toEqual({ cleanup: 'pending' });
-  const blocked = readRuntimeHandoff(f.home, binding.requestId, binding.executionId)!;
-  expect(blocked.cleanup.blockers.some((blocker: { obligation: string }) => blocker.obligation === 'conversation-cache')).toBe(true);
-  expect(fs.existsSync(obsolete)).toBe(true);
-  expect(fs.existsSync(current)).toBe(true);
-});

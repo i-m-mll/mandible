@@ -15,6 +15,7 @@ import { readHandoffRoots, reconcileHandoffDebris } from './accepted-release.mjs
 import { ledgerBackupStorage } from './ledger-backup-retention.mjs';
 import { ledgerBackupDirectory } from '../src/ledger-backups.ts';
 import { withOwnedRunLock, finalizeOwnedRun, saveOwnedMetadata, ownedRunIdentityMatches } from './owned-run.mjs';
+import { getMandibleCacheDir } from '../src/platform-paths.ts';
 
 /**
  * Every class a pass covers, in order. A class added here needs nothing else:
@@ -87,7 +88,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       process.exit(2);
     }
     const home = path.resolve(values.home || process.env.MANDIBLE_HOME || path.join(os.homedir(), '.mandible'));
-    const cache = path.resolve(values.cache || path.join(os.homedir(), '.cache/mandible'));
+    const cache = path.resolve(values.cache || getMandibleCacheDir());
     const db = new Database(values.db || process.env.MANDIBLE_DB || path.join(home, 'mandible.db'), { readonly: !values.apply, fileMustExist: true });
     // Written synchronously: an entry that hangs must already have been reported.
     const report = event => fs.writeSync(1, `${JSON.stringify(event)}\n`);

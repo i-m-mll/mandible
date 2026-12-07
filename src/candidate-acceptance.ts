@@ -14,7 +14,7 @@ import path from "node:path";
 import type { CandidateAcceptancePhase, CandidateAcceptanceProjection } from "./contracts.js";
 import { getDaemonLogger } from "./daemon-log.js";
 import type { Db } from "./db.js";
-import { getMandibleHome, getUserHome } from "./platform-paths.js";
+import { getMandibleCacheDir, getMandibleHome, getUserHome } from "./platform-paths.js";
 import { compactAcceptanceResult, readAcceptanceFailure } from "../scripts/acceptance-result.mjs";
 import { ACCEPTANCE_CERTIFICATE_SCHEMA, ACCEPTANCE_RECEIPT_CAPABILITY } from "../scripts/acceptance-certificate.mjs";
 import { ACCEPTANCE_CLEANUP_MS, ACCEPTANCE_EXPECTED_TOTAL_MS, ACCEPTANCE_STAGES, acceptanceBackstop, parsePhaseLine, ProgressWatch, scriptIdleMs, stageWarning, totalWarning,
@@ -335,7 +335,7 @@ function withTotalWarning(outcome: CandidateAcceptanceOutcome, elapsedMs: number
 }
 
 export function acceptanceCheckoutPath(): string {
-  return path.join(getUserHome(), ".cache", "mandible", "acceptance", "checkout");
+  return path.join(getMandibleCacheDir(), "acceptance", "checkout");
 }
 
 function prepareAcceptanceCheckoutPath(): string {

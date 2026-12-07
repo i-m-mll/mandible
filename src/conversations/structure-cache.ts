@@ -13,7 +13,7 @@ import type { Db } from "../db.js";
 import type { BlockType, Role } from "../parsers/types.js";
 import { conversationSourceEpochsMatch, type ConversationSourceEpochs } from "./source-types.js";
 
-import { conversationStructureCachePath, CONVERSATION_STRUCTURE_CACHE_VERSION } from "./structure-cache-path.js";
+import { cacheRootedLedgerDir, conversationStructureCachePath, CONVERSATION_STRUCTURE_CACHE_VERSION, settleConversationStructureCacheFiles } from "./structure-cache-path.js";
 export { CONVERSATION_STRUCTURE_CACHE_VERSION } from "./structure-cache-path.js";
 
 const BLOCK_TYPES: readonly BlockType[] = [
@@ -176,7 +176,10 @@ export class ConversationStructureCache {
     this.cachePath = options.readonly ? options.cachePath! : options.cachePath
       ? conversationStructureCachePath("", options.cachePath)
       : defaultConversationStructureCachePath(mainDb);
-    if (this.cachePath !== ":memory:") {
+    const cacheRootedDir = options.readonly || options.cachePath || !mainDb ? null
+      : cacheRootedLedgerDir(mainDb.name, process.env.MANDIBLE_CONVERSATION_STRUCTURE_DB);
+    if (cacheRootedDir) settleConversationStructureCacheFiles(mainDb!.name, cacheRootedDir);
+    else if (this.cachePath !== ":memory:") {
       fs.mkdirSync(path.dirname(this.cachePath), { recursive: true });
     }
     this.cache = new SqliteDatabase(this.cachePath, options.readonly ? { readonly: true, fileMustExist: true } : undefined);

@@ -77,6 +77,7 @@ function command(binary, args, options = {}) {
 }
 
 import { assessRuntimeLogs } from './runtime-log-assessment.mjs';
+import { getMandibleCacheDir } from '../src/platform-paths.ts';
 
 export function acceptanceSummary(result) {
   const checks = result.checks ?? {};
@@ -483,7 +484,7 @@ async function main(startedAt) {
   if (command('git', ['status', '--porcelain', '--untracked-files=all'])) throw acceptanceFailure('environment', 'The acceptance checkout of the candidate has uncommitted or untracked files, so a build there would not be the exact candidate.');
   const runtime = command('/bin/sh', [path.join(root, 'scripts', 'bun-runtime.sh')]);
   const buildEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0', PATH: `${path.dirname(runtime)}${path.delimiter}${process.env.PATH}` };
-  const cache = path.join(os.homedir(), '.cache', 'mandible', 'acceptance');
+  const cache = path.join(getMandibleCacheDir(), 'acceptance');
   fs.mkdirSync(cache, { recursive: true });
   if (process.env.MANDIBLE_ACCEPTANCE_ID && process.env.MANDIBLE_DB && process.env.MANDIBLE_HOME) {
     const db = new Database(process.env.MANDIBLE_DB, { fileMustExist: true });

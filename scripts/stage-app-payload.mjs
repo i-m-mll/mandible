@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -12,6 +11,7 @@ import { checkoutRepositoryIdentity } from '../src/ledger/projects.ts';
 import { buildBundleService, stageBundleServices } from './prepare-bundle-services.mjs';
 import { bundleServiceLabel } from './bundle-service-roles.mjs';
 import { daemonBuildOutput, desktopPackageEnvironment, frontendBuildOutput, uiStaticFiles } from './desktop-build-layout.mjs';
+import { getMandibleCacheDir } from '../src/platform-paths.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const packageEnvironment = desktopPackageEnvironment(root, process.env);
@@ -104,7 +104,7 @@ export async function stageAppPayload(contents) {
     run(runtime, ['build', path.join(root, source), '--target', 'bun', '--outfile', path.join(resources, 'handoff', name)]);
   }
   const sqlite = run(runtime, [path.join(root, 'scripts/sqlite-runtime-install.mjs')]);
-  const caddy = installPinnedCaddy(path.join(os.homedir(), '.cache/mandible/package-tools'));
+  const caddy = installPinnedCaddy(path.join(getMandibleCacheDir(), 'package-tools'));
   if (hash(caddy) !== '425fb8342d05b06e98f6a438a2964401268df83345ad806103669fdd322bf80c') throw new Error('Caddy differs from the qualified darwin-arm64 release executable.');
   const native = { bun: '../MacOS/mandible-bun', caddy: '../MacOS/mandible-caddy',
     claude: '../MacOS/mandible-claude', trustHelper: '../MacOS/mandible-trust-helper', approvalHelper: '../Helpers/MandibleApproval.app/Contents/MacOS/mandible-approval-helper', serviceHelper: '../MacOS/mandible-service',
