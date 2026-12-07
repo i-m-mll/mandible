@@ -172,6 +172,12 @@ export const MIGRATIONS: readonly Migration[] = [
     ],
   },
   ...OVERVIEW_ITEM_MIGRATIONS,
+  {
+    version: 288,
+    name: "drop_briefing_request_group_snapshots",
+    backup: "drop-briefing-request-group-snapshots",
+    statements: ["DROP TABLE briefing_request_group_snapshots"],
+  },
 ];
 
 /**

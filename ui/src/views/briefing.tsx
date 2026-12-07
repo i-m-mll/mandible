@@ -20,6 +20,7 @@ import {
 
 import { useAppShell, useRouteLoad, useViewActive } from '../app-shell';
 import { replaceRoute, routeWithParams, shortRouteId } from '../routing';
+import { BRIEFING_ROUTE_PARAMS, briefingGroupHref } from './briefing-routes';
 import { rememberEntityRoute } from '../query/entityRoute';
 import { useEntityRoute } from '../hooks/useEntityRoute';
 import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
@@ -48,10 +49,11 @@ export type BriefingViewProps = {
   entityRef?: string | null;
   initialRoundId?: string | null;
   initialGroupKey?: string | null;
+  /** A pending request to select on the group page, consumed into the group's selection. */
+  initialRequestRef?: string | null;
   sidebarHidden?: boolean;
 };
 
-const BRIEFING_ROUTE_PARAMS = ['group', 'round'] as const;
 
 function replaceBriefingRoute(briefingId: string, roundId?: string | null): void {
   const ref = shortRouteId(briefingId);
@@ -62,7 +64,7 @@ function replaceBriefingRoute(briefingId: string, roundId?: string | null): void
 }
 
 function replaceBriefingGroupRoute(groupKey: string): void {
-  replaceRoute(routeWithParams({ kind: 'view', tab: 'briefing' }, { group: groupKey }, BRIEFING_ROUTE_PARAMS));
+  replaceRoute(briefingGroupHref(groupKey));
 }
 
 function briefingTargetQuery(ref: string, roundId: string | null, displayContext?: BriefingDisplayContext) {
@@ -163,7 +165,7 @@ export function InvalidBriefingsNotice({ rows }: { rows: readonly InvalidBriefin
   );
 }
 
-export function BriefingView({ instance, entityRef = null, initialRoundId, initialGroupKey, sidebarHidden = false }: BriefingViewProps): JSX.Element {
+export function BriefingView({ instance, entityRef = null, initialRoundId, initialGroupKey, initialRequestRef = null, sidebarHidden = false }: BriefingViewProps): JSX.Element {
   const appShell = useAppShell();
   const routeResolution = useEntityRoute('briefing', entityRef);
   const initialBriefingId = routeResolution.status === 'resolved' && routeResolution.ref === entityRef
@@ -285,6 +287,13 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
       return { ...current, selectedGroupUpdateIds };
     });
   };
+
+  useEffect(() => {
+    if (!appShell.active || !initialRequestRef || !selectedGroup || routeStatus !== 'resolved') return;
+    const proposal = selectedGroup.requestProposals?.find(entry => entry.request_id.startsWith(initialRequestRef));
+    if (proposal) selectGroupUpdate(selectedGroup.id, proposal.request_id);
+    replaceBriefingGroupRoute(selectedGroup.key);
+  }, [appShell.active, initialRequestRef, selectedGroup, routeStatus]);
 
   const [openingSet, setOpeningSet] = useState<{ round: string; overlayId: string } | null>(null);
   const selectRound = (roundId: string | null, overlayId?: string) => {

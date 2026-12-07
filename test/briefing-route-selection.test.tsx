@@ -22,7 +22,8 @@ vi.mock('../ui/src/views/feedback/BriefingDocumentRenderer', () => ({
     <article data-testid="document" data-briefing={briefingId} data-round={roundId ?? 'latest'} />,
 }));
 vi.mock('../ui/src/views/feedback/BriefingGroupDetail', () => ({
-  BriefingGroupDetail: ({ group }: { group: { id: string } }) => <article data-testid="group" data-group={group.id} />,
+  BriefingGroupDetail: ({ group, selectedUpdateId }: { group: { id: string }; selectedUpdateId: string | null }) =>
+    <article data-testid="group" data-group={group.id} data-selected={selectedUpdateId ?? ''} />,
 }));
 vi.mock('../ui/src/views/feedback/CollectionShell', () => ({
   CollectionShell: ({ collections, groups = [], onSelect, onSelectGroup, children, viewState }: CollectionShellProps) => <div>
@@ -52,7 +53,7 @@ function RoutedView() {
   const navigation = useAppHistory();
   const route = routeFromUrl(new URL(navigation.href));
   return <BriefingView instance={null} entityRef={route.entity?.ref ?? null}
-    initialGroupKey={route.params.group} initialRoundId={route.params.round} />;
+    initialGroupKey={route.params.group} initialRoundId={route.params.round} initialRequestRef={route.params.request} />;
 }
 
 beforeEach(() => {
@@ -110,6 +111,16 @@ describe('Briefing route intent', () => {
     await waitFor(() => expect(screen.getByTestId('document').getAttribute('data-briefing')).toBe('target-one'));
     expect(screen.queryByTestId('group')).toBeNull();
     expect(screen.getByTestId('document').getAttribute('data-round')).toBe('latest');
+  });
+
+  it('selects the linked pending request on the group page and drops it from the route', async () => {
+    const requestId = '2ad2f953-0000-4000-8000-000000000000';
+    query.data = snapshot(); query.isFetching = false;
+    query.data.groups[0]!.requestProposals = [{ request_id: requestId } as NonNullable<BriefingSidebarSnapshot['groups'][number]['requestProposals']>[number]];
+    window.history.replaceState(null, '', '/briefing?group=policy-health&request=2ad2f953');
+    render(<RoutedView />);
+    await waitFor(() => expect(screen.getByTestId('group').getAttribute('data-selected')).toBe(requestId));
+    expect(routeFromUrl(window.location).params).toEqual({ group: 'policy-health' });
   });
 
   it('keeps deliberate selection and query context through a sidebar refetch and remount', async () => {
