@@ -24,6 +24,8 @@ Be careful to follow your global instructions. Use consistent row, event, ref, e
 
 Build data views from shared composition primitives. Detail panes use `DetailPaneShell` for one anchored header, a scrolling body, and an optional anchored footer; compose the header with the typed `DetailPaneHeader` standard, compact, or versioned variant. A bespoke shell or header requires a written justification naming the missing shared-contract capability. 
 
+When you add an element to a view, place it in relation to its neighbours. Give it the spacing the elements around it already use, and put a single control in an existing row or header instead of giving it a row of its own.
+
 Do not roll your own SVG icons unless the user asks you to. 
 
 Preserve user-visible state unless the user or explicitly changes or resets it. Unexpected resets are bugs, except where explicitly stated and confirmed otherwise. Preserve per-workspace and per-project intent across navigation, refreshes, daemon syncs, and restarts. Treat polling, SSE, and refetches as reconciliation inputs, not reasons to clear selections, collapse panes, reset filters, lose scroll or zoom, or flicker structure.  Keep URL-shareable state, browser-local state, project defaults, and canonical ledger state distinct; do not silently promote local state into the ledger.  Canonical mutations require explicit user actions with clear affordances. 
