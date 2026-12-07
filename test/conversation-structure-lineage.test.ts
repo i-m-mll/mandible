@@ -8,6 +8,7 @@ import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from '../src/conversations/source-
 import { testRuntimeRoot } from './helpers/runtime-isolation';
 import { CONVERSATION_CACHE_FORMAT, cacheEncoder } from '../src/conversations/index-storage';
 import type { ChatItem, ConversationBlock } from '../src/parsers/types';
+import type { ParsedLinks } from '../src/conversations/source-types';
 
 type Block = Omit<ConversationBlock, 'id' | 'conversation_id'>;
 const epochs = CURRENT_CONVERSATION_SOURCE_EPOCHS;
@@ -48,17 +49,17 @@ const derive = (all: ReturnType<typeof transcript>, from: number, to: number, se
   indexDisplayFragments(all.blocks.slice(from, to), 'conv', position => all.parent.get(position) ?? null, seed);
 
 /** Publishes blocks [0, to) as a first build. */
-function build(cache: ConversationStructureCache, conversation: string, version: string, all: ReturnType<typeof transcript>, to: number): void {
-  cache.replaceRows(manifest(conversation, version, to), rows(all, 0, to), tools(all, 0, to), derive(all, 0, to));
+function build(cache: ConversationStructureCache, conversation: string, version: string, all: ReturnType<typeof transcript>, to: number, links?: ParsedLinks): void {
+  cache.replaceRows(manifest(conversation, version, to), rows(all, 0, to), tools(all, 0, to), derive(all, 0, to), links);
 }
 
 /** Publishes blocks [from, to) as an append to ledger version `prior`, the way the source store does; returns the base it continued, or null when it must rebuild. */
-function append(cache: ConversationStructureCache, conversation: string, version: string, all: ReturnType<typeof transcript>, from: number, to: number, prior: string, incoming = all) {
+function append(cache: ConversationStructureCache, conversation: string, version: string, all: ReturnType<typeof transcript>, from: number, to: number, prior: string, incoming = all, links?: ParsedLinks) {
   const appended = rows(incoming, from, to);
   const base = cache.appendBase(conversation, prior, epochs, appended.map(row => ({ position: row.position, revision: blockRevision(incoming.blocks[row.position], row.parentPosition),
     recordOffset: row.recordOffset, recordLength: row.recordLength })));
   if (!base) return null;
-  cache.appendRows(manifest(conversation, version, to), base, appended, tools(incoming, from, to), derive(incoming, base.resume.position, to, base.resume.seed));
+  cache.appendRows(manifest(conversation, version, to), base, appended, tools(incoming, from, to), derive(incoming, base.resume.position, to, base.resume.seed), links);
   return base;
 }
 
@@ -71,9 +72,9 @@ function facts(cache: ConversationStructureCache, conversation: string, version:
 }
 
 /** The same transcript built in one pass. */
-function onePass(conversation: string, version: string, all: ReturnType<typeof transcript>, to: number) {
+function onePass(conversation: string, version: string, all: ReturnType<typeof transcript>, to: number, links?: ParsedLinks) {
   const cache = new ConversationStructureCache(undefined, { cachePath: ':memory:' });
-  try { build(cache, conversation, version, all, to); return facts(cache, conversation, version); } finally { cache.close(); }
+  try { build(cache, conversation, version, all, to, links); return facts(cache, conversation, version); } finally { cache.close(); }
 }
 
 it('continues an unpublished continuation that a longer append matches, writing only the blocks past it', () => {
@@ -195,4 +196,16 @@ it('does not reuse a dictionary code whose insert was rolled back', () => {
     const decode = (code: number | null) => (db.prepare('SELECT value FROM cache_dictionary WHERE code=?').get(code) as { value: string } | undefined)?.value;
     expect([decode(read), decode(bash)]).toEqual(['Read', 'Bash']);
   } finally { db.close(); }
+});
+
+it('applies a client intent in the overlap of a matched continuation once', () => {
+  const all = transcript(15);
+  const links: ParsedLinks = { intents: [{ position: 6, clientId: 'intent-1' }], cells: [], carry: { awaitingIntent: null, model: null } };
+  const cache = new ConversationStructureCache(undefined, { cachePath: ':memory:' });
+  try {
+    build(cache, 'conv', 'v1', all, 4);
+    append(cache, 'conv', 'abandoned', all, 4, 11, 'v1', all, links);
+    expect(append(cache, 'conv', 'v2', all, 4, 15, 'v1', all, links)).toMatchObject({ versionId: 'abandoned' });
+    expect(facts(cache, 'conv', 'v2')).toEqual(onePass('conv', 'v2', all, 15, links));
+  } finally { cache.close(); }
 });

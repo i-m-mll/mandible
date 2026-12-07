@@ -35,9 +35,12 @@ const fragmentSelect=`SELECT f.position,f.part_kind,f.part_ordinal,f.ordinal,f.k
 /** Every generation a writer touches is its own unbounded latest prefix. */
 const writable=(id:number):CacheGeneration=>({id,count:Number.MAX_SAFE_INTEGER});
 function conversationId(db:SqliteDatabase,id:number):string {const row=db.statement('SELECT conversation_id FROM cache_conversations WHERE cache_id=?').get(id) as {conversation_id:string}|undefined;if(!row)throw new Error('Missing index generation');return row.conversation_id;}
-/** Assigns a client intent id to the user message at `position`: its stored id and its intent identity. */
+/** Assigns a client intent id to the user message at `position`: its stored id and its intent identity. Assigning the id it already carries changes nothing. */
 export function writeClientIntent(db:SqliteDatabase,cacheId:number,position:number,clientId:string):void {
-  if(!db.statement('UPDATE cache_blocks SET client_intent_id=? WHERE cache_conversation_id=? AND position=?').run(clientId,cacheId,position).changes)throw new Error('Client intent has no source position');
+  const block=db.statement('SELECT client_intent_id FROM cache_blocks WHERE cache_conversation_id=? AND position=?').get(cacheId,position) as {client_intent_id:string|null}|undefined;
+  if(!block)throw new Error('Client intent has no source position');
+  if(block.client_intent_id===clientId)return;
+  db.statement('UPDATE cache_blocks SET client_intent_id=? WHERE cache_conversation_id=? AND position=?').run(clientId,cacheId,position);
   const encode=indexKeyEncoder(db,cacheId,conversationId(db,cacheId),cacheEncoder(db,cacheId));
   const ordinal=(db.statement('SELECT COALESCE(MAX(ordinal)+1,0) AS next FROM cache_position_identities WHERE cache_conversation_id=? AND position=? AND kind=0').get(cacheId,position) as {next:number}).next;
   db.statement(`INSERT INTO cache_position_identities VALUES(?,?,?,?,${KEY_RECIPE_COLUMNS.split(',').map(()=>'?').join(',')})`).run(cacheId,position,0,ordinal,...encode({kind:'intent',id:clientId}));
