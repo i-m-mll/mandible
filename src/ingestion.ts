@@ -2341,6 +2341,8 @@ export function persistExactCodexTitle(
 
   db.prepare("UPDATE conversations SET title = ?, updated_at = datetime('now') WHERE id = ?")
     .run(title, input.conversationId);
+  // The index retitles on its next full pass.
+  proseIndexWriter?.wake();
   eventPublisher(DOMAIN_EVENTS.CONVERSATION_UPDATED, {
     id: input.conversationId,
     source: "codex",
