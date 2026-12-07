@@ -224,3 +224,12 @@ it('keeps a first build that the ledger has not published yet through a sweep, w
     expect(facts(cache, 'conv', 'v1')).toBeNull();
   } finally { cache.close(); }
 });
+
+it('reports an assistant segment whose native turn was rendered before another turn, the case a resumed fold keys differently', () => {
+  const assistant = (position: number, turn: string): Block => ({ position, type: 'assistant_message', role: 'assistant', content: '', timestamp: null, metadata: { chat_item: {
+    type: 'message', role: 'assistant', identity: { ...identity(position, { native_item_id: `m-${position}` }), native_turn_id: turn }, provenance,
+    parts: [{ type: 'text', text: 'text' }], content_completion: 'complete' } } });
+  const recurring = (turns: string[]) => indexDisplayFragments(turns.map((turn, position) => assistant(position, turn)), 'conv', () => null).recurringTurns;
+  expect(recurring(['A', 'B', 'A', 'B'])).toEqual(['A', 'B']);
+  expect(recurring(['A', 'A', 'B', 'B'])).toEqual([]);
+});

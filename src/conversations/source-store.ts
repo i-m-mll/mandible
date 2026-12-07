@@ -516,6 +516,8 @@ export class ConversationSourceStore {
    */
   async prepareConversation(input: RecordConversationSourceInput, cooperate?: () => Promise<void>): Promise<{
     versionId: string;
+    /** A first build's assistant segments whose native turn was rendered before another turn; an append's fold cannot key them as one pass does. */
+    recurringTurns: string[];
     publish(): void;
     dispose(): Promise<void>;
   }> {
@@ -598,6 +600,7 @@ export class ConversationSourceStore {
       const subBlockOrdinal = numericMetadata(metadata, "source_sub_block_ordinal") ?? block.position;
       return [{ block, range, subBlockOrdinal }];
     });
+    let recurringTurns: string[] = [];
     {
       const cache = getConversationStructureCache(this.db);
       const tools = new Map<string, number>();
@@ -632,6 +635,7 @@ export class ConversationSourceStore {
       await cooperate?.();
       if (!priorId) {
         const display = await stepped(deriveDisplayFragments(input.blocks, input.conversationId, position => parents.get(position) ?? null), cooperate);
+        recurringTurns = display.recurringTurns;
         await cooperate?.();
         await stepped(cache.replaceRowsInBatches(manifest, rows, tools, display, input.links), cooperate);
       } else {
@@ -758,7 +762,7 @@ export class ConversationSourceStore {
         positionSpace.position_fingerprint, positionSpace.position_fingerprint_version, sourceId);
 
     };
-    return { versionId, publish, dispose: async () => { await proof?.close(); } };
+    return { versionId, recurringTurns, publish, dispose: async () => { await proof?.close(); } };
   }
 
   recordUnavailable(filePath: string, reason = "source file missing"): void {

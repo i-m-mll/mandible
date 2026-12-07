@@ -2988,6 +2988,9 @@ async function ingestFilePass(
       links: { intents: result.intents, cells: result.cells, carry: result.carry },
       ...CURRENT_CONVERSATION_SOURCE_EPOCHS,
     }, options.cooperate);
+    if (prepared.recurringTurns.length) {
+      logger("warn", "conversation_fold_turn_recurred", { file: filePath, conversation_id: conversationId, turns: prepared.recurringTurns.slice(0, 20), count: prepared.recurringTurns.length });
+    }
     let previousVersionId: string | null = null;
     const publish = db.transaction(() => {
       previousVersionId = new ConversationSourceStore(db).resolveConversation(conversationId)?.currentVersionId ?? null;

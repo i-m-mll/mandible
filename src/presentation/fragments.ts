@@ -18,7 +18,7 @@ export function projectDisplayFragments(events: readonly StreamEvent[], standalo
 
 /** Projects fragments from a fold started with `seed`, and reports where a fold over a longer stream must restart. */
 export function projectResumableDisplayFragments(events: readonly StreamEvent[], standaloneItems: boolean, seed: FoldSeed = {}):
-  { fragments: DisplayFragment[]; resume: FoldResume } {
+  { fragments: DisplayFragment[]; resume: FoldResume; recurringTurns: string[] } {
   const sources = new Map<string, PersistedBlockSource>();
   for (const event of events) {
     if (event.type !== 'chat:item') continue;
@@ -62,5 +62,5 @@ export function projectResumableDisplayFragments(events: readonly StreamEvent[],
     else if (node.kind === 'semantic_event') emit(node, node.event.source, 'content');
     else emit(node, node.result.source, 'content');
   }
-  return { fragments, resume: state.resume };
+  return { fragments, resume: state.resume, recurringTurns: state.recurringTurns };
 }

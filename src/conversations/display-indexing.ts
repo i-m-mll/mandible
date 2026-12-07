@@ -22,7 +22,7 @@ export function blockRevision(block: Omit<ConversationBlock, 'id' | 'conversatio
 }
 
 /** Display facts derived from a run of blocks, and where the next derivation over a longer transcript restarts. */
-export type DerivedDisplay = IndexWriteBatch & { resume: FoldResume };
+export type DerivedDisplay = IndexWriteBatch & { resume: FoldResume; recurringTurns: string[] };
 
 /** `deriveDisplayFragments` run to completion in one call. */
 export function indexDisplayFragments(blocks: readonly Omit<ConversationBlock, 'id' | 'conversation_id'>[],
@@ -113,7 +113,7 @@ export function* deriveDisplayFragments(blocks: readonly Omit<ConversationBlock,
           input: usage.input, output: usage.output } } : {}) };
   };
   const positions = yield* inBatches(blocks, block => [positionFacts(block)]);
-  return { fragments, aliases, positions, resume: projected.resume };
+  return { fragments, aliases, positions, resume: projected.resume, recurringTurns: projected.recurringTurns };
 }
 
 /** Source-backed nodes use the same explicit constructors as their hydrated disclosures. */

@@ -31,12 +31,19 @@ export type StreamState = {
   resultEvent: ResultEvent | null;
   /** Where a fold over a longer stream must restart to reproduce every node from here on. */
   resume: FoldResume;
+  /** Native turns of assistant segments flushed after another turn was rendered, in flush order. */
+  recurringTurns: string[];
 };
 
 /**
  * The fold state carried across a restart: the native turn last rendered before
- * the restart point. A native turn id does not recur once another has started,
- * so no earlier rendered turn can affect a later node.
+ * the restart point. A resumed fold knows no earlier rendered turn, so it keys
+ * an assistant segment differently from a one-pass fold when the segment's
+ * native turn was rendered before another turn (`StreamState.recurringTurns`).
+ * Native turn ids do recur after another turn has started, in 744 of 17,410
+ * transcripts in December 2026, but only on user messages and system
+ * activities, which never consult the rendered turns; the assistant case
+ * occurred in none. First builds log it as `conversation_fold_turn_recurred`.
  */
 export type FoldSeed = { renderedTurn?: string };
 /** The earliest source position whose node is still open, or none, with the seed at that point. */
@@ -160,6 +167,7 @@ export function buildStreamState(events: StreamEvent[], standaloneItems = false,
   const renderedCanonicalTurns = new Set<string>(seed.renderedTurn ? [seed.renderedTurn] : []);
   let renderedTurn = seed.renderedTurn;
   let pendingStart: FoldResume = { position: null, seed };
+  const recurringTurns: string[] = [];
   const pendingResults = new Map<string, ToolResultContentBlock>();
   let userMsgIdx = 0;
 
@@ -174,6 +182,7 @@ export function buildStreamState(events: StreamEvent[], standaloneItems = false,
       const key = pendingCanonicalTurnId && !renderedCanonicalTurns.has(pendingCanonicalTurnId)
         ? pendingCanonicalTurnId : pendingCanonicalRowKey ?? turn.id;
       if (pendingCanonicalTurnId) {
+        if (renderedCanonicalTurns.has(pendingCanonicalTurnId) && pendingCanonicalTurnId !== renderedTurn) recurringTurns.push(pendingCanonicalTurnId);
         renderedCanonicalTurns.add(pendingCanonicalTurnId);
         renderedTurn = pendingCanonicalTurnId;
       }
@@ -423,7 +432,7 @@ export function buildStreamState(events: StreamEvent[], standaloneItems = false,
   const resume: FoldResume = pendingAssistant ? pendingStart : { position: null, seed: { renderedTurn } };
   flushPendingTurn();
 
-  return { nodes, initEvent, resultEvent, resume };
+  return { nodes, initEvent, resultEvent, resume, recurringTurns };
 }
 
 export function extractTurns(nodes: RenderNode[]): RenderedTurn[] {
