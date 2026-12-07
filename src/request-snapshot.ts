@@ -56,7 +56,7 @@ export const REQUEST_SNAPSHOT_SHAPE = Object.freeze({
     "requester_credential_id", "supersedes_request_id", "superseded_by_request_id", "custody_work_unit_id",
     "change_report_json", "space_publication_id", "protected_root_dirty_action_json", "depends_on_ids",
     "issue_accounting_json", "narrative", "merge_effective_head_sha", "frozen_change_report_json",
-    "approval_required", "verification", "caveats"
+    "approval_required", "verification", "caveats", "effective_narrative"
   ]),
   actions: Object.freeze([
     "id", "request_id", "ordinal", "kind", "target_issue_ref", "payload", "state", "target_digest",
@@ -70,7 +70,7 @@ const SERIALIZED_ACTION_KEYS: Readonly<Record<string, string>> = { request_id: "
 
 // Columns added after receipts existed appear only when set, so receipts
 // recorded before them keep verifying.
-const OMITTED_WHEN_NULL = ["depends_on_ids", "space_publication_id", "protected_root_dirty_action_json", "issue_accounting_json", "narrative", "merge_effective_head_sha", "frozen_change_report_json", "approval_required", "verification", "caveats"];
+const OMITTED_WHEN_NULL = ["depends_on_ids", "space_publication_id", "protected_root_dirty_action_json", "issue_accounting_json", "narrative", "merge_effective_head_sha", "frozen_change_report_json", "approval_required", "verification", "caveats", "effective_narrative"];
 const JSON_REQUEST_COLUMNS = ["depends_on_ids", "issue_ids", "issues", "issue_references", "issue_closures", "merge_finalizer_state", "change_report_json", "protected_root_dirty_action_json", "issue_accounting_json", "frozen_change_report_json"];
 
 export function requestSnapshot(db: Db, requestId: string): string {
@@ -80,7 +80,7 @@ export function requestSnapshot(db: Db, requestId: string): string {
   if (!row) throw new Error(`Request '${requestId}' is missing.`);
   const request = Object.fromEntries(Object.entries(row).filter(([key, value]) => !OMITTED_WHEN_NULL.includes(key) || value !== null).map(([key, value]) => [
     key,
-    key === "narrative" && typeof value === "string" ? { sha256: requestSnapshotDigest(value) }
+    (key === "narrative" || key === "effective_narrative") && typeof value === "string" ? { sha256: requestSnapshotDigest(value) }
       : JSON_REQUEST_COLUMNS.includes(key) ? parseJsonColumn(value) : value ?? null,
   ]));
   const actions = db.prepare(

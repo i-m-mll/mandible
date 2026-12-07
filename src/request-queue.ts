@@ -1,6 +1,7 @@
 import { canonicalJson } from "./canonical-json.js";
 import { moveReviewedRenames, type ReviewedRenameMove } from "./artifact-current-text.js";
 import { changeEditRef, readChangeEditFile } from "./feedback/change-edit-git.js";
+import { carryRequestNarrative } from "./request-narrative-check.js";
 import { collectRequestMergeReview } from "./request-change-report.js";
 import {
   appendRequestNarrativeAnswer, ensureRequestReviewRound, readRequestReviewSource, requestNarrativeAnswerMembers,
@@ -5965,6 +5966,8 @@ export class RequestQueue {
     const frozenReport = frozenHead && root
       ? await this.collectFrozenChangeReport(root, targetHeadSha, requesterHead, frozenHead, pinSha)
       : null;
+    const narrative = frozenReport && root && request.narrative && request.change_report
+      ? await carryRequestNarrative(root, request.narrative, request.change_report, frozenReport) : null;
     const retained = frozenReport?.comparison;
     let swapped = false;
     let retainedRevision = false;
@@ -5994,11 +5997,15 @@ export class RequestQueue {
           `UPDATE requests SET merge_preflight_base_sha = ?,
             merge_preflight_queue_fingerprint = ?, merge_candidate_tree_sha = ?,
             merge_candidate_pin_sha = ?, merge_atomic_enabled = 0,
-            merge_effective_head_sha = ?, frozen_change_report_json = ?, cwd = ?, target_repo_root = ?, repo = ?,
+            merge_effective_head_sha = ?, frozen_change_report_json = ?, effective_narrative = ?, cwd = ?, target_repo_root = ?, repo = ?,
             updated_at = ? WHERE id = ? AND status = 'pending' AND merge_candidate_pin_sha = ?`,
         ).run(targetHeadSha, queueFingerprint, candidate.tree, pinSha, frozenHead,
-          frozenReport ? JSON.stringify(frozenReport) : null, cwd, root, context.repo ?? null, at, request.id, priorPin);
+          frozenReport ? JSON.stringify(frozenReport) : null, narrative, cwd, root, context.repo ?? null, at, request.id, priorPin);
         if (changed.changes !== 1) throw new RequestQueueError("lifecycle_conflict", "Request changed during candidate refresh.");
+        if (narrative !== null) {
+          this.db.prepare("INSERT INTO request_narrative_revisions (request_id, sha256, narrative) VALUES (?, ?, ?) ON CONFLICT DO NOTHING")
+            .run(request.id, requestSnapshotDigest(narrative), narrative);
+        }
         this.appendLifecycleEvent({
           requestId: request.id, eventType: "revised", priorStatus: "pending",
           nextStatus: "pending", actor: freeze?.actor ?? systemAction(), priorSnapshot,

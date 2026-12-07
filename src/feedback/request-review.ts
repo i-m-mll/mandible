@@ -258,7 +258,10 @@ export async function readRequestReviewSource(db: Db, root: string | null, sourc
   if ("text" in source) return source.text;
   if (source.kind === "request_narrative") {
     const row = db.prepare("SELECT narrative FROM requests WHERE id = ?").get(source.request_id) as { narrative: string | null } | null;
-    return row?.narrative != null && requestSnapshotDigest(row.narrative) === source.sha256 ? row.narrative : null;
+    if (row?.narrative != null && requestSnapshotDigest(row.narrative) === source.sha256) return row.narrative;
+    const revised = db.prepare("SELECT narrative FROM request_narrative_revisions WHERE request_id = ? AND sha256 = ?")
+      .get(source.request_id, source.sha256) as { narrative: string } | null;
+    return revised?.narrative ?? null;
   }
   if (!root || source.format === "binary" || !source.path || !source.blob) return null;
   const result = await readGitFilePair(root, { merge_base_sha: source.commit, head_sha: source.commit },

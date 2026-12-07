@@ -115,6 +115,7 @@ it('reviews changed Git text beside its reasons and uses the same draft in file 
     expect(groups.map(group => group.querySelector('.change-list__path')?.textContent)).toEqual([second, first, first, first]);
     expect(groups.every(group => within(group).getByRole('link', { name: 'Open in file order' }))).toBe(true);
     expect(within(groups[2]).queryByRole('textbox')).toBeNull();
+    expect(groups[2].querySelector('.request-review__unresolved-quote')?.textContent).toBe('e');
     expect(screen.queryByRole('region', { name: /outside\.md$/ })).toBeNull();
     expect([...loads].sort()).toEqual([0, 1]);
 
