@@ -567,6 +567,7 @@ export class ConversationSourceStore {
           toolEvidence: metadata.display_tool_origin || metadata.display_tool_execution || metadata.display_tool_frame ? {display_tool_origin:metadata.display_tool_origin,display_tool_execution:metadata.display_tool_execution,display_tool_frame:metadata.display_tool_frame} as import("../parsers/types.js").BlockMetadata : undefined,
         };
       });
+      await cooperate?.();
       const displayParents = new Map(rows.map(row => [row.position, row.parentPosition]));
       const display = indexDisplayFragments(input.blocks, input.conversationId,
         position => displayParents.get(position) ?? null);

@@ -2643,7 +2643,7 @@ async function ingestFilePass(
           result?.providerTitleSource === "ai-title"
           && result.providerTitle !== existing.title
         ) {
-          const fullTitleResult = await parser.parse(filePath);
+          const fullTitleResult = await parser.parse(filePath, { cooperate: options.cooperate });
           if (!fullTitleResult?.providerTitle) {
             logger("warn", "ingestion_append_fallback", {
               file: filePath,
@@ -2666,7 +2666,7 @@ async function ingestFilePass(
         }
         if (!result) {
           forceFullReingest = true;
-          result = await parser.parse(filePath);
+          result = await parser.parse(filePath, { cooperate: options.cooperate });
         } else {
           resolveIncrementalToolParents(db, existing.id, result);
           const anomaly = incrementalParseAnomaly(result, alreadyIngestedCount, result.blocks.length);
@@ -2677,7 +2677,7 @@ async function ingestFilePass(
               appended_bytes: append.appendedBytes,
             });
             forceFullReingest = true;
-            result = await parser.parse(filePath);
+            result = await parser.parse(filePath, { cooperate: options.cooperate });
           } else if (!forceFullReingest) {
             const sourceSnapshot = append.sourceSnapshot;
             result = {
@@ -2712,7 +2712,7 @@ async function ingestFilePass(
             file: filePath,
             reason: "stale_metadata_at_indexed_extent",
           });
-          result = await parser.parse(filePath);
+          result = await parser.parse(filePath, { cooperate: options.cooperate });
         } else {
           await refreshAppendState(
             db,
@@ -2741,10 +2741,10 @@ async function ingestFilePass(
           reason: append.reason,
         });
         forceFullReingest = true;
-        result = await parser.parse(filePath);
+        result = await parser.parse(filePath, { cooperate: options.cooperate });
       }
     } else {
-      result = await parser.parse(filePath);
+      result = await parser.parse(filePath, { cooperate: options.cooperate });
     }
   } catch (error) {
     logger("warn", "ingestion_parse_error", {
