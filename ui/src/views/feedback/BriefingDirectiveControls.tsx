@@ -5,6 +5,7 @@ import { appTip } from '../../components/shared/AppHoverTips';
 import {
   MarkdownDocument, type MarkdownDocumentHandle, type MarkdownRangeDecoration, type MarkdownSelection,
 } from '../../components/MarkdownDocument';
+import { fromSlice, sliceDecorations } from '../../components/markdown/source-slice';
 import type { BriefingDirectiveItem, BriefingResponseValue } from '../../api';
 
 type DirectiveControlsItem = { id: string; directive: NonNullable<BriefingDirectiveItem['directive']>;
@@ -142,18 +143,15 @@ export function BriefingDirectiveControls({ item, source, current, canInteract, 
   const variants = item.revision.variants ?? [];
   const value = current && 'option_key' in current ? current.option_key : null;
   const span = variants.find((variant) => variant.key === value) ?? variants[0] ?? directive;
-  const start = span.body_start_offset;
-  const end = span.body_end_offset;
+  const slice = { start: span.body_start_offset, end: span.body_end_offset };
+  const { start, end } = slice;
   const quote = source.slice(start, end);
-  const relativeDecorations = decorations.flatMap((range) => range.start < end && range.end > start
-    ? [{ ...range, start: Math.max(range.start, start) - start, end: Math.min(range.end, end) - start }]
-    : []);
   return (
     <section className="briefing-directive" aria-labelledby={promptId}>
       <div id={promptId}>
         <MarkdownDocument value={quote} readOnly ariaLabel="Directive text" previewPolicy={BRIEFING_MARKDOWN_PREVIEW}
-          documentRef={documentRef} decorations={relativeDecorations} onDecorationClick={onDecorationClick}
-          onSelectionChange={(selection) => onSelect({ ...selection, start: selection.start + start, end: selection.end + start })} />
+          documentRef={documentRef} decorations={sliceDecorations(slice, decorations)} onDecorationClick={onDecorationClick}
+          onSelectionChange={(selection) => onSelect(fromSlice(slice, selection))} />
       </div>
       <div className="briefing-directive__controls">
         {responseControls(item, current, promptId)}

@@ -81,13 +81,14 @@ describe('document comment overlays', () => {
     await page.keyboard.press('Escape');
 
     await place(page, '#thread-anchor', 120);
-    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[aria-label="Open comment"]')!.click());
+    await page.getByRole('button', { name: 'Open comment' }).focus();
+    await page.keyboard.press('Enter');
     await page.locator('.document-comments__thread-popover').waitFor();
     expect(await drift(page, '.document-comments__thread-popover', '#thread-anchor')).toEqual([0, 0, 0, 0]);
   });
 
   it('flips the toolbar below the selection at the pane top and keeps it inside the pane', async () => {
-    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[aria-label="Open comment"]')?.click());
+    await page.keyboard.press('Escape');
     await place(page, '#selection-anchor', 4);
     const geometry = () => page.evaluate(() => {
       const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();

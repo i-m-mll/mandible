@@ -9,9 +9,10 @@ import {
 } from '../api';
 import type { ManagedReminder, OverviewItem, OverviewReviewPending, RequestType, SessionOverviewApproval } from '../../../src/contracts';
 import {
-  MarkdownDocument, type MarkdownDirective, type MarkdownDirectiveRenderer, type MarkdownDocumentHandle, type MarkdownRangeDecoration,
-  type MarkdownSelection, type MarkdownSourceRange,
+  MarkdownDocument, PlainTextDocument, type MarkdownDirective, type MarkdownDirectiveRenderer, type MarkdownDocumentHandle, type MarkdownRangeDecoration,
+  type MarkdownSelection,
 } from '../components/MarkdownDocument';
+import { fromSlice, sliceDecorations, slicedDocumentHandle, type SourceSlice } from '../components/markdown/source-slice';
 import { Icon } from '../components/icons/Icon';
 import { appTip } from '../components/shared/AppHoverTips';
 import { ContextualAction } from '../components/shared/ContextualAction';
@@ -139,29 +140,43 @@ function OverviewItemField({ item, directive, text, threads, review, documentRef
   );
 }
 
+/** Where an item's title and body sit in its reviewed text, `# <title>\n\n<body>`. */
+function reviewSlices(item: OverviewItem): { title: SourceSlice; body: SourceSlice | null } {
+  const title = { start: 2, end: 2 + item.title.length };
+  return { title, body: item.body === '' ? null : { start: title.end + 2, end: title.end + 2 + item.body.length } };
+}
+
 /**
- * An item's reviewed text (its title as a heading, then its body) in one comment surface, as a briefing's document is,
- * with its answer fields drawn by the briefing directive controls.
+ * An unfolded item's reviewed text in one comment surface, as a briefing's document is: its title as a plain-text view
+ * where the folded title sits, its body as a Markdown view of the rest, and its answer fields drawn by the briefing
+ * directive controls. Each view shows a slice of the text, so offsets are the text's throughout.
  */
-function OverviewItemBody({ item, review }: { item: OverviewItem; review: OverviewReview }): JSX.Element {
+function OverviewItemReview({ item, review, children }: {
+  item: OverviewItem; review: OverviewReview; children(title: ReactNode, body: ReactNode): ReactNode;
+}): JSX.Element {
   const text = overviewItemReviewText(item);
+  const slices = reviewSlices(item);
+  const bodyStart = slices.body?.start ?? 0;
   const directives = useMemo(() => new Map(item.directives.map(directive => [directive.start_offset, directive])), [item.directives]);
-  const latest = useRef(directives);
-  latest.current = directives;
+  const latest = useRef({ directives, bodyStart });
+  latest.current = { directives, bodyStart };
   const [hosts, setHosts] = useState<ReadonlyMap<HTMLElement, number>>(() => new Map());
   const allowlist = useMemo(() => {
     const render: MarkdownDirectiveRenderer = Object.assign((node: MarkdownDirective, owner: Document) => {
       const element = owner.createElement('div');
-      queueMicrotask(() => setHosts(current => new Map(current).set(element, node.start)));
+      const start = node.start + latest.current.bodyStart;
+      queueMicrotask(() => setHosts(current => new Map(current).set(element, start)));
       return { element, destroy: () => queueMicrotask(() => setHosts(current => {
         const next = new Map(current);
         next.delete(element);
         return next;
       })) };
-    }, { accepts: (node: MarkdownDirective) => node.kind === 'container' && latest.current.get(node.start)?.end_offset === node.end });
+    }, { accepts: (node: MarkdownDirective) => node.kind === 'container'
+      && latest.current.directives.get(node.start + latest.current.bodyStart)?.end_offset === node.end + latest.current.bodyStart });
     return new Map([['spec-item', render]]);
   }, []);
-  const document = useRef<MarkdownDocumentHandle>(null);
+  const titleView = useRef<MarkdownDocumentHandle>(null);
+  const bodyView = useRef<MarkdownDocumentHandle>(null);
   const fields = useRef(new Map<number, MarkdownDocumentHandle>());
   const fieldRefs = useRef(new Map<number, (view: MarkdownDocumentHandle | null) => void>());
   const fieldRef = (start: number) => {
@@ -172,40 +187,50 @@ function OverviewItemBody({ item, review }: { item: OverviewItem; review: Overvi
     }
     return callback;
   };
-  const field = (range: MarkdownSourceRange) => {
-    const directive = item.directives.find(entry => range.start >= entry.body_start_offset && range.end <= entry.body_end_offset);
-    const view = directive && fields.current.get(directive.start_offset);
-    return view && directive ? { view, start: directive.body_start_offset } : null;
-  };
+  const views = useRef({ item, slices });
+  views.current = { item, slices };
+  const documentRef = useRef(slicedDocumentHandle(() => {
+    const { item, slices } = views.current;
+    const shown = [
+      titleView.current && { slice: slices.title, view: titleView.current },
+      ...item.directives.map(directive => {
+        const view = fields.current.get(directive.start_offset);
+        return view && { slice: { start: directive.body_start_offset, end: directive.body_end_offset }, view };
+      }),
+      slices.body && bodyView.current && { slice: slices.body, view: bodyView.current },
+    ];
+    return shown.filter((entry): entry is { slice: SourceSlice; view: MarkdownDocumentHandle } => Boolean(entry));
+  }));
   const [selected, setSelected] = useState<MarkdownSelection | null>(null);
   const threads = annotationThreads(item, review, item.state.status === 'open').filter(thread => thread.range);
-  const outside = threads.filter(thread => !item.directives.some(directive =>
-    thread.range!.start >= directive.body_start_offset && thread.range!.end <= directive.body_end_offset));
-  return (
-    <div className="session-overview-list__body">
-      <DocumentCommentSurface controller={review.comments} threads={threads} drawer={false} documentRef={document}
-        selection={commentSelection(item, review, text, selected, () => setSelected(null))}
-        navigationKey={`overview.${item.id}`}
-        position={range => {
-          const target = field(range);
-          return target ? target.view.bounds({ start: range.start - target.start, end: range.end - target.start }) : null;
-        }}
-        onNavigate={range => {
-          const target = field(range);
-          if (target) target.view.reveal({ start: range.start - target.start, end: range.end - target.start });
-          else document.current?.reveal(range);
-        }}>
-        <MarkdownDocument value={text} readOnly ariaLabel={item.title} directives={allowlist} previewPolicy={BRIEFING_MARKDOWN_PREVIEW}
-          documentRef={document} decorations={marks(outside)} onDecorationClick={review.comments.select} onSelectionChange={setSelected} />
-        {[...hosts].map(([element, start]) => {
-          const directive = directives.get(start);
-          return directive ? createPortal(
-            <OverviewItemField item={item} directive={directive} text={text} threads={threads} review={review}
-              documentRef={fieldRef(start)} onSelect={setSelected} />, element,
-          ) : null;
-        })}
-      </DocumentCommentSurface>
+  const decorations = marks(threads);
+  const title = (
+    <div className="session-list__name session-overview-list__title">
+      <PlainTextDocument value={item.title} readOnly ariaLabel="Title" documentRef={titleView}
+        decorations={sliceDecorations(slices.title, decorations, 0)} onDecorationClick={review.comments.select}
+        onSelectionChange={selection => setSelected(fromSlice(slices.title, selection))} />
     </div>
+  );
+  const body = slices.body && (
+    <div className="session-overview-list__body">
+      <MarkdownDocument value={item.body} readOnly ariaLabel={item.title} directives={allowlist} previewPolicy={BRIEFING_MARKDOWN_PREVIEW}
+        documentRef={bodyView} decorations={sliceDecorations(slices.body, decorations, slices.title.end)} onDecorationClick={review.comments.select}
+        onSelectionChange={selection => setSelected(fromSlice(slices.body!, selection))} />
+      {[...hosts].map(([element, start]) => {
+        const directive = directives.get(start);
+        return directive ? createPortal(
+          <OverviewItemField item={item} directive={directive} text={text} threads={threads} review={review}
+            documentRef={fieldRef(start)} onSelect={setSelected} />, element,
+        ) : null;
+      })}
+    </div>
+  );
+  return (
+    <DocumentCommentSurface controller={review.comments} threads={threads} drawer={false} documentRef={documentRef}
+      readingMeasure="document" selection={commentSelection(item, review, text, selected, () => setSelected(null))}
+      navigationKey={`overview.${item.id}`}>
+      {children(title, body)}
+    </DocumentCommentSurface>
   );
 }
 
@@ -219,22 +244,27 @@ function OverviewItemOutcome({ outcome }: { outcome: string }): JSX.Element {
   return <div className="session-overview-list__outcome rendered-markdown" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+/**
+ * An item as a row. Its ordinal and chevron fold it; unfolded, its title wraps in place and is commentable text, and its
+ * body follows.
+ */
 function ItemRow({ item, expanded, onToggle, review }: {
   item: OverviewItem; expanded: boolean; onToggle(): void; review: OverviewReview;
 }): JSX.Element {
   const closed = item.state.status === 'closed' ? item.state : null;
-  const content = (
-    <>
-      <span className="session-overview-list__ordinal">{item.ordinal}</span>
-      {expanded ? <span className="sr-only">{item.title}</span> : <FadeText className="session-list__name">{item.title}</FadeText>}
-      <DisclosureChevronIcon expanded={expanded} />
-    </>
-  );
-  return (
+  const row = (title: ReactNode, body: ReactNode) => (
     <ReferenceRow
       className="session-list__row session-overview-list__item"
       data-overview-item={item.ordinal}
-      reference={<button type="button" className="session-list__link" aria-expanded={expanded} onClick={onToggle}>{content}</button>}
+      reference={(
+        <span className="session-list__link">
+          <button type="button" className="session-overview-list__toggle session-overview-list__ordinal" aria-expanded={expanded}
+            aria-label={item.title} onClick={onToggle}>{item.ordinal}</button>
+          {title}
+          <button type="button" className="session-overview-list__toggle session-overview-list__chevron" tabIndex={-1}
+            aria-hidden="true" onClick={onToggle}><DisclosureChevronIcon expanded={expanded} /></button>
+        </span>
+      )}
       actions={closed ? undefined : (
         <ContextualAction aria-label="Close item" {...appTip('Close item')} disabled={review.busy}
           onClick={() => void review.act(() => closeOverviewItem(review.sessionRef, item.ordinal)).catch(() => undefined)}>
@@ -242,14 +272,12 @@ function ItemRow({ item, expanded, onToggle, review }: {
         </ContextualAction>
       )}
       trailing={<span className="session-list__meta">{itemAge(item)}</span>}
-      detail={closed || expanded ? (
-        <>
-          {closed && <OverviewItemOutcome outcome={closed.outcome} />}
-          {expanded && <OverviewItemBody item={item} review={review} />}
-        </>
-      ) : undefined}
+      detail={closed || body ? <>{closed && <OverviewItemOutcome outcome={closed.outcome} />}{body}</> : undefined}
     />
   );
+  return expanded
+    ? <OverviewItemReview item={item} review={review}>{row}</OverviewItemReview>
+    : row(<FadeText className="session-list__name session-overview-list__title">{item.title}</FadeText>, null);
 }
 
 function ApprovalRow({ approval }: { approval: SessionOverviewApproval }): JSX.Element {
