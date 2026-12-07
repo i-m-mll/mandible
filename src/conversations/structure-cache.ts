@@ -393,7 +393,7 @@ export class ConversationStructureCache {
     const conditions = ["cache_conversation_id = ?"];
     const params: unknown[] = [conversation.cache_id];
     if (options.prefix) {
-      conditions.push("position >= 0 AND position < ?", "record_offset >= 0 AND record_length >= 0 AND record_offset + record_length <= ?",
+      conditions.push("position < ?", "record_offset >= 0 AND record_length >= 0 AND record_offset + record_length <= ?",
         "(parent_position IS NULL OR (parent_position >= 0 AND parent_position < ?))");
       params.push(options.prefix.blockCount, options.prefix.byteLength, options.prefix.blockCount);
       if (!options.prefix.verified) {
@@ -402,21 +402,24 @@ export class ConversationStructureCache {
         if (coverage.count !== options.prefix.blockCount || (coverage.count > 0 && (coverage.first !== 0 || coverage.last !== coverage.count - 1))) return null;
       }
     }
-    if (typeCodes && typeCodes.length > 0) {
+    const filtered = typeCodes !== undefined && typeCodes.length > 0;
+    if (filtered) {
       conditions.push(`type_code IN (${typeCodes.map(() => "?").join(",")})`);
       params.push(...typeCodes);
     }
     const where = conditions.join(" AND ");
-    const total = typeCodes && typeCodes.length > 0
+    const total = filtered
       ? (this.cache.prepare(`SELECT COUNT(*) AS count FROM cache_blocks WHERE ${where}`)
         .get(...params) as { count: number }).count
       : options.prefix?.blockCount ?? conversation.block_count;
+    // A ready generation holds dense positions 0..n-1, so an unfiltered offset is a position and seeks the primary key.
+    // The seek must be the only lower bound on position: SQLite picks one and would otherwise scan from 0.
     const rows = this.cache.prepare(`
       SELECT position, type_code, role_code, parent_position, record_offset,
              record_length, record_ordinal, sub_block_ordinal, model, client_intent_id
-        FROM cache_blocks WHERE ${where}
-       ORDER BY position LIMIT ? OFFSET ?
-    `).all(...params, options.limit, options.offset) as CacheBlockRow[];
+        FROM cache_blocks WHERE ${where} ${filtered ? "" : "AND position >= ?"}
+       ORDER BY position LIMIT ? ${filtered ? "OFFSET ?" : ""}
+    `).all(...params, ...(filtered ? [options.limit, options.offset] : [options.offset, options.limit])) as CacheBlockRow[];
     const evidence=readProviderEvidence(this.cache,conversation.cache_id,rows.map(row=>row.position));
     return {
       rows: rows.map((row) => ({
@@ -514,7 +517,7 @@ export class ConversationStructureCache {
       SELECT value FROM json_each(?)
       UNION SELECT b.parent_position FROM cache_blocks b JOIN requested r ON r.position=b.position WHERE b.cache_conversation_id=? AND ? AND b.parent_position IS NOT NULL
       UNION SELECT e.origin_position FROM cache_provider_evidence e JOIN requested r ON r.position=e.position WHERE e.cache_conversation_id=? AND ? AND e.origin_position IS NOT NULL
-    ) SELECT b.* FROM cache_blocks b JOIN requested r ON r.position=b.position WHERE b.cache_conversation_id=? ORDER BY b.position`).all(JSON.stringify([...new Set(positions)]),conversation.cache_id,includeParents?1:0,conversation.cache_id,includeParents?1:0,conversation.cache_id) as CacheBlockRow[];
+    ) SELECT b.* FROM requested r CROSS JOIN cache_blocks b ON b.cache_conversation_id=? AND b.position=r.position ORDER BY b.position`).all(JSON.stringify([...new Set(positions)]),conversation.cache_id,includeParents?1:0,conversation.cache_id,includeParents?1:0,conversation.cache_id) as CacheBlockRow[];
     const evidence=readProviderEvidence(this.cache,conversation.cache_id,rows.map(row=>row.position));
     return rows.map(row => ({
       conversationId,
