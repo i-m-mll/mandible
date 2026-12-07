@@ -106,7 +106,8 @@ export class IngestionPathScheduler {
     demand.pending = undefined;
     demand.running = pass;
     try {
-      await this.execute(demand.path, pass.requirements, pass.withinPass, cooperate);
+      await this.execute(demand.path, pass.requirements, pass.withinPass,
+        () => pass.requirements.priority ? new Promise(resolve => setImmediate(resolve)) : cooperate());
       const verifiedGeneration = pass.generation;
       const stale = verifiedGeneration > 0 && await this.needsFollowup(demand.path);
       if (stale || pass.generation !== verifiedGeneration) {

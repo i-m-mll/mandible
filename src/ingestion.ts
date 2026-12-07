@@ -1297,7 +1297,7 @@ export async function ingestBatchForWorker(
   const failures: unknown[] = [];
   for (const filePath of paths) {
     try {
-      await ingestFile(filePath, { forceFull, bypassSameMtimeUnchanged, strictParseErrors, withinPass });
+      await ingestFile(filePath, { forceFull, bypassSameMtimeUnchanged, strictParseErrors, withinPass, cooperate });
     } catch (error) {
       failures.push(error);
     }
@@ -2409,13 +2409,18 @@ type IngestFileOptions = {
   strictParseErrors?: boolean;
   /** Part of a pass that logs its own summary; per-file completion logs at debug. */
   withinPass?: boolean;
+  /** Called between preparation steps, where no transaction is open, so queued priority ingests can run. */
+  cooperate?: () => Promise<void>;
 };
 
 async function ingestFile(filePath: string, options: IngestFileOptions = {}): Promise<void> {
   filePath = canonicalSourcePath(filePath);
   let passOptions = options;
   while (await ingestFilePass(filePath, passOptions)) {
-    passOptions = { bypassSameMtimeUnchanged: true, strictParseErrors: options.strictParseErrors, withinPass: options.withinPass };
+    passOptions = {
+      bypassSameMtimeUnchanged: true, strictParseErrors: options.strictParseErrors,
+      withinPass: options.withinPass, cooperate: options.cooperate,
+    };
   }
 }
 
@@ -2638,7 +2643,7 @@ async function ingestFilePass(
           result?.providerTitleSource === "ai-title"
           && result.providerTitle !== existing.title
         ) {
-          const fullTitleResult = await parser.parse(filePath);
+          const fullTitleResult = await parser.parse(filePath, { cooperate: options.cooperate });
           if (!fullTitleResult?.providerTitle) {
             logger("warn", "ingestion_append_fallback", {
               file: filePath,
@@ -2661,7 +2666,7 @@ async function ingestFilePass(
         }
         if (!result) {
           forceFullReingest = true;
-          result = await parser.parse(filePath);
+          result = await parser.parse(filePath, { cooperate: options.cooperate });
         } else {
           resolveIncrementalToolParents(db, existing.id, result);
           const anomaly = incrementalParseAnomaly(result, alreadyIngestedCount, result.blocks.length);
@@ -2672,7 +2677,7 @@ async function ingestFilePass(
               appended_bytes: append.appendedBytes,
             });
             forceFullReingest = true;
-            result = await parser.parse(filePath);
+            result = await parser.parse(filePath, { cooperate: options.cooperate });
           } else if (!forceFullReingest) {
             const sourceSnapshot = append.sourceSnapshot;
             result = {
@@ -2707,7 +2712,7 @@ async function ingestFilePass(
             file: filePath,
             reason: "stale_metadata_at_indexed_extent",
           });
-          result = await parser.parse(filePath);
+          result = await parser.parse(filePath, { cooperate: options.cooperate });
         } else {
           await refreshAppendState(
             db,
@@ -2736,10 +2741,10 @@ async function ingestFilePass(
           reason: append.reason,
         });
         forceFullReingest = true;
-        result = await parser.parse(filePath);
+        result = await parser.parse(filePath, { cooperate: options.cooperate });
       }
     } else {
-      result = await parser.parse(filePath);
+      result = await parser.parse(filePath, { cooperate: options.cooperate });
     }
   } catch (error) {
     logger("warn", "ingestion_parse_error", {
@@ -2750,6 +2755,7 @@ async function ingestFilePass(
     if (options.strictParseErrors) throw error;
     return;
   }
+  await options.cooperate?.();
 
   if (
     result
@@ -2994,7 +3000,7 @@ async function ingestFilePass(
       blockCount: result.conversation.block_count,
       blocks: newBlocks,
       ...CURRENT_CONVERSATION_SOURCE_EPOCHS,
-    });
+    }, options.cooperate);
     let previousVersionId: string | null = null;
     const publish = db.transaction(() => {
       previousVersionId = new ConversationSourceStore(db).resolveConversation(conversationId)?.currentVersionId ?? null;
