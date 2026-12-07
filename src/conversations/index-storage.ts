@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import SqliteDatabase from '../sqlite.js';
 import { CONVERSATION_STRUCTURE_CACHE_VERSION } from './structure-cache-path.js';
+import type { KeyRecipeRow } from './index-keys.js';
 
 /** One readable prefix of a lineage: generation-owned rows at `position < count` belong to it. */
 export type CacheGeneration = { id: number; count: number };
@@ -89,11 +90,59 @@ export const wordSql = (column: string): string => `(SELECT value FROM cache_dic
 /** Decodes a `cache_native_ids` reference column of `alias` in SQL. */
 export const nativeSql = (alias: string, column: string): string =>
   `(SELECT value FROM cache_native_ids WHERE cache_conversation_id=${alias}.cache_conversation_id AND id=${alias}.${column})`;
-/** Recipe columns of `alias`, decoded to the strings of `KeyRecipeRow`. */
-export const recipeSql = (alias: string): string =>
-  `${alias}.recipe,${alias}.scope_id,${wordSql(`${alias}.item_kind`)} AS item_kind,${wordSql(`${alias}.basis`)} AS basis,`
-  + `${nativeSql(alias, 'native_id')} AS native_id,${nativeSql(alias, 'native_turn')} AS native_turn,`
+/** Recipe columns of `alias` as stored; `CacheDecoder.recipe` turns a row of them into a `KeyRecipeRow`. */
+export const recipeColumns = (alias: string): string =>
+  `${alias}.recipe,${alias}.scope_id,${alias}.item_kind,${alias}.basis,${alias}.native_id,${alias}.native_turn,`
   + `${alias}.content_index,${alias}.record_ordinal,${alias}.prefix,${alias}.suffix`;
+export type StoredRecipe = Omit<KeyRecipeRow, 'item_kind' | 'basis' | 'native_id' | 'native_turn'>
+  & { item_kind: number | null; basis: number | null; native_id: NativeId | null; native_turn: NativeId | null };
+type NativeId = number | bigint;
+
+const dictionaryValues = new WeakMap<SqliteDatabase, Map<number, string>>();
+
+/**
+ * Decodes dictionary codes and one generation's native ids. Bulk reads decode here rather than through
+ * `wordSql`/`nativeSql`, whose per-column subqueries cost a third of a complete display-index read.
+ */
+export function cacheDecoder(db: SqliteDatabase, generationId: number) {
+  let natives: Map<NativeId, string> | undefined;
+  const nativeValue = db.statement('SELECT value FROM cache_native_ids WHERE cache_conversation_id=? AND id=?');
+  const missing = (what: string) => new Error(`Missing conversation cache ${what}`);
+  const decoder = {
+    word(code: number | null): string | null {
+      if (code === null) return null;
+      let value = dictionaryValues.get(db)?.get(code);
+      if (value === undefined) {
+        // Writers add words, so a code newer than the loaded dictionary reloads it.
+        const words = new Map((db.statement('SELECT code,value FROM cache_dictionary').all() as Array<{ code: number; value: string }>).map(row => [row.code, row.value]));
+        dictionaryValues.set(db, words);
+        value = words.get(code);
+        if (value === undefined) throw missing('dictionary code');
+      }
+      return value;
+    },
+    native(id: NativeId | null): string | null {
+      if (id === null) return null;
+      let value = natives?.get(id);
+      if (value === undefined) {
+        value = (nativeValue.get(generationId, id) as { value: string } | undefined)?.value;
+        if (value === undefined) throw missing('native id');
+        (natives ??= new Map()).set(id, value);
+      }
+      return value;
+    },
+    /** Loads every native id of the generation at once, for a read that decodes most of them. */
+    preload() {
+      natives = new Map((db.statement('SELECT id,value FROM cache_native_ids WHERE cache_conversation_id=?').all(generationId) as Array<{ id: NativeId; value: string }>).map(row => [row.id, row.value]));
+      return decoder;
+    },
+    recipe<Row extends StoredRecipe>(row: Row): Omit<Row, keyof StoredRecipe> & KeyRecipeRow {
+      return { ...row, item_kind: decoder.word(row.item_kind), basis: decoder.word(row.basis), native_id: decoder.native(row.native_id), native_turn: decoder.native(row.native_turn) };
+    },
+  };
+  return decoder;
+}
+export type CacheDecoder = ReturnType<typeof cacheDecoder>;
 
 /** The first 8 bytes of the value's SHA-256: generation-stable, so an append never reads the id table. */
 export function nativeIdKey(value: string): bigint {

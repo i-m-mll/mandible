@@ -7,7 +7,7 @@ import type SqliteDatabase from '../sqlite.js';
 import { displayFragmentId, displaySummaryMembers, type IndexedDisplayFragment, type DisplayFragmentDescriptor, type DisplayPositionFacts } from './display-context.js';
 import { semanticActivityUnified } from '../presentation/activity-presentation.js';
 import { KEY_RECIPE_COLUMNS, indexKeyEncoder, indexKeyDecoder, type KeyRecipeRow } from './index-keys.js';
-import { cacheEncoder, nativeSql, recipeSql, wordSql, type CacheGeneration } from './index-storage.js';
+import { cacheDecoder, cacheEncoder, recipeColumns, type CacheDecoder, type CacheGeneration, type StoredRecipe } from './index-storage.js';
 import type { ActivityFacts, IndexWriteBatch } from './conversation-index.js';
 
 export type DisplayIndexInput = IndexWriteBatch;
@@ -26,11 +26,11 @@ export function fragmentPart(part:string):[number,number] {
 }
 const partName=(kind:number,ordinal:number):string=>{const value=PARTS[kind];if(!value)throw new Error('Invalid fragment kind');return `${value}:${ordinal}`;};
 type FragmentRow={position:number;part_kind:number;part_ordinal:number;ordinal:number;kind:number;run_position:number|null;run_kind:number|null;run_ordinal:number|null;
-  activity_kind:number|null;activity_subtype:number|null;severity:number|null;outcome:number|null;status:string|null;tool_name:string|null;tool_kind:string|null;turn_id:string|null;flags:number;reasoning_equivalence:Uint8Array|null;execution_kind:number|null;execution_count:number|null;role_code:number};
+  activity_kind:number|null;activity_subtype:number|null;severity:number|null;outcome:number|null;status:number|null;tool_name:number|null;tool_kind:number|null;turn_id:number|bigint|null;flags:number;reasoning_equivalence:Uint8Array|null;execution_kind:number|null;execution_count:number|null;role_code:number};
 const speaker=(role:number):DisplayPositionFacts['speaker']=>role===0?'user':role===2?'system':'assistant';
 const fragmentSpeaker=(row:Pick<FragmentRow,'flags'|'role_code'>):DisplayPositionFacts['speaker']=>((row.flags>>6)&3)===1?'user':((row.flags>>6)&3)===2?'assistant':((row.flags>>6)&3)===3?'system':speaker(row.role_code);
 const fragmentSelect=`SELECT f.position,f.part_kind,f.part_ordinal,f.ordinal,f.kind,f.run_position,f.run_kind,f.run_ordinal,f.activity_kind,f.activity_subtype,f.severity,f.outcome,
-  ${wordSql('f.status')} AS status,${wordSql('f.tool_name')} AS tool_name,${wordSql('f.tool_kind')} AS tool_kind,${nativeSql('f','turn_id')} AS turn_id,f.flags,f.reasoning_equivalence,f.execution_kind,f.execution_count,b.role_code
+  f.status,f.tool_name,f.tool_kind,f.turn_id,f.flags,f.reasoning_equivalence,f.execution_kind,f.execution_count,b.role_code
   FROM cache_display_fragments f JOIN cache_blocks b ON b.cache_conversation_id=f.cache_conversation_id AND b.position=f.position`;
 /** Every generation a writer touches is its own unbounded latest prefix. */
 const writable=(id:number):CacheGeneration=>({id,count:Number.MAX_SAFE_INTEGER});
@@ -114,13 +114,13 @@ export function writeDisplayIndex(db:SqliteDatabase,cacheId:number,input:Display
     }
   }
 }
-function decodeRows(db:SqliteDatabase,generation:CacheGeneration,rows:FragmentRow[]):IndexedDisplayFragment[] {
+function decodeRows(db:SqliteDatabase,generation:CacheGeneration,rows:FragmentRow[],decoder:CacheDecoder):IndexedDisplayFragment[] {
   if(!rows.length)return [];
   const id=generation.id;
   const decodeKey=indexKeyDecoder(db,id,conversationId(db,id));const positions=JSON.stringify([...new Set(rows.map(row=>row.position))]);
   const children=(table:string,columns:string)=>db.statement(`SELECT ${columns} FROM ${table} c WHERE c.cache_conversation_id=? AND c.position<? AND c.position IN (SELECT value FROM json_each(?)) ORDER BY c.position,c.part_kind,c.part_ordinal,c.ordinal`).all(id,generation.count,positions) as Array<any>;
   const group=(values:Array<any>)=>{const result=new Map<string,any[]>();for(const value of values){const key=`${value.position}:${value.part_kind}:${value.part_ordinal}`;let list=result.get(key);if(!list)result.set(key,list=[]);list.push(value);}return result;};
-  const disclosures=group(children('cache_fragment_disclosures',`c.position,c.part_kind,c.part_ordinal,c.kind,c.ordinal,${nativeSql('c','turn_id')} AS turn_id,${recipeSql('c')}`));const observations=readObservations(db,generation,rows.map(row=>row.position));const steps=group(children('cache_execution_steps','c.*'));
+  const disclosures=group(children('cache_fragment_disclosures',`c.position,c.part_kind,c.part_ordinal,c.kind,c.ordinal,c.turn_id,${recipeColumns('c')}`));const observations=readObservations(db,generation,rows.map(row=>row.position),decoder);const steps=group(children('cache_execution_steps','c.*'));
   const paired=group((db.statement('SELECT position AS paired_position,owner_position AS position,owner_kind AS part_kind,owner_ordinal AS part_ordinal FROM cache_display_aliases WHERE cache_conversation_id=? AND position<? AND owner_position IN (SELECT value FROM json_each(?)) ORDER BY paired_position').all(id,generation.count,positions) as any[]));
   return rows.map(row=>{
     const key=`${row.position}:${row.part_kind}:${row.part_ordinal}`;
@@ -129,18 +129,18 @@ function decodeRows(db:SqliteDatabase,generation:CacheGeneration,rows:FragmentRo
     if(reasoningFingerprint)decodeReasoningFingerprint(reasoningFingerprint);
     const activity:ActivityFacts|null=activityKind ? {kind:activityKind,...(reasoningFingerprint?{reasoningEquivalence:reasoningFingerprint}:{}),
       ...(row.activity_subtype===null?{}:{activityKind:enumValue(SUBTYPES,row.activity_subtype)}),...(row.severity===null?{}:{severity:enumValue(SEVERITIES,row.severity)}),...(row.outcome===null?{}:{outcome:enumValue(OUTCOMES,row.outcome)}),
-      ...(row.status===null?{}:{status:row.status}),...(row.tool_name===null?{}:{toolName:row.tool_name}),...(row.tool_kind===null?{}:{toolKind:row.tool_kind}),...(row.turn_id===null?{}:{turnId:row.turn_id}),
+      ...(row.status===null?{}:{status:decoder.word(row.status)!}),...(row.tool_name===null?{}:{toolName:decoder.word(row.tool_name)!}),...(row.tool_kind===null?{}:{toolKind:decoder.word(row.tool_kind)!}),...(row.turn_id===null?{}:{turnId:decoder.native(row.turn_id)!}),
       ...(row.flags&32?{hasResult:true}:{}),...(row.flags&8?{failed:true}:{}),...(row.flags&16?{running:true}:{}),
       ...(row.flags&256?{localCommandStream:row.flags&512?'stderr' as const:'stdout' as const}:{}),
       ...(row.execution_kind===null?{}:{execution:row.execution_kind===1?{kind:'script',language:'javascript'}:{kind:'command',count:row.execution_count!,shells:(steps.get(key)??[]).map(step=>step.shell),forwarding:(steps.get(key)??[]).map(step=>enumValue(FORWARDING,step.forwarding)!)}}),
       ...(observations.has(key)?{observation:observations.get(key)!}:{})}:null;
     const disclosureRows=disclosures.get(key)??[];
-    const disclosureKeys=(kind:number)=>disclosureRows.filter(value=>value.kind===kind).map(value=>decodeKey(value));
+    const disclosureKeys=(kind:number)=>disclosureRows.filter(value=>value.kind===kind).map(value=>decodeKey(decoder.recipe(value)));
     const coordinate={position:row.position,part:partName(row.part_kind,row.part_ordinal)};
     return {id:displayFragmentId(coordinate),coordinate,kind:row.kind===1?'activity':'content',speaker:fragmentSpeaker(row),
       activity_run_id:row.run_position===null?null:displayFragmentId({position:row.run_position,part:partName(row.run_kind!,row.run_ordinal!)}),
       activity,paired_source_positions:(paired.get(key)??[]).map(value=>value.paired_position),summary_from_source:Boolean(row.flags&1),has_details:observations.has(key)?observations.get(key)!.payload.state!=='none':Boolean(row.flags&2),summary_eligible:!(row.flags&4),
-      disclosures:{keys:disclosureKeys(0),prefixes:disclosureKeys(1),...(disclosureRows.some(value=>value.kind===2)?{thinkingDefaults:disclosureRows.filter(value=>value.kind===2).map(value=>({key:decodeKey(value),...(value.turn_id===null?{}:{turnId:value.turn_id})}))}:{})}};
+      disclosures:{keys:disclosureKeys(0),prefixes:disclosureKeys(1),...(disclosureRows.some(value=>value.kind===2)?{thinkingDefaults:disclosureRows.filter(value=>value.kind===2).map(value=>({key:decodeKey(decoder.recipe(value)),...(value.turn_id===null?{}:{turnId:decoder.native(value.turn_id)!})}))}:{})}};
   });
 }
 export type DisplayContextPlan={fragments:DisplayFragmentDescriptor[];aliases:Array<{position:number;fragment_id:string}>;runs:Map<string,IndexedDisplayFragment[]>;ownerFragments:IndexedDisplayFragment[];sourcePositions:number[]};
@@ -149,10 +149,10 @@ export function readDisplayContextPlan(db:SqliteDatabase,generation:CacheGenerat
   const aliasRows=db.statement('SELECT * FROM cache_display_aliases WHERE cache_conversation_id=? AND position<? AND position IN (SELECT value FROM json_each(?))').all(id,generation.count,params) as Array<{position:number;owner_position:number;owner_kind:number;owner_ordinal:number}>;
   const owners=JSON.stringify([...positions,...aliasRows.map(alias=>alias.owner_position)]);
   const rows=db.statement(`${fragmentSelect} WHERE f.cache_conversation_id=? AND f.position<? AND f.position IN (SELECT value FROM json_each(?)) ORDER BY f.position,f.ordinal`).all(id,generation.count,owners) as FragmentRow[];
-  const decoded=decodeRows(db,generation,rows);const runs=new Map<string,IndexedDisplayFragment[]>();const sourcePositions=new Set<number>();
+  const decoder=cacheDecoder(db,id);const decoded=decodeRows(db,generation,rows,decoder);const runs=new Map<string,IndexedDisplayFragment[]>();const sourcePositions=new Set<number>();
   const runCoordinates=new Map(rows.filter(row=>row.run_position!==null).map(row=>[`${row.run_position}:${row.run_kind}:${row.run_ordinal}`,row]));
   for(const row of runCoordinates.values()) {
-    const members=decodeRows(db,generation,db.statement(`${fragmentSelect} WHERE f.cache_conversation_id=? AND f.run_position=? AND f.run_kind=? AND f.run_ordinal=? AND f.position<? ORDER BY f.position,f.ordinal`).all(id,row.run_position,row.run_kind,row.run_ordinal,generation.count) as FragmentRow[]);
+    const members=decodeRows(db,generation,db.statement(`${fragmentSelect} WHERE f.cache_conversation_id=? AND f.run_position=? AND f.run_kind=? AND f.run_ordinal=? AND f.position<? ORDER BY f.position,f.ordinal`).all(id,row.run_position,row.run_kind,row.run_ordinal,generation.count) as FragmentRow[],decoder);
     runs.set(members[0].activity_run_id!,members);
     const contributors=displaySummaryMembers(members);const unified=contributors.some(member=>member.activity&&semanticActivityUnified(member.activity));
     for(const [index,member] of contributors.entries())if(member.summary_from_source&&(contributors.length===1||(!unified&&index===0)||(unified&&member.activity&&!semanticActivityUnified(member.activity))))sourcePositions.add(member.coordinate.position);
@@ -164,21 +164,21 @@ export function readDisplayContextPlan(db:SqliteDatabase,generation:CacheGenerat
     aliases:aliasRows.map(alias=>({position:alias.position,fragment_id:displayFragmentId({position:alias.owner_position,part:partName(alias.owner_kind,alias.owner_ordinal)})})),runs,ownerFragments,sourcePositions:[...sourcePositions].sort((a,b)=>a-b)};
 }
 export function readCompleteDisplayIndex(db:SqliteDatabase,generation:CacheGeneration):{fragments:IndexedDisplayFragment[];positions:DisplayPositionFacts[];aliases:DisplayContextPlan['aliases'];revisions:{members:Record<string,string>;runs:Record<string,string>}} {
-  const id=generation.id;
-  const fragments=decodeRows(db,generation,db.statement(`${fragmentSelect} WHERE f.cache_conversation_id=? AND f.position<? ORDER BY f.position,f.ordinal`).all(id,generation.count) as FragmentRow[]);
+  const id=generation.id;const decoder=cacheDecoder(db,id).preload();
+  const fragments=decodeRows(db,generation,db.statement(`${fragmentSelect} WHERE f.cache_conversation_id=? AND f.position<? ORDER BY f.position,f.ordinal`).all(id,generation.count) as FragmentRow[],decoder);
   const decodeKey=indexKeyDecoder(db,id,conversationId(db,id));
   const keys=new Map<number,Array<KeyRecipeRow&{kind:number;ordinal:number}>>();
-  for(const row of db.statement(`SELECT p.position,p.kind,p.ordinal,${recipeSql('p')} FROM cache_position_identities p WHERE p.cache_conversation_id=? AND p.position<? ORDER BY p.position,p.kind,p.ordinal`).all(id,generation.count) as Array<KeyRecipeRow&{position:number;kind:number;ordinal:number}>) {let values=keys.get(row.position);if(!values)keys.set(row.position,values=[]);values.push(row);}
+  for(const row of db.statement(`SELECT p.position,p.kind,p.ordinal,${recipeColumns('p')} FROM cache_position_identities p WHERE p.cache_conversation_id=? AND p.position<? ORDER BY p.position,p.kind,p.ordinal`).all(id,generation.count) as Array<StoredRecipe&{position:number;kind:number;ordinal:number}>) {let values=keys.get(row.position);if(!values)keys.set(row.position,values=[]);values.push(decoder.recipe(row));}
   const evidence=readProviderEvidence(db,generation);
   let eventOrdinal=0;
-  const positions=(db.statement(`SELECT b.position,b.role_code,b.revision,${nativeSql('b','turn_id')} AS turn_id,b.response_class,${nativeSql('b','usage_key')} AS usage_key,b.usage_input,b.usage_output FROM cache_blocks b WHERE b.cache_conversation_id=? AND b.position<? ORDER BY b.position`).all(id,generation.count) as Array<any>).map(row=>{
+  const positions=(db.statement(`SELECT b.position,b.role_code,b.revision,b.turn_id,b.response_class,b.usage_key,b.usage_input,b.usage_output FROM cache_blocks b WHERE b.cache_conversation_id=? AND b.position<? ORDER BY b.position`).all(id,generation.count) as Array<any>).map(row=>{
     const identities=keys.get(row.position)??[];const key=(kind:number)=>identities.filter(value=>value.kind===kind).map(value=>decodeKey(value));
     const response=key(1)[0],execution=key(2)[0];
     const origin=evidence.get(row.position)?.display_tool_origin;
     const originExecution=origin?(keys.get(origin.position)??[]).filter(value=>value.kind===2).map(value=>decodeKey(value))[0]:execution;
     const frame=evidence.get(row.position)?.display_tool_frame;
-    return {position:row.position,...(key(0).length?{eventOrdinal:eventOrdinal++}:{}),...(originExecution?{executionChainKey:JSON.stringify([originExecution,origin?.position??row.position])}:{}),...(frame?.wallTimeSeconds!==undefined?{wrapperSegmentSeconds:frame.wallTimeSeconds}:{}),...(evidence.get(row.position)?.display_tool_origin?{presentationDependencies:[evidence.get(row.position)!.display_tool_origin!.position]}:{}),speaker:speaker(row.role_code),revision:row.revision?Buffer.from(row.revision).toString('hex'):'',handoffKeys:key(0),...(row.turn_id===null?{}:{turnId:row.turn_id}),
-      ...(response?{assistantResponse:{key:response,classification:enumValue(RESPONSES,row.response_class)!}}:{}),...(execution?{executionKey:execution}:{}),...(row.usage_key===null?{}:{usage:{key:row.usage_key,input:row.usage_input,output:row.usage_output}})};
+    return {position:row.position,...(key(0).length?{eventOrdinal:eventOrdinal++}:{}),...(originExecution?{executionChainKey:JSON.stringify([originExecution,origin?.position??row.position])}:{}),...(frame?.wallTimeSeconds!==undefined?{wrapperSegmentSeconds:frame.wallTimeSeconds}:{}),...(evidence.get(row.position)?.display_tool_origin?{presentationDependencies:[evidence.get(row.position)!.display_tool_origin!.position]}:{}),speaker:speaker(row.role_code),revision:row.revision?Buffer.from(row.revision).toString('hex'):'',handoffKeys:key(0),...(row.turn_id===null?{}:{turnId:decoder.native(row.turn_id)!}),
+      ...(response?{assistantResponse:{key:response,classification:enumValue(RESPONSES,row.response_class)!}}:{}),...(execution?{executionKey:execution}:{}),...(row.usage_key===null?{}:{usage:{key:decoder.native(row.usage_key)!,input:row.usage_input,output:row.usage_output}})};
   });
   const aliases=fragments.flatMap(fragment=>fragment.paired_source_positions.map(position=>({position,fragment_id:fragment.id}))).sort((a,b)=>a.position-b.position);
   const byPosition=new Map(positions.map(position=>[position.position,position]));const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
