@@ -302,6 +302,7 @@ function clampPosition(value: number, low: number, high: number) {
   return Math.max(low, Math.min(high, value));
 }
 type Composer = { range: MarkdownSourceRange; send: CommentWrite };
+const marginComposerKey = 'composer';
 
 export function DocumentCommentSurface({ controller, threads, selection, documentRef, drawer = true,
   children, navigationKey, position, onNavigate, gutterSelection, readingMeasure = 'prose' }: {
@@ -525,7 +526,15 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
     }} />}
     {(navigationKey || liveSelection.onCopyLink) && <CommentAction label="Copy link" icon={Link} onClick={() => void copy()} />}
   </>;
-  const ordered = shown.filter(thread => geometry[thread.id]).sort((a, b) => geometry[a.id].top - geometry[b.id].top);
+  const band = geometry.selection;
+  const compose = geometry.composer;
+  const placement = pane?.placement ?? { kind: 'popover' };
+  // In the margin the composer is stacked with the cards, so neither covers the other.
+  const composerInMargin = Boolean(composer && compose && placement.kind === 'margin');
+  const stack: { key: string; top: number; thread: DocumentCommentThread | null }[] = [
+    ...shown.filter(thread => geometry[thread.id]).map(thread => ({ key: thread.id, top: geometry[thread.id].top, thread })),
+    ...(composerInMargin ? [{ key: marginComposerKey, top: compose.top, thread: null }] : []),
+  ].sort((a, b) => a.top - b.top);
   const [footprints, setFootprints] = useState<Record<string, number>>({});
   const margin = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -533,18 +542,16 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
     const observer = new ResizeObserver(entries => setFootprints(old => {
       const next = { ...old };
       for (const entry of entries) {
-        const id = (entry.target as HTMLElement).dataset.thread;
-        if (id) next[id] = entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
+        const key = (entry.target as HTMLElement).dataset.marginItem;
+        if (key) next[key] = entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
       }
       return next;
     }));
     for (const element of margin.current.children) observer.observe(element);
     return () => observer.disconnect();
-  }, [ordered.map(thread => thread.id).join()]);
+  }, [stack.map(item => item.key).join()]);
   let lowerEdge = 0;
 
-  const band = geometry.selection;
-  const compose = geometry.composer;
   const popup = activeThread && geometry[activeThread.id];
   const railVisible = Boolean(pane && band && band.bottom > pane.top && band.top < pane.bottom && liveSelection && !selecting);
   useLayoutEffect(() => {
@@ -559,7 +566,6 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
     rail.style.visibility = 'visible';
   });
 
-  const placement = pane?.placement ?? { kind: 'popover' };
   return <CommentHighlightsContext.Provider value={highlights}>
   <div className="document-comment-surface" ref={surface} data-reading-measure={readingMeasure}
     data-comment-margin={placement.kind === 'margin'}
@@ -591,18 +597,22 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
           const origin = surface.current!.getBoundingClientRect();
           setContextMenu({ x: event.clientX - origin.left, y: event.clientY - origin.top });
         }}>{children}</div>
-      {ordered.length > 0 && <div className="document-comments__margin" ref={margin} onKeyDown={closeToHighlight}>
-        {ordered.map(thread => {
-          const top = Math.max(geometry[thread.id].top, lowerEdge);
+      {stack.length > 0 && <div className="document-comments__margin" ref={margin} onKeyDown={closeToHighlight}>
+        {stack.map(item => {
+          const top = Math.max(item.top, lowerEdge);
           const gap = top - lowerEdge;
-          lowerEdge = top + (footprints[thread.id] ?? 0);
-          return <div key={thread.id} data-thread={thread.id} style={{ marginBlockStart: gap }}>
-            <DocumentCommentCard controller={controller} thread={thread} />
+          lowerEdge = top + (footprints[item.key] ?? 0);
+          return <div key={item.key} data-margin-item={item.key} data-thread={item.thread?.id} style={{ marginBlockStart: gap }}>
+            {item.thread
+              ? <DocumentCommentCard controller={controller} thread={item.thread} />
+              : <div className="sidebar-search-filter__panel document-comments__composer">
+                <CommentInput label="Add a comment…" autoFocus onSend={composer!.send} onCancel={() => setComposer(null)} />
+              </div>}
           </div>;
         })}
       </div>}
-      {composer && compose && <div className="sidebar-search-filter__panel sidebar-search-filter__panel--popover document-comments__popover document-comments__composer"
-        style={{ '--comment-x': `${compose.center}px`, '--comment-y': `${compose.bottom}px`, '--comment-top': `${compose.top}px` }}>
+      {composer && compose && !composerInMargin && <div className="sidebar-search-filter__panel sidebar-search-filter__panel--popover document-comments__popover document-comments__composer"
+        style={{ '--comment-x': `${compose.center}px`, '--comment-y': `${compose.bottom}px` }}>
         <CommentInput label="Add a comment…" autoFocus onSend={composer.send} onCancel={() => setComposer(null)} />
       </div>}
     </div>

@@ -88,9 +88,20 @@ button.session-list__link:hover .session-list__name {
   font-variant-numeric: tabular-nums;
 }
 
+/* The ordinal column's width, resolved once at the row's body font so the ordinal, the outcome and the body share one inset. */
+@property --session-overview-ordinal-width {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+
+.session-overview-list__item {
+  --session-overview-ordinal-width: 1.5ch;
+}
+
 .session-overview-list__ordinal {
   flex: none;
-  min-width: 1.5ch;
+  min-width: var(--session-overview-ordinal-width);
   color: var(--text-muted);
   font-size: calc(var(--text-sm) + var(--chrome-text-increment, 0px));
   font-variant-numeric: tabular-nums;
@@ -130,7 +141,7 @@ button.session-list__link:hover .session-list__name {
 }
 
 .session-overview-list__outcome {
-  padding-inline-start: calc(1.5ch + 6px);
+  padding-inline-start: calc(var(--session-overview-ordinal-width) + 6px);
   color: var(--text-muted);
   font-size: calc(var(--text-sm) + var(--chrome-text-increment, 0px));
 }
@@ -138,7 +149,7 @@ button.session-list__link:hover .session-list__name {
 .session-overview-list__outcome.rendered-markdown > :is(p, ul, ol) { margin: 0; }
 
 .session-overview-list__body {
-  padding: 4px 0 8px calc(1.5ch + 6px);
+  padding: 4px 0 8px calc(var(--session-overview-ordinal-width) + 6px);
 }
 
 .session-overview-list__item > .reference-row__detail {

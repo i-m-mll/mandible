@@ -62,7 +62,7 @@ describe('document comment overlays', () => {
     browser = await launchTestBrowser(chromium);
     page = await browser.newPage({ viewport: { width: 900, height: 700 } });
     const html = `<!doctype html><html><head><style>${styles}</style></head><body><div id="host"></div><script>${js.replace(/<\/script/g, '<\\/script')}</script></body></html>`;
-    await page.route('http://fixture.test/', route => route.fulfill({ contentType: 'text/html', body: html }));
+    await page.route(/^http:\/\/fixture\.test\//, route => route.fulfill({ contentType: 'text/html', body: html }));
     await page.goto('http://fixture.test/');
   });
 
@@ -104,5 +104,23 @@ describe('document comment overlays', () => {
     const { rail, left, right } = await geometry();
     expect(rail.left).toBeGreaterThanOrEqual(left);
     expect(rail.right).toBeLessThanOrEqual(right);
+  });
+
+  it('stacks the composer with the margin cards on the same line without covering them', async () => {
+    await page.setViewportSize({ width: 1400, height: 700 });
+    await page.goto('http://fixture.test/?layout=margin');
+    const card = page.locator('[data-thread="thread"] > .document-comment');
+    await card.waitFor();
+    await page.getByRole('toolbar', { name: 'Selection actions' }).getByRole('button', { name: 'Comment', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Add a comment…' }).waitFor();
+    // Boxes may meet at a sub-pixel edge.
+    await waitUntil(async () => {
+      const [composer, thread] = await Promise.all([page.locator('.document-comments__composer').boundingBox(), card.boundingBox()]);
+      return Boolean(composer && thread
+        && (composer.y + composer.height <= thread.y + 0.5 || thread.y + thread.height <= composer.y + 0.5));
+    }, 'the composer and the card apart');
+    const composer = (await page.locator('.document-comments__composer').boundingBox())!;
+    const text = (await page.locator('.document-comment-surface__text').boundingBox())!;
+    expect(composer.x).toBeGreaterThanOrEqual(text.x + text.width);
   });
 });
