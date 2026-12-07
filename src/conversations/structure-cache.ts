@@ -422,6 +422,12 @@ export class ConversationStructureCache {
       if(!prior)throw new Error('Append structure generation is missing');
       const latest=this.cache.prepare('SELECT source_version_id,block_count FROM cache_versions WHERE cache_conversation_id=? ORDER BY block_count DESC LIMIT 1').get(prior.cache_id) as {source_version_id:string;block_count:number};
       const base=(versionId:string,count:number):AppendBase=>({cacheId:prior.cache_id,versionId,count,resume:this.versionResume(prior.cache_id,versionId)});
+      const extent=(this.cache.prepare('SELECT MAX(position)+1 AS extent FROM cache_blocks WHERE cache_conversation_id=?').get(prior.cache_id) as {extent:number}).extent;
+      if(extent>latest.block_count) {
+        // A continuation whose version row was swept left its rows behind; no version describes them, so the lineage cannot be continued.
+        this.cache.prepare('DELETE FROM cache_conversations WHERE cache_id=?').run(prior.cache_id);
+        return null;
+      }
       if(latest.block_count===prior.block_count)return base(priorVersionId,prior.block_count);
       const stored=this.cache.prepare('SELECT position,revision,record_offset,record_length FROM cache_blocks WHERE cache_conversation_id=? AND position>=? AND position<? ORDER BY position')
         .all(prior.cache_id,prior.block_count,latest.block_count) as Array<{position:number;revision:Uint8Array|null;record_offset:number;record_length:number}>;

@@ -166,3 +166,19 @@ it('builds a first generation in batches that stay unreadable until the last, an
     expect(facts(cache, 'conv', 'v1')).toEqual(onePass('conv', 'v1', all, 1200));
   } finally { cache.close(); }
 });
+
+it('rebuilds an append whose unpublished continuation the sweep removed, instead of failing on every retry', () => {
+  const all = transcript(15);
+  const cache = new ConversationStructureCache(undefined, { cachePath: ':memory:' });
+  try {
+    build(cache, 'conv', 'v1', all, 4);
+    append(cache, 'conv', 'abandoned', all, 4, 11, 'v1');
+    const retained = [{ conversationId: 'conv', sourceVersionId: 'v1', epochs }];
+    const now = Date.now();
+    cache.sweep(retained, { now });
+    cache.sweep(retained, { now: now + STRUCTURE_RETENTION_WINDOW_MS + 1000 });
+    expect(append(cache, 'conv', 'v2', all, 4, 15, 'v1')).toBeNull();
+    build(cache, 'conv', 'v2', all, 15);
+    expect(facts(cache, 'conv', 'v2')).toEqual(onePass('conv', 'v2', all, 15));
+  } finally { cache.close(); }
+});
