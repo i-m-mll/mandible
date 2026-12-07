@@ -176,9 +176,7 @@ export class ConversationStructureCache {
     this.cachePath = options.readonly ? options.cachePath! : options.cachePath
       ? conversationStructureCachePath("", options.cachePath)
       : defaultConversationStructureCachePath(mainDb);
-    if (this.cachePath !== ":memory:") {
-      fs.mkdirSync(path.dirname(this.cachePath), { recursive: true });
-    }
+    if (!options.readonly && this.cachePath !== ":memory:") fs.mkdirSync(path.dirname(this.cachePath), { recursive: true });
     this.cache = new SqliteDatabase(this.cachePath, options.readonly ? { readonly: true, fileMustExist: true } : undefined);
     if (options.readonly) {
       this.validateFormat();
@@ -387,13 +385,35 @@ export class ConversationStructureCache {
     sourceVersionId: string,
     options: { offset: number; limit: number; types?: readonly string[]; epochs?: ConversationSourceEpochs; prefix?: { blockCount: number; byteLength: number; verified?: boolean } },
   ): SparseConversationPage | null {
+    const page = this.selectRows(conversationId, sourceVersionId, options, { offset: options.offset });
+    return page && { rows: page.rows, total: page.total!, offset: options.offset, limit: options.limit };
+  }
+
+  /**
+   * The next `limit` rows after position `after` (exclusive), by keyset, so a
+   * scan over a type-filtered conversation stays linear. It reports no total.
+   */
+  readRowsAfter(
+    conversationId: string,
+    sourceVersionId: string,
+    options: { after: number; limit: number; types?: readonly string[]; epochs?: ConversationSourceEpochs; prefix?: { blockCount: number; byteLength: number; verified?: boolean } },
+  ): SparseConversationBlockRow[] | null {
+    return this.selectRows(conversationId, sourceVersionId, options, { after: options.after })?.rows ?? null;
+  }
+
+  private selectRows(
+    conversationId: string,
+    sourceVersionId: string,
+    options: { limit: number; types?: readonly string[]; epochs?: ConversationSourceEpochs; prefix?: { blockCount: number; byteLength: number; verified?: boolean } },
+    bound: { offset: number } | { after: number },
+  ): { rows: SparseConversationBlockRow[]; total: number | null } | null {
     const conversation = this.cachedConversation(conversationId, sourceVersionId, options.epochs);
     if (!conversation) return null;
     const typeCodes = options.types?.map(blockTypeCode);
     const conditions = ["cache_conversation_id = ?"];
     const params: unknown[] = [conversation.cache_id];
     if (options.prefix) {
-      conditions.push("position >= 0 AND position < ?", "record_offset >= 0 AND record_length >= 0 AND record_offset + record_length <= ?",
+      conditions.push("position < ?", "record_offset >= 0 AND record_length >= 0 AND record_offset + record_length <= ?",
         "(parent_position IS NULL OR (parent_position >= 0 AND parent_position < ?))");
       params.push(options.prefix.blockCount, options.prefix.byteLength, options.prefix.blockCount);
       if (!options.prefix.verified) {
@@ -402,21 +422,25 @@ export class ConversationStructureCache {
         if (coverage.count !== options.prefix.blockCount || (coverage.count > 0 && (coverage.first !== 0 || coverage.last !== coverage.count - 1))) return null;
       }
     }
-    if (typeCodes && typeCodes.length > 0) {
+    const filtered = typeCodes !== undefined && typeCodes.length > 0;
+    if (filtered) {
       conditions.push(`type_code IN (${typeCodes.map(() => "?").join(",")})`);
       params.push(...typeCodes);
     }
     const where = conditions.join(" AND ");
-    const total = typeCodes && typeCodes.length > 0
+    const total = "after" in bound ? null : filtered
       ? (this.cache.prepare(`SELECT COUNT(*) AS count FROM cache_blocks WHERE ${where}`)
         .get(...params) as { count: number }).count
       : options.prefix?.blockCount ?? conversation.block_count;
-    const rows = this.cache.prepare(`
-      SELECT position, type_code, role_code, parent_position, record_offset,
-             record_length, record_ordinal, sub_block_ordinal, model, client_intent_id
-        FROM cache_blocks WHERE ${where}
-       ORDER BY position LIMIT ? OFFSET ?
-    `).all(...params, options.limit, options.offset) as CacheBlockRow[];
+    // A ready generation holds dense positions 0..n-1, so an unfiltered offset is a position and seeks the primary key,
+    // as does a keyset bound. The seek must be the only lower bound on position: SQLite picks one and would otherwise scan from 0.
+    const select = `SELECT position, type_code, role_code, parent_position, record_offset,
+             record_length, record_ordinal, sub_block_ordinal, model, client_intent_id FROM cache_blocks WHERE ${where}`;
+    const rows = ("after" in bound
+      ? this.cache.prepare(`${select} AND position > ? ORDER BY position LIMIT ?`).all(...params, bound.after, options.limit)
+      : filtered
+        ? this.cache.prepare(`${select} ORDER BY position LIMIT ? OFFSET ?`).all(...params, options.limit, bound.offset)
+        : this.cache.prepare(`${select} AND position >= ? ORDER BY position LIMIT ?`).all(...params, bound.offset, options.limit)) as CacheBlockRow[];
     const evidence=readProviderEvidence(this.cache,conversation.cache_id,rows.map(row=>row.position));
     return {
       rows: rows.map((row) => ({
@@ -439,8 +463,6 @@ export class ConversationStructureCache {
         redactionEpoch: conversation.redaction_epoch,
       })),
       total,
-      offset: options.offset,
-      limit: options.limit,
     };
   }
 
@@ -514,7 +536,7 @@ export class ConversationStructureCache {
       SELECT value FROM json_each(?)
       UNION SELECT b.parent_position FROM cache_blocks b JOIN requested r ON r.position=b.position WHERE b.cache_conversation_id=? AND ? AND b.parent_position IS NOT NULL
       UNION SELECT e.origin_position FROM cache_provider_evidence e JOIN requested r ON r.position=e.position WHERE e.cache_conversation_id=? AND ? AND e.origin_position IS NOT NULL
-    ) SELECT b.* FROM cache_blocks b JOIN requested r ON r.position=b.position WHERE b.cache_conversation_id=? ORDER BY b.position`).all(JSON.stringify([...new Set(positions)]),conversation.cache_id,includeParents?1:0,conversation.cache_id,includeParents?1:0,conversation.cache_id) as CacheBlockRow[];
+    ) SELECT b.* FROM requested r CROSS JOIN cache_blocks b ON b.cache_conversation_id=? AND b.position=r.position ORDER BY b.position`).all(JSON.stringify([...new Set(positions)]),conversation.cache_id,includeParents?1:0,conversation.cache_id,includeParents?1:0,conversation.cache_id) as CacheBlockRow[];
     const evidence=readProviderEvidence(this.cache,conversation.cache_id,rows.map(row=>row.position));
     return rows.map(row => ({
       conversationId,

@@ -64,21 +64,18 @@ it("restores seeded databases before confirmations, including absent caches and 
   };
   create(ledgerSeed, "seeded ledger");
   create(path.join(seed, "structure.db"), "seeded structure");
-  create(path.join(seed, "search-cache.db"), "seeded search");
+  create(path.join(seed, "prose-index.v1.ab.db"), "seeded index");
   fs.mkdirSync(conversations);
-  for (const name of ["structure.db", "search-cache.db"]) create(path.join(conversations, name), "warmed cache");
-  fs.writeFileSync(path.join(conversations, "search-cache.db.writer-lock"), "previous daemon");
+  for (const name of ["structure.db", "prose-index.v1.ab.db"]) create(path.join(conversations, name), "warmed cache");
   fs.writeFileSync(`${ledger}-wal`, "previous daemon");
   restoreSweepSnapshot(ledgerSeed, ledger, seed, conversations);
   expect(read(ledger)).toEqual({ value: "seeded ledger" });
   expect(read(path.join(conversations, "structure.db"))).toEqual({ value: "seeded structure" });
-  expect(read(path.join(conversations, "search-cache.db"))).toEqual({ value: "seeded search" });
+  expect(read(path.join(conversations, "prose-index.v1.ab.db"))).toEqual({ value: "seeded index" });
   expect(fs.existsSync(`${ledger}-wal`)).toBe(false);
-  const lock = new SqliteDatabase(path.join(conversations, "search-cache.db.writer-lock"));
-  try { lock.exec("BEGIN EXCLUSIVE"); } finally { lock.close(); }
-  fs.rmSync(path.join(seed, "search-cache.db"));
+  fs.rmSync(path.join(seed, "prose-index.v1.ab.db"));
   restoreSweepSnapshot(ledgerSeed, ledger, seed, conversations);
-  expect(fs.existsSync(path.join(conversations, "search-cache.db"))).toBe(false);
+  expect(fs.existsSync(path.join(conversations, "prose-index.v1.ab.db"))).toBe(false);
 });
 
 

@@ -2,7 +2,9 @@ import * as crypto from "node:crypto";
 import { openLogicalSource } from "../conversations/logical-source.js";
 import * as readline from "node:readline";
 import { ConversationSourceChangedError } from "../conversations/source-observer.js";
-import type { ParserSourceSnapshot } from "./types.js";
+import type { ParseOptions, ParserSourceSnapshot } from "./types.js";
+
+const COOPERATE_INTERVAL_MS = 16;
 
 export interface JsonlFileRecords<T> {
   records: T[];
@@ -25,7 +27,7 @@ function parseJsonlLine<T>(line: string, records: T[]): void {
  * multiple ordered passes over them, but raw source bytes are released by the
  * stream as soon as each line is decoded.
  */
-export async function readJsonlFileRecords<T>(filePath: string): Promise<JsonlFileRecords<T>> {
+export async function readJsonlFileRecords<T>(filePath: string, options: ParseOptions = {}): Promise<JsonlFileRecords<T>> {
   const records: T[] = [];
   const handle = await openLogicalSource(filePath);
   try {
@@ -73,7 +75,14 @@ export async function readJsonlFileRecords<T>(filePath: string): Promise<JsonlFi
         }
       });
       const lines = readline.createInterface({ input, crlfDelay: Infinity });
-      for await (const line of lines) parseJsonlLine<T>(line, records);
+      let turn = performance.now();
+      for await (const line of lines) {
+        parseJsonlLine<T>(line, records);
+        if (options.cooperate && performance.now() - turn >= COOPERATE_INTERVAL_MS) {
+          await options.cooperate();
+          turn = performance.now();
+        }
+      }
     }
 
     const after = await handle.stat({ bigint: true });

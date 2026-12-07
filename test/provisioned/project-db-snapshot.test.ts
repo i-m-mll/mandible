@@ -22,7 +22,7 @@ let tempRoots: string[] = [];
 
 afterEach(() => {
   resetDb({ poison: false });
-  delete process.env.MANDIBLE_CONVERSATION_CACHE_DB;
+  delete process.env.MANDIBLE_CONVERSATION_CACHE_DIR;
   for (const root of tempRoots) fs.rmSync(root, { recursive: true, force: true });
   tempRoots = [];
 });
@@ -328,7 +328,7 @@ describe("project-db-snapshot", () => {
 
     const projected = new SqliteDatabase(output) as Db;
     setDb(projected);
-    process.env.MANDIBLE_CONVERSATION_CACHE_DB = path.join(fixture.root, "search-cache.db");
+    process.env.MANDIBLE_CONVERSATION_CACHE_DIR = fixture.root;
     expect(projected.prepare("SELECT title, source_hash, source_mtime, block_count FROM conversations WHERE id = ?")
       .get(fixture.conversationId)).toEqual({
       title: "Review and take over QA successor briefing task",

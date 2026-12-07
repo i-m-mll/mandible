@@ -48,6 +48,10 @@ export class SqliteError extends Error {
 export function isSqliteBusy(error: unknown): boolean {
   return error instanceof SqliteError && (error.primaryCode === 5 || error.primaryCode === 6);
 }
+/** The file is damaged or is not a database: SQLITE_CORRUPT or SQLITE_NOTADB. */
+export function isSqliteCorrupt(error: unknown): boolean {
+  return error instanceof SqliteError && (error.primaryCode === 11 || error.primaryCode === 26);
+}
 export function isSqliteConstraint(error: unknown): boolean {
   return error instanceof SqliteError && error.primaryCode === 19;
 }

@@ -1,7 +1,6 @@
 import { hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { createCoalescedRefresh, RefreshDeadlineError } from '../lib/coalesced-refresh';
 import { conversationKeys, normalizeSidebarFilters, type ConversationSidebarFilters } from './conversationKeys';
-import { FullTextSearchError } from './fullTextSearch';
 
 const replayPending = new WeakSet<Query>();
 
@@ -54,7 +53,6 @@ export function startSidebarRefresh(
   };
   const due = (query: Query): boolean => (
     inScope(query) && query.state.isInvalidated && query.state.fetchStatus !== 'fetching'
-      && !(query.state.error instanceof FullTextSearchError)
   );
   const refresh = createCoalescedRefresh((signal) => {
     const targets = cache.findAll({ queryKey: conversationKeys.sidebars() }).filter(due);
@@ -74,12 +72,10 @@ export function startSidebarRefresh(
         }));
       }
     }, { once: true });
-    const result = client.refetchQueries(
+    return client.refetchQueries(
       { queryKey: conversationKeys.sidebars(), type: 'all', predicate: (query) => targets.includes(query) },
       { cancelRefetch: false },
     );
-    // A paced search job is healthy work, not a stalled single HTTP refresh.
-    return filters.full_text ? undefined : result;
   });
   const unsubscribe = cache.subscribe((event) => {
     if (event.type === 'updated' && event.action.type === 'invalidate' && inScope(event.query)) refresh.request();

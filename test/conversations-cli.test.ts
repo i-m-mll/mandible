@@ -83,7 +83,19 @@ describe("conversations CLI", () => {
     expect(http.requests.some((request) => request.url.includes("session_id="))).toBe(false);
   });
 
-  it("waits for a shared search snapshot and releases its observer over file RPC", async () => {
+  it('answers a default search in one request and says how many conversations are not indexed', async () => {
+    const indexed = { total: 1, limit: 20, coverage: { eligible: 5, indexed: 3, unindexed: 2 },
+      results: [{ conversation: { id: 'c1', source: 'codex', started_at: '2026-11-01T00:00:00Z', title: 'Kept' }, block: { role: 'assistant' }, snippet: 'the needle' }] };
+    const { env, responder } = spool(() => ({ status: 200, body: indexed }));
+    const result = await runCli(['conversations', 'search', 'needle'], { env });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('assistant: the needle');
+    expect(result.stdout).not.toContain('not indexed');
+    expect(result.stderr).toContain('2 of 5 conversations are not indexed yet');
+    expect(responder.requests.map(request => String(request.path))).toEqual([expect.not.stringContaining('exact=true')]);
+  });
+
+  it("waits for an exact scan and releases its observer over file RPC", async () => {
     const { env, responder } = spool((request) => {
       const url = new URL(String(request.path), 'http://fixture');
       if (url.pathname !== '/api/conversations/search') return { status: 404, body: {} };
@@ -98,7 +110,7 @@ describe("conversations CLI", () => {
         results: [{ conversation, block, snippet: 'RPC' }], total: 1, limit: 20,
       } };
     });
-    const result = await runCli(['conversations', 'search', 'RPC', '--json'], { env });
+    const result = await runCli(['conversations', 'search', 'RPC', '--exact', '--json'], { env });
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ state: 'complete', total: 1 });
     const paths = responder.requests.map(request => String(request.path));
@@ -107,11 +119,11 @@ describe("conversations CLI", () => {
     expect(paths[2]).toContain('cancel=true');
   });
 
-  it('reports a search that did not finish as a failed command that says why', async () => {
+  it('reports an exact scan that did not finish as a failed command that says why', async () => {
     const terminal = { state: 'incomplete', search_id: 'search-1', reason: 'metadata_limit',
       coverage: { eligible: 2, prepared: 1, scanned: 1, matched: 0, failed: 0, unread: {}, complete: false } };
     const { env, responder } = spool(() => ({ status: 409, body: terminal }));
-    const result = await runCli(['conversations', 'search', 'RPC', '--json'], { env });
+    const result = await runCli(['conversations', 'search', 'RPC', '--exact', '--json'], { env });
     expect(result.status).toBe(1);
     expect(JSON.parse(result.stdout)).toEqual(terminal);
     expect(result.stderr).toContain('Search incomplete (metadata_limit)');
@@ -125,7 +137,7 @@ describe("conversations CLI", () => {
       coverage: { eligible: 3, prepared: 3, scanned: 1, matched: 1, failed: 2, complete: false,
         unread: { source_unavailable: { count: 2, examples: ['gone-1', 'gone-2'] } } } };
     const { env } = spool(() => ({ status: 200, body: partial }));
-    const result = await runCli(['conversations', 'search', 'needle'], { env });
+    const result = await runCli(['conversations', 'search', 'needle', '--exact'], { env });
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain('the needle');
     expect(result.stderr).toContain('Searched 1 of 3 conversations');
@@ -138,10 +150,35 @@ describe("conversations CLI", () => {
       coverage: { eligible: 3, prepared: 3, scanned: 1, matched: 1, failed: 1, stopped: 'match_limit', complete: false,
         unread: { source_unavailable: { count: 1, examples: ['gone-1'] } } } };
     const { env } = spool(() => ({ status: 200, body: stopped }));
-    const result = await runCli(['conversations', 'search', 'needle', '--limit', '1'], { env });
+    const result = await runCli(['conversations', 'search', 'needle', '--exact', '--limit', '1'], { env });
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain('the needle');
     expect(result.stderr).not.toContain('Searched');
+  });
+
+  it('reports exact-scan progress, resubmits once after a worker restart, and says the deadline stopped it', async () => {
+    let submissions = 0;
+    const { env, responder } = spool((request) => {
+      const url = new URL(String(request.path), 'http://fixture');
+      if (url.searchParams.has('cancel')) return { status: 200, body: {} };
+      if (url.searchParams.has('search_id')) return { status: 409, body: {
+        state: 'expired', search_id: 'search-1', reason: 'worker_restarted',
+        coverage: { eligible: 3, prepared: 3, scanned: 1, matched: 0, failed: 0, unread: {}, complete: false } } };
+      if (++submissions === 1) return { status: 202, body: {
+        state: 'pending', search_id: 'search-1', observer_token: 'observer-1', phase: 'scanning',
+        progress: { eligible: 3, prepared: 3, scanned: 1, matched: 0 }, retry_after_ms: 250 } };
+      return { status: 200, body: { state: 'complete', search_id: 'search-2', snapshot_id: 'search-2', total: 1, limit: 20,
+        results: [{ conversation: { id: 'c1', source: 'codex', started_at: '2026-11-01T00:00:00Z', title: 'Kept' }, block: { role: 'assistant' }, snippet: 'the needle' }],
+        coverage: { eligible: 3, prepared: 3, scanned: 2, matched: 1, failed: 0, unread: {}, stopped: 'deadline', complete: false } } };
+    });
+    const result = await runCli(['conversations', 'search', 'needle', '--exact'], { env });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('the needle');
+    expect(result.stderr).toContain('1 of 3 conversations read');
+    expect(result.stderr).toContain('worker_restarted');
+    expect(result.stderr).toContain('searched 2 of 3 conversations');
+    expect(submissions).toBe(2);
+    expect(responder.requests.every(request => String(request.path).includes('exact=true'))).toBe(true);
   });
 
   it("lists through the daemon with provider, tag, and limit filters", async () => {

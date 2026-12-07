@@ -116,7 +116,7 @@ import {
 import type { RequestPublicationBlocker, CandidateAcceptanceProjection, ProtectedBaseAudit } from "./contracts.js";
 import { ACCEPTANCE_EXPECTED_TOTAL_MS } from "../scripts/acceptance-progress.mjs";
 import { REQUEST_HOOK_ENV_ALLOWLIST, RequestHookManager, requestHookPath, formatHookExecutionResult, MANDIBLE_REBUILD_HOOK_ID, type RuntimeCleanupDebt, type RuntimeHandoffReconcileScope, type RuntimeVerificationResult } from "./request-hooks.js";
-import { getMandibleHome, getUserHome } from "./platform-paths.js";
+import { getMandibleCacheDir, getMandibleHome, getUserHome } from "./platform-paths.js";
 import {
   describeRecomputeRefusal,
   type RecomputeRefusal,
@@ -1523,7 +1523,7 @@ export class RequestQueue {
   /** Daemon incidents this queue raised and resolves once their condition clears. */
   private generatedStorageMaintenance(): GeneratedStorageMaintenance {
     const incident = new GeneratedStorageIncident(this.db, requestLog);
-    const cache = join(getUserHome(), '.cache', 'mandible');
+    const cache = getMandibleCacheDir();
     const previews = join(cache, 'previews');
     const binding = { home: getMandibleHome(), db: this.db.name };
     const refusal = previewLedgerRefusal({ base: previews, home: binding.home, ledger: binding.db });

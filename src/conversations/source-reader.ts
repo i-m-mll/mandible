@@ -59,6 +59,8 @@ export interface SourceScanOptions {
   expectedBlockCount?: number;
   expectedModel?: string | null;
   onVerification?: (milliseconds: number) => void;
+  /** Visit only blocks of these types; their records are the only ones parsed. */
+  types?: readonly string[];
 }
 
 export interface SourceScanProgress {
@@ -260,6 +262,29 @@ export class ConversationSourceReader {
     return result.status === 'source' ? {...result, value: {...result.value, total: page.total, offset, limit}} : result;
   }
 
+  /** The type-filtered blocks after position `after`, read by keyset so a full typed scan stays linear. */
+  private async readTypedAfterInSession(
+    conversationId: string,
+    options: { after: number; limit: number; types: readonly string[]; maxBatchBytes?: number },
+    session: ReadSession,
+  ): Promise<SourceReadResult<{ blocks: SourceBackedConversationBlock[]; exhausted: boolean }>> {
+    const admission = this.admitSparseNavigation(conversationId, session);
+    if (admission.status !== 'admitted') return admission;
+    const {pinned} = admission;
+    const rows = session.navigationCache.readRowsAfter(conversationId, pinned.id, {after: options.after, limit: options.limit, types: options.types,
+      epochs: pinned, prefix: {blockCount: admission.count, byteLength: pinned.byteLength, verified: true}});
+    if (!rows || rows.some(row => !this.withinAdmittedPrefix(row, session))) {
+      return {status: 'unsupported', reason: 'admitted source prefix navigation is incomplete'};
+    }
+    const bounded = boundedRecordRows(rows, row => ({offset: row.recordOffset, length: row.recordLength}), options.maxBatchBytes);
+    const result = await this.readSparseRows(conversationId, bounded, 0, options.types, session, undefined, options.maxBatchBytes);
+    if (result.status !== 'source') return result;
+    if (result.value.blocks.length !== bounded.length) {
+      return {status: 'unsupported', reason: 'conversation structural navigation is incomplete'};
+    }
+    return {...result, value: {blocks: result.value.blocks, exhausted: bounded.length === rows.length && rows.length < options.limit}};
+  }
+
   async readRange(conversationId: string, start: number, end: number, options: SourceScanOptions = {}): Promise<SourceReadResult<SourceBackedConversationBlock[]>> {
     return this.withSession(conversationId, async session => {
       const blocks: SourceBackedConversationBlock[] = [];
@@ -316,6 +341,28 @@ export class ConversationSourceReader {
         return { status: "unsupported", reason: "historical scan requires its admitted block count and normalization model" };
       }
       const declaredCount = session.blockCount;
+      if (options.types?.length) {
+        let after = -1;
+        let count = 0;
+        let status: "source" | null = null;
+        let sourceVersionId = "";
+        for (;;) {
+          this.checkSession(session);
+          const page = await this.readTypedAfterInSession(conversationId,
+            { after, limit: pageSize, types: options.types, maxBatchBytes: options.maxBatchBytes ?? 512 * 1024 }, session);
+          if (page.status !== "source") return page;
+          status = page.status;
+          sourceVersionId = page.sourceVersionId;
+          for (const block of page.value.blocks) {
+            if (session.signal?.aborted) throw new SourceObservationError("conversation source read cancelled", "cancelled");
+            count += 1;
+            after = block.position;
+            if (await visitor(block) === "stop") return { status, sourceVersionId, value: { count, readBlocks: count, complete: false } };
+          }
+          if (page.value.exhausted) return { status, sourceVersionId, value: { count, readBlocks: count, complete: true } };
+          await new Promise<void>(resolve => setImmediate(resolve));
+        }
+      }
       for (;;) {
         this.checkSession(session);
         const page = await this.readPageInSession(conversationId, { offset, limit: pageSize, maxBatchBytes: options.maxBatchBytes ?? 512 * 1024 }, session);

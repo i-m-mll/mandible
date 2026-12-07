@@ -1,14 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readSnapshot } from "../ledger-reads/snapshot.js";
-import { DEFAULT_CONVERSATION_SIDEBAR_SORT } from "./sidebar-order.js";
 import { ConversationSourceReader } from "./source-reader.js";
 import type { SourceReadFailureKind } from "./source-types.js";
 import type { Db } from "../db.js";
-import { getConversationSearchCache, SourceBackedConversationSearchSourceAdapter, type ConversationSearchMatch } from "./search-cache.js";
+import { getConversationExactScanner, SourceBackedConversationSearchSourceAdapter, type ConversationSearchMatch } from "./exact-scan.js";
 import { readConversationSourceReadiness } from "./source-readiness.js";
-import { FULL_TEXT_SEARCH_OBSERVER_LEASE_MS, FULL_TEXT_SEARCH_RETRY_MS, unsettledCoverage, type FullTextSearchCoverage, type FullTextSearchPending, type FullTextSearchReason, type FullTextSearchResponse, type FullTextSearchTerminal, type FullTextSearchUnreadReason } from "./full-text-search-contract.js";
+import { EXACT_SEARCH_DEADLINE_MS, FULL_TEXT_SEARCH_OBSERVER_LEASE_MS, FULL_TEXT_SEARCH_RETRY_MS, unsettledCoverage, type FullTextSearchCoverage, type FullTextSearchPending, type FullTextSearchReason, type FullTextSearchResponse, type FullTextSearchTerminal, type FullTextSearchUnreadReason } from "./full-text-search-contract.js";
 export type SearchQuery = Record<string, string | undefined>;
-export type SearchRoute = "conversation_list" | "conversation_sidebar" | "conversation_search";
+export type SearchRoute = "conversation_search";
 export class SearchSnapshotProjectionError extends Error {
   constructor(readonly reason: "query_mismatch") { super(reason); }
 }
@@ -40,37 +39,35 @@ export interface SearchJobRuntime {
 }
 const runtimes = new WeakMap<Db, SearchJobRuntime>();
 export function configureSearchJobRuntime(db: Db, runtime: SearchJobRuntime): void { runtimes.set(db, runtime); }
-export function isFullTextSearch(route: string, query: SearchQuery): route is SearchRoute {
-  return route === "conversation_search"
-    ? query.title !== "true" && query.title !== "1" && Boolean((query.q || query.query || "").trim())
-    : (route === "conversation_sidebar" || route === "conversation_list")
-      && (query.full_text === "true" || query.full_text === "1") && Boolean(query.search?.trim());
+/** Only `exact=true` conversation searches scan transcripts as jobs; every other search answers from the prose index. */
+export function isExactSearchJob(route: string, query: SearchQuery): route is SearchRoute {
+  return route === "conversation_search" && (query.exact === "true" || query.exact === "1")
+    && query.title !== "true" && query.title !== "1" && Boolean((query.q || query.query || "").trim());
 }
 const PAGE_FIELDS = new Set(["search_id", "observer_token", "cancel", "limit", "page", "offset", "cursor", "group_key", "group_sorts", "snapshot_id"]);
 /** The matches a `conversation_search` page needs; the job scans no further than this. */
 export function conversationSearchMatchLimit(query: SearchQuery): number {
   return Math.min(100, Math.max(1, parseInt(query.limit || "20", 10) || 20)) + Math.max(0, parseInt(query.offset || "0", 10) || 0);
 }
+/** An exact search is bounded by a deadline counted from admission; `deadline_ms` overrides its length. */
+export function searchDeadlineMs(query: SearchQuery): number {
+  const requested = parseInt(query.deadline_ms || "", 10);
+  return requested > 0 ? Math.min(requested, 10 * 60_000) : EXACT_SEARCH_DEADLINE_MS;
+}
 export function fullTextQueryKey(route: string, query: SearchQuery): string {
   const normalizedQuery: SearchQuery = { ...query };
-  const booleanFields = new Set(["full_text", "starred", "exclude_subagents", "group", "title"]);
+  const booleanFields = new Set(["title", "exact"]);
   for (const field of booleanFields)
     if (normalizedQuery[field] !== undefined)
       normalizedQuery[field] = normalizedQuery[field] === "true" || normalizedQuery[field] === "1" ? "true" : "false";
-  if (route === "conversation_search") {
-    normalizedQuery.q = (query.q || query.query || "").trim().toLowerCase();
-    normalizedQuery.source = query.source || query.provider;
-    normalizedQuery.stop_after = String(conversationSearchMatchLimit(query));
-    delete normalizedQuery.query;
-    delete normalizedQuery.provider;
-    delete normalizedQuery.title;
-  }
-  if (route === "conversation_sidebar") {
-    normalizedQuery.lifecycle = query.lifecycle || "active";
-    normalizedQuery.sort = query.sort || DEFAULT_CONVERSATION_SIDEBAR_SORT;
-  }
+  normalizedQuery.q = (query.q || query.query || "").trim().toLowerCase();
+  normalizedQuery.source = query.source || query.provider;
+  normalizedQuery.stop_after = String(conversationSearchMatchLimit(query));
+  delete normalizedQuery.query;
+  delete normalizedQuery.provider;
+  delete normalizedQuery.title;
   const normalized = Object.entries(normalizedQuery).filter(([key, value]) => !PAGE_FIELDS.has(key) && value !== undefined && value !== "")
-    .map(([key, value]) => [key, ["search", "q"].includes(key) ? value!.trim().toLowerCase() : value])
+    .map(([key, value]) => [key, key === "q" ? value!.trim().toLowerCase() : value])
     .sort(([left], [right]) => left!.localeCompare(right!));
   return createHash("sha256").update(JSON.stringify([route, normalized])).digest("base64url");
 }
@@ -107,6 +104,9 @@ interface Job {
   coverage: FullTextSearchCoverage;
   observers: Map<string, number>;
   controller: AbortController;
+  /** Aborted when the deadline passes; the job then settles with what it has read. */
+  deadline: AbortController;
+  deadlineTimer?: ReturnType<typeof setTimeout>;
   plan?: SearchPlan;
   pins: Pin[];
   matches: SearchMatchFact[];
@@ -129,26 +129,7 @@ const MAX_METADATA = 32 * 1024 * 1024;
 const SCAN_WINDOW = 256;
 const yieldTurn = () => new Promise<void>(resolve => setImmediate(resolve));
 function renderedConversationIds(value: unknown): Set<string> {
-  const body = value as {
-    conversations?: Array<{
-      id: string;
-    }>;
-    results?: Array<{
-      conversation: {
-        id: string;
-      };
-    }>;
-    groups?: Array<{
-      conversations: Array<{
-        id: string;
-      }>;
-    }>;
-  };
-  return new Set([
-    ...body.conversations?.map(row => row.id) || [],
-    ...body.results?.map(row => row.conversation.id) || [],
-    ...body.groups?.flatMap(group => group.conversations.map(row => row.id)) || [],
-  ]);
+  return new Set((value as { results: Array<{ conversation: { id: string } }> }).results.map(row => row.conversation.id));
 }
 /** One active corpus, bounded queue and disposable immutable match snapshots. */
 export class FullTextSearchJobs {
@@ -173,6 +154,7 @@ export class FullTextSearchJobs {
   private fail(job: Job, reason: FullTextSearchReason, state?: FullTextSearchTerminal["state"], detail?: string): void {
     if (job.terminal)
       return;
+    clearTimeout(job.deadlineTimer);
     job.terminal = terminal(job.id, reason, job.coverage, state, detail);
     job.matches = [];
     job.plan = undefined;
@@ -220,7 +202,7 @@ export class FullTextSearchJobs {
       if (queued >= 9)
         return this.response(terminal(id, "admission_full", unsettledCoverage()));
       const observer = query.observer_token || randomUUID();
-      job = { id, key, pending: pendingSearch(id, observer), coverage: unsettledCoverage(), observers: new Map(), controller: new AbortController(), pins: [], matches: [], redaction: "", complete: false, accessed: Date.now(), bytes: 0, prepare, metrics: { preparation_ms: 0, scan_ms: 0, projection_ms: 0, paging_ms: 0, source_verification_ms: 0,snapshot_pin_bytes:0 } };
+      job = { id, key, pending: pendingSearch(id, observer), coverage: unsettledCoverage(), observers: new Map(), controller: new AbortController(), deadline: new AbortController(), pins: [], matches: [], redaction: "", complete: false, accessed: Date.now(), bytes: 0, prepare, metrics: { preparation_ms: 0, scan_ms: 0, projection_ms: 0, paging_ms: 0, source_verification_ms: 0,snapshot_pin_bytes:0 } };
       if (this.jobs.size >= 128)
         for (const [oldId, item] of this.jobs)
           if (item.terminal) {
@@ -229,6 +211,8 @@ export class FullTextSearchJobs {
               break;
           }
       this.jobs.set(id, job);
+      const admitted = job;
+      admitted.deadlineTimer = setTimeout(() => this.expire(admitted), searchDeadlineMs(query));
       setImmediate(() => { void this.pump(); });
     }
     if (job.key !== key)
@@ -320,6 +304,38 @@ export class FullTextSearchJobs {
     job.coverage.matched = job.matches.length;
     job.coverage.complete = false;
   }
+  /** A running job notices the aborted deadline itself; a job still queued settles here having read nothing. */
+  private expire(job: Job): void {
+    if (job.complete || job.terminal)
+      return;
+    job.deadline.abort();
+    if (job.pending.phase !== "queued")
+      return;
+    try {
+      job.plan = job.prepare();
+    }
+    catch (error) {
+      this.fail(job, "internal_error", "incomplete", error instanceof Error ? error.message : String(error));
+      return;
+    }
+    job.prepare = () => { throw new Error("search plan already pinned"); };
+    job.bytes = job.plan.metadataBytes;
+    job.redaction = new SourceBackedConversationSearchSourceAdapter(this.db).redactionEpoch();
+    job.coverage.eligible = job.pending.progress.eligible = job.plan.ids.length;
+    this.settle(job, true);
+  }
+  /** `cut` says the deadline skipped work that the coverage counts cannot show, such as readiness repairs. */
+  private settle(job: Job, cut = false): void {
+    clearTimeout(job.deadlineTimer);
+    const unread = job.coverage.eligible - job.coverage.scanned - job.coverage.failed;
+    if ((unread > 0 || cut) && job.deadline.signal.aborted)
+      job.coverage.stopped = "deadline";
+    else if (unread > 0 && job.plan?.stopAfterMatches !== undefined && job.matches.length >= job.plan.stopAfterMatches)
+      job.coverage.stopped = "match_limit";
+    job.coverage.complete = job.coverage.failed === 0 && !job.coverage.stopped;
+    job.complete = true;
+    this.publish(job);
+  }
   private async pump(): Promise<void> {
     if (this.active)
       return;
@@ -358,17 +374,27 @@ export class FullTextSearchJobs {
       return;
     }
     job.coverage.eligible = job.pending.progress.eligible = plan.ids.length;
+    let preparationCut = false;
     for (const id of plan.ids) {
       if (job.terminal)
         return;
+      if (job.deadline.signal.aborted) {
+        preparationCut = true;
+        break;
+      }
       if (readConversationSourceReadiness(this.db, id).status === "repair_needed") {
         let stop!: () => void;
-        const abort = new Promise<void>(resolve => { stop = resolve; job.controller.signal.addEventListener("abort", stop, { once: true }); });
+        const abort = new Promise<void>(resolve => {
+          stop = resolve;
+          job.controller.signal.addEventListener("abort", stop, { once: true });
+          job.deadline.signal.addEventListener("abort", stop, { once: true });
+        });
         try {
           await Promise.race([this.runtime.repair(id), abort]);
         }
         finally {
           job.controller.signal.removeEventListener("abort", stop);
+          job.deadline.signal.removeEventListener("abort", stop);
         }
         if (job.terminal)
           return;
@@ -416,16 +442,17 @@ export class FullTextSearchJobs {
     const scanningStarted = performance.now();
     job.pending.phase = "scanning";
     this.publish(job);
-    const cache = getConversationSearchCache(this.db);
+    const scanner = getConversationExactScanner(this.db);
     const pinned = job.pins;
     const stopAfter = plan.stopAfterMatches ?? Infinity;
-    for (let index = 0; index < pinned.length && job.matches.length < stopAfter; index += SCAN_WINDOW) {
+    const signal = AbortSignal.any([job.controller.signal, job.deadline.signal]);
+    for (let index = 0; index < pinned.length && job.matches.length < stopAfter && !job.deadline.signal.aborted; index += SCAN_WINDOW) {
       if (job.terminal)
         return;
       const window = pinned.slice(index, index + SCAN_WINDOW);
-      const result = await cache.search({
+      const result = await scanner.search({
         conversationIds: window.map(pin => pin.id), needle: plan.needle, blockType: plan.blockType,
-        limit: Math.min(window.length, stopAfter - job.matches.length), signal: job.controller.signal,
+        limit: Math.min(window.length, stopAfter - job.matches.length), signal,
         expectedSourceVersions: Object.fromEntries(window.map(pin => [pin.id, pin.version])),
         expectedBlockCounts: Object.fromEntries(window.map(pin => [pin.id, pin.blockCount])),
         expectedModels: Object.fromEntries(window.map(pin => [pin.id, pin.model])),
@@ -433,12 +460,14 @@ export class FullTextSearchJobs {
       if (job.terminal)
         return;
       job.metrics.source_verification_ms += result.metrics.source_verification_ms;
-      if (result.failures.some(failure => failure.status === "cancelled")) {
+      const cancelled = result.failures.filter(failure => failure.status === "cancelled");
+      if (cancelled.length > 0 && !job.deadline.signal.aborted) {
         this.fail(job, "cancelled");
         return;
       }
       for (const failure of result.failures)
-        recordUnread(job.coverage, failure.conversation_id, UNREAD_FOR_FAILURE[failure.status]);
+        if (failure.status !== "cancelled")
+          recordUnread(job.coverage, failure.conversation_id, UNREAD_FOR_FAILURE[failure.status]);
       job.coverage.scanned = job.pending.progress.scanned += result.metrics.examined_conversations - result.failures.length;
       const pins = new Map(window.map(pin => [pin.id, pin]));
       const facts = result.matches.map(({ snippet: _snippet, ...match }) => {
@@ -463,11 +492,7 @@ export class FullTextSearchJobs {
     job.bytes += pinBytes - job.metrics.snapshot_pin_bytes;
     job.metrics.snapshot_pin_bytes = pinBytes;
     job.metrics.scan_ms = performance.now() - scanningStarted;
-    if (job.matches.length >= stopAfter && job.coverage.scanned + job.coverage.failed < job.coverage.eligible)
-      job.coverage.stopped = "match_limit";
-    job.coverage.complete = job.coverage.failed === 0 && !job.coverage.stopped;
-    job.complete = true;
-    this.publish(job);
+    this.settle(job, preparationCut);
   }
 }
 const services = new WeakMap<Db, FullTextSearchJobs>();

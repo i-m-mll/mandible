@@ -5,7 +5,6 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { getConversationSearchCache } from "../src/conversations/search-cache.js";
 import { setDb, type Db } from "../src/db.js";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
 import { registerConversationRoutes } from "../src/routes/conversations.js";
@@ -80,15 +79,14 @@ function registerProject(key: string, label: string, root: string) {
 
 beforeEach(() => {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-conversation-sidebar-"));
-  process.env.MANDIBLE_CONVERSATION_CACHE_DB = path.join(tempDir, "search.db");
+  process.env.MANDIBLE_CONVERSATION_CACHE_DIR = tempDir;
   db = migratedMemoryDb();
   setDb(db);
 });
 
 afterEach(() => {
-  getConversationSearchCache(db).close();
   db.close();
-  delete process.env.MANDIBLE_CONVERSATION_CACHE_DB;
+  delete process.env.MANDIBLE_CONVERSATION_CACHE_DIR;
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 

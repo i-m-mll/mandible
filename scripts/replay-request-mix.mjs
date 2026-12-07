@@ -5,9 +5,9 @@
 // profiled. Docs: docs/daemon-stall-profiling.md.
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { getMandibleCacheDir } from '../src/platform-paths.ts';
 
 const USAGE = `Usage: bun scripts/replay-request-mix.mjs --socket <path> [options]
 
@@ -29,7 +29,7 @@ exit report says by how much.`;
 const { values: opts } = parseArgs({
   options: {
     socket: { type: "string" },
-    log: { type: "string", default: path.join(os.homedir(), ".cache", "mandible", "production-stderr.log") },
+    log: { type: "string", default: path.join(getMandibleCacheDir(), "production-stderr.log") },
     from: { type: "string" },
     to: { type: "string" },
     exclude: { type: "string", multiple: true, default: [] },

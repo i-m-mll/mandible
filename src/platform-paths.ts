@@ -2,6 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { mandibleCacheDir } from "../cli/mandible-paths.cjs";
+
 function userHome(): string {
   return process.env.HOME || os.homedir();
 }
@@ -34,10 +36,12 @@ function envPath(name: string): string | null {
  *   - `~/.mandible` (this function) holds state whose loss is data loss: the
  *     ledger database and its `-wal`/`-shm` sidecars, `backups/`, `config/`,
  *     and the artifact CAS at `artifacts/` (which already lived here).
- *   - `~/.cache/mandible` keeps its original contract — genuinely disposable
- *     state that Mandible can rebuild: the cowork CLI mirror, IAB previews,
- *     agent-rpc spools, Claude hook staging, logs, `daemon.pid`, and the
- *     restart-availability receipt. Nothing under it is authoritative.
+ *   - `~/.cache/mandible` (`getMandibleCacheDir`) keeps its original
+ *     contract — genuinely disposable state that Mandible can rebuild: the
+ *     production ledger's conversation structure cache and prose index under
+ *     `conversations/`, the cowork CLI mirror, IAB previews, agent-rpc spools,
+ *     Claude hook staging, logs, `daemon.pid`, and the restart-availability
+ *     receipt. Nothing under it is authoritative.
  *
  * Before this split the 7.5 GB live ledger sat under `~/.cache`, a directory
  * whose documented contract is "safe to delete". One helper now owns the
@@ -56,6 +60,14 @@ export function getMandibleHome(): string {
 
 export function getMandibleHomePath(...segments: string[]): string {
   return path.join(getMandibleHome(), ...segments);
+}
+
+/**
+ * The disposable-state root; see `getMandibleHome` for the split by lifetime.
+ * `cli/mandible-paths.cjs` builds it, so dependency-free scripts share it.
+ */
+export function getMandibleCacheDir(): string {
+  return mandibleCacheDir();
 }
 
 /**

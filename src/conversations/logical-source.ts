@@ -480,7 +480,8 @@ export interface LogicalSourceGeneration {
  * prove nothing about it, so they also answer true. Compressed sources are
  * decoded as a stream, because a corpus scan must not churn the seekable cache.
  */
-export async function logicalSourceMayContain(filename: string, lowercaseAsciiLiteral: string, version: LogicalSourceGeneration): Promise<boolean> {
+/** An aborted probe answers true: it has not ruled the source out. */
+export async function logicalSourceMayContain(filename: string, lowercaseAsciiLiteral: string, version: LogicalSourceGeneration, signal?: AbortSignal): Promise<boolean> {
   const { handle, physicalPath } = await openProvider(filename);
   try {
     const stat = await handle.stat({ bigint: true });
@@ -496,12 +497,13 @@ export async function logicalSourceMayContain(filename: string, lowercaseAsciiLi
       const decoded = provider.pipe(createZstdDecompress({ chunkSize: RAW_SCAN_CHUNK_BYTES }));
       provider.on("error", error => decoded.destroy(error));
       try {
-        for await (const chunk of decoded) if (found(chunk as Buffer)) return true;
+        for await (const chunk of decoded) if (signal?.aborted || found(chunk as Buffer)) return true;
         return false;
       } finally { decoded.destroy(); provider.destroy(); }
     }
     const chunk = Buffer.allocUnsafe(Math.max(1, Math.min(RAW_SCAN_CHUNK_BYTES, size)));
     for (;;) {
+      if (signal?.aborted) return true;
       const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
       if (bytesRead === 0) return false;
       if (found(chunk.subarray(0, bytesRead))) return true;
