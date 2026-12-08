@@ -210,15 +210,17 @@ function registerOverviewUserRoutes(server: RouteRegistrar, db: Db, wake: Overvi
     sendJson(res, 201, result.value);
   }, { operation: { id: "post:/api/sessions/:id/overview/submit", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "deny" });
 
-  for (const [action, act] of [["close", userCloseOverviewItem], ["reopen", userReopenOverviewItem]] as const) {
-    server.post(`/api/sessions/:id/overview/items/:ordinal/${action}`, (req, res) => {
-      const call = userCall(db, req);
-      if (!call.ok) { sendJson(res, ERROR_STATUS[call.error.code], call.error); return; }
-      const ordinal = ordinalParam(req);
-      if (ordinal === null) { sendJson(res, 400, { code: "invalid_request", error: "An item number is a positive integer." }); return; }
-      const result = act(db, call.value.session, ordinal, Date.now());
-      changed(call.value.session, result);
-      sendItem(res, result);
-    }, { operation: { id: `post:/api/sessions/:id/overview/items/:ordinal/${action}`, effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "deny" });
-  }
+  const userItemWrite = (act: typeof userCloseOverviewItem) => (req: RequestLike, res: ResponseLike) => {
+    const call = userCall(db, req);
+    if (!call.ok) { sendJson(res, ERROR_STATUS[call.error.code], call.error); return; }
+    const ordinal = ordinalParam(req);
+    if (ordinal === null) { sendJson(res, 400, { code: "invalid_request", error: "An item number is a positive integer." }); return; }
+    const result = act(db, call.value.session, ordinal, Date.now());
+    changed(call.value.session, result);
+    sendItem(res, result);
+  };
+  server.post("/api/sessions/:id/overview/items/:ordinal/close", userItemWrite(userCloseOverviewItem),
+    { operation: { id: "post:/api/sessions/:id/overview/items/:ordinal/close", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "deny" });
+  server.post("/api/sessions/:id/overview/items/:ordinal/reopen", userItemWrite(userReopenOverviewItem),
+    { operation: { id: "post:/api/sessions/:id/overview/items/:ordinal/reopen", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "deny" });
 }
