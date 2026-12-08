@@ -35,7 +35,7 @@ import { DOMAIN_EVENTS, OPERATOR_PROOF_WINDOW_MS, type RequestChangeReport, type
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { childOutput, observeChild } from "./child-observation.js";
-import { checkCheckoutReadiness, trackedEntries } from "../cli/checkout-readiness.mjs";
+import { checkCheckoutReadiness, blockingEntries } from "../cli/checkout-readiness.mjs";
 import { accessSync, constants as fsConstants, existsSync, realpathSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -2106,10 +2106,10 @@ export class RequestQueue {
       return { outcome: "atomic_needs_recovery", detail: "protected worktree is not on the target branch" };
     }
     const indexTree = (await git(["write-tree"]));
-    const trackedEntriesNow = async () => trackedEntries((await git(["status", "--porcelain=v2", "-z", "--untracked-files=no", "--ignore-submodules=none"])).split("\0"));
+    const blockingEntriesNow = async () => blockingEntries((await git(["status", "--porcelain=v2", "-z", "--untracked-files=no", "--ignore-submodules=none"])).split("\0"));
     if (advanced) {
       const currentTree = (await git(["rev-parse", "--verify", `${targetSha}^{tree}`]));
-      if (indexTree !== currentTree || (await trackedEntriesNow()).length) return { outcome: "atomic_needs_recovery", detail: "Later protected publication has not synchronized; earlier recovery will not change its checkout." };
+      if (indexTree !== currentTree || (await blockingEntriesNow()).length) return { outcome: "atomic_needs_recovery", detail: "Later protected publication has not synchronized; earlier recovery will not change its checkout." };
       return { outcome: "atomic_applied", mergeSha: prepared.merge_sha };
     }
     if (indexTree !== candidateTree) {
@@ -2117,21 +2117,22 @@ export class RequestQueue {
         return { outcome: "atomic_needs_recovery", detail: "protected index is neither the pinned base nor merge tree" };
       }
       try {
-        (await git(["diff", "--quiet"]));
         this.assertExecution(request.id, execution);
         this.assertPublicationAuthority(request, signature.credential_id);
-        (await git(["read-tree", "-m", "-u", (await baseTree(cwd, baseSha)), prepared.merge_sha]));
       } catch (error) {
-        return {
-          outcome: "atomic_needs_recovery",
-          detail: `collision-safe worktree synchronization is blocked: ${errorMessage(error) ?? String(error)}`,
-        };
+        return { outcome: "atomic_needs_recovery", detail: `collision-safe worktree synchronization is blocked: ${errorMessage(error) ?? String(error)}` };
+      }
+      const sync = (await observeChild("bash", [cliScript("checkout-sync.sh"), "apply", cwd, baseSha, prepared.merge_sha], {
+        cwd, encoding: "utf8", timeout: 60_000, env: checkoutGitEnv(),
+      }));
+      if (sync.status !== 0) {
+        return { outcome: "atomic_needs_recovery", detail: `collision-safe worktree synchronization is blocked: ${(sync.stdout || sync.stderr || String(sync.error)).trim()}` };
       }
       if ((await git(["write-tree"])) !== candidateTree) {
         return { outcome: "atomic_needs_recovery", detail: "protected worktree synchronization did not converge" };
       }
     }
-    if ((await trackedEntriesNow()).length) {
+    if ((await blockingEntriesNow()).length) {
       try { this.assertExecution(request.id, execution); this.assertPublicationAuthority(request, signature.credential_id); }
       catch { return { outcome: "atomic_needs_recovery", detail: "Submodule synchronization lost its publication authority." }; }
       const sync = (await observeChild("bash", [cliScript("submodule-sync.sh"), "update", cwd, baseSha, prepared.merge_sha, request.head_branch], {
@@ -2140,10 +2141,16 @@ export class RequestQueue {
       if (sync.status !== 0) {
         return { outcome: "atomic_needs_recovery", detail: `protected checkout submodules did not follow the merge: ${(sync.stdout || sync.stderr || String(sync.error)).trim()}` };
       }
-      const remaining = (await trackedEntriesNow());
+      const remaining = (await blockingEntriesNow());
       if (remaining.length) {
         return { outcome: "atomic_needs_recovery", detail: `protected checkout differs from the merge tree: ${remaining.join("; ")}` };
       }
+    }
+    const synced = (await observeChild("bash", [cliScript("checkout-sync.sh"), "verify", cwd, baseSha, prepared.merge_sha], {
+      cwd, encoding: "utf8", timeout: 60_000, env: checkoutGitEnv(),
+    }));
+    if (synced.status !== 0) {
+      return { outcome: "atomic_needs_recovery", detail: (synced.stdout || synced.stderr || String(synced.error)).trim() };
     }
     try { this.assertExecution(request.id, execution); this.assertPublicationAuthority(request, signature.credential_id); if (!isUnbornBase(baseSha)) (await git(["update-ref", "ORIG_HEAD", baseSha])); }
     catch { return { outcome: "atomic_needs_recovery", detail: "Native post-hook original-head input could not be restored." }; }
@@ -2451,7 +2458,6 @@ export class RequestQueue {
         // Issue 8ae6b5f — new requests carry no spec; the column holds history.
         spec_content: null,
         narrative: payload.narrative ?? null,
-        protected_root_dirty_action: payload.protected_root_dirty_action ?? null,
         repo: payload.repo,
         base_branch: payload.base_branch,
         head_branch: payload.head_branch,

@@ -33,7 +33,7 @@ afterEach(async () => harness.close());
 function deliver(env?: Record<string, string>) {
   return harness.mandible(["request", "deliver", BRANCH, "--title", TITLE,
     "--message", `${TITLE}\n\nWhy:\nThe store's branch is protected, so these commits arrive by this merge.`,
-    "--verification", "The tool generated the commits.", "--dirty-policy", "allow-untracked"], { cwd: harness.r.repo, env }).done;
+    "--verification", "The tool generated the commits."], { cwd: harness.r.repo, env }).done;
 }
 
 /** The daemon finishes a completed request's ledger work after the CLI has its result. */

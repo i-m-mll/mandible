@@ -42,7 +42,7 @@ describe("command approval Description authoring", () => {
     const base=["request","config-change","--command","echo private","--cwd",cwd,"--repo","mandible",
       "--title","Private","--issue","2ca1df1"];
     for (const flags of [[],["--message"," \n "],["--message","Explain action","--verification","ok"],
-      ["--message","Explain action","--handoff","next"],["--message","Explain action","--dirty-policy","stash"]]) {
+      ["--message","Explain action","--handoff","next"]]) {
       const result=await runCli([...base,...flags],{cwd,env:stub.env});
       expect(result.status,result.stderr).not.toBe(0);
     }

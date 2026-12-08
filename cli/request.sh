@@ -75,9 +75,6 @@
 #                           active proposal to this Briefing group's Base
 #   --command <command>     Exact shell command for a request of a kind other than merge; reviewed before execution
 #   --handoff <text>        Post-merge handoff note for next session
-#   --dirty-policy <policy> Protected-root dirty policy: block, allow-untracked, stash, branch-off
-#   --dirty-branch-prefix <prefix>
-#                           Branch prefix for --dirty-policy branch-off (default from mandible.toml or shelve/protected-root)
 #   --json                  Print the submission response as JSON
 #   --force / -f             Skip CWD validation checks
 #
@@ -140,7 +137,6 @@ command_set=0
 base_branch=""
 head_branch=""
 target_repo_root=""
-protected_root_dirty_action_json="null"
 execution_mode="daemon"
 commit_message=""
 change_message_text=""
@@ -165,8 +161,6 @@ cwd_override=""
 target_override=""
 json=0
 force=false
-dirty_policy=""
-dirty_branch_prefix=""
 space_publication_id=""
 promote_briefing_group=""
 promote_briefing_expected_base=""
@@ -176,7 +170,7 @@ tags_json='[]'
 
 request_type="${1:?request kind}"
 shift
-binding=$(mandible_bind_main_arguments "@request $request_type" '{"tags_json":{"option":"tag","array":true,"json":true},"space_publication_id":{"option":"space-publication"},"title":{"option":"title"},"command":{"option":"command"},"command_set":{"option":"command","constant":"1"},"change_message_text":{"option":"message"},"change_message_set":[{"option":"message","constant":"1"},{"option":"message-file","constant":"1"}],"change_message_file":{"option":"message-file"},"verification_text":{"option":"verification"},"caveats_text":{"option":"caveats"},"narrative_file":{"option":"narrative"},"narrative_set":{"option":"narrative","constant":"1"},"diff_summary":{"option":"diff-summary"},"post_merge_handoff":{"option":"handoff"},"dirty_policy":{"option":"dirty-policy"},"dirty_branch_prefix":{"option":"dirty-branch-prefix"},"DEPENDS_ON_IDS":{"option":"depends-on","array":true},"supersedes_request_id":{"option":"supersedes"},"expected_revision":{"option":"expected-revision"},"expected_custody_generation":{"option":"expected-custody-generation"},"SUPERSEDED_ACTION_DISPOSITIONS":{"option":"drop-superseded-action","array":true},"ISSUE_REFERENCES":{"option":["issue","ref-issue","references-issue"],"array":true},"ISSUE_CLOSURES":{"option":["closes-issue","close-issue"],"array":true},"KEEPS_OPEN":{"option":"keeps-open","array":true},"promote_briefing_group":{"option":"promote-briefing","valueIndex":0},"promote_briefing_expected_base":{"option":"promote-briefing","valueIndex":1},"promote_briefing_proposal":{"option":"promote-briefing","valueIndex":2},"repo":{"option":"repo"},"cwd_override":{"option":"cwd"},"target_override":{"option":"target"},"json":{"option":"json","constant":"1"},"approval_required":{"option":"approval","constant":"1"},"force":{"option":["force","f"],"constant":"true"},"branch":{"position":0}}' "$@") || exit $?
+binding=$(mandible_bind_main_arguments "@request $request_type" '{"tags_json":{"option":"tag","array":true,"json":true},"space_publication_id":{"option":"space-publication"},"title":{"option":"title"},"command":{"option":"command"},"command_set":{"option":"command","constant":"1"},"change_message_text":{"option":"message"},"change_message_set":[{"option":"message","constant":"1"},{"option":"message-file","constant":"1"}],"change_message_file":{"option":"message-file"},"verification_text":{"option":"verification"},"caveats_text":{"option":"caveats"},"narrative_file":{"option":"narrative"},"narrative_set":{"option":"narrative","constant":"1"},"diff_summary":{"option":"diff-summary"},"post_merge_handoff":{"option":"handoff"},"DEPENDS_ON_IDS":{"option":"depends-on","array":true},"supersedes_request_id":{"option":"supersedes"},"expected_revision":{"option":"expected-revision"},"expected_custody_generation":{"option":"expected-custody-generation"},"SUPERSEDED_ACTION_DISPOSITIONS":{"option":"drop-superseded-action","array":true},"ISSUE_REFERENCES":{"option":["issue","ref-issue","references-issue"],"array":true},"ISSUE_CLOSURES":{"option":["closes-issue","close-issue"],"array":true},"KEEPS_OPEN":{"option":"keeps-open","array":true},"promote_briefing_group":{"option":"promote-briefing","valueIndex":0},"promote_briefing_expected_base":{"option":"promote-briefing","valueIndex":1},"promote_briefing_proposal":{"option":"promote-briefing","valueIndex":2},"repo":{"option":"repo"},"cwd_override":{"option":"cwd"},"target_override":{"option":"target"},"json":{"option":"json","constant":"1"},"approval_required":{"option":"approval","constant":"1"},"force":{"option":["force","f"],"constant":"true"},"branch":{"position":0}}' "$@") || exit $?
 eval "$binding"
 # The daemon resolves a relative path against its own working directory.
 [[ -z "$cwd_override" ]] || cwd_override=$(api_resolve_user_path "$cwd_override")
@@ -236,8 +230,8 @@ if [[ "$request_type" == "merge" ]]; then
     exit 2
   fi
 else
-  if [[ -n "$branch" || -n "$target_override" || "$approval_required" == 1 || -n "$dirty_policy" || -n "$dirty_branch_prefix" || "$force" == "true" || -n "$verification_text" || -n "$caveats_text" || -n "$post_merge_handoff" || ${#ISSUE_CLOSURES[@]} -gt 0 || ${#KEEPS_OPEN[@]} -gt 0 ]]; then
-    echo "Error: branches, verification, caveats, closure, handoff, approval, and protected-root options require a merge request" >&2
+  if [[ -n "$branch" || -n "$target_override" || "$approval_required" == 1 || "$force" == "true" || -n "$verification_text" || -n "$caveats_text" || -n "$post_merge_handoff" || ${#ISSUE_CLOSURES[@]} -gt 0 || ${#KEEPS_OPEN[@]} -gt 0 ]]; then
+    echo "Error: branches, verification, caveats, closure, handoff, and approval options require a merge request" >&2
     exit 2
   fi
   if [[ $command_set -ne 1 || -z "${command//[[:space:]]/}" ]]; then
@@ -449,7 +443,6 @@ payload=$(jq -nc \
   --argjson issue_references "$issue_references_json" \
   --argjson issue_closures "$issue_closures_json" \
   --argjson actions "$actions_json" \
-  --argjson protected_root_dirty_action "$protected_root_dirty_action_json" \
   --arg approval_required "$approval_required" \
   --argjson tags "$tags_json" \
   '{
@@ -474,8 +467,7 @@ payload=$(jq -nc \
     expected_custody_generation: (if $expected_custody_generation == "" then null else ($expected_custody_generation | tonumber) end),
     superseded_action_dispositions: $superseded_action_dispositions,
     session_id: (if $session_id == "" then null else $session_id end),
-    target_repo_root: (if $target_repo_root == "" then null else $target_repo_root end),
-    protected_root_dirty_action: $protected_root_dirty_action
+    target_repo_root: (if $target_repo_root == "" then null else $target_repo_root end)
   } + (if $supersedes_request_id != "" and ($depends_on_ids | length) == 0 then {} else {depends_on_ids:$depends_on_ids} end)
     + (if $space_publication_id == "" then {} else {space_publication_id:$space_publication_id} end)
     + (if $narrative == "" then {} else {narrative:$narrative} end)
