@@ -1,11 +1,11 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useCallback, useMemo, useRef, useState, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
 import { entityHref } from '../../../src/app-routes';
 import type { BriefingDirective } from '../../../src/feedback/briefing-directives';
 import { overviewItemReviewText } from '../../../src/session-overview/review-text';
 import {
-  annotateOverviewItem, answerOverviewItem, closeOverviewItem, submitOverviewReview, type BriefingResponseValue, type SessionOverview,
+  annotateOverviewItem, answerOverviewItem, closeOverviewItem, reopenOverviewItem, submitOverviewReview, type BriefingResponseValue, type SessionOverview,
 } from '../api';
 import type { ManagedReminder, OverviewItem, OverviewItemAnnotationRequest, OverviewReviewPending, RequestType, SessionOverviewApproval } from '../../../src/contracts';
 import {
@@ -255,8 +255,19 @@ function OverviewItemOutcome({ outcome }: { outcome: string }): JSX.Element {
 }
 
 /**
- * An item as a row. Its ordinal and chevron fold it; unfolded, its title wraps in place and is commentable text, and its
- * body follows.
+ * Whether a click in an item row folds it: one anywhere on its title line, but not one that ends a text selection, picks
+ * a comment highlight, follows a link, or lands in its actions or body.
+ */
+function foldsItem(event: MouseEvent<HTMLElement>): boolean {
+  const target = event.target as Element;
+  if (target.closest('.reference-row__detail, .reference-row__actions, a, .review-range')) return false;
+  const selection = event.currentTarget.ownerDocument.getSelection();
+  return !selection || selection.isCollapsed || !event.currentTarget.contains(selection.anchorNode);
+}
+
+/**
+ * An item as a row. A click on its title line folds it, and its ordinal is the fold's keyboard control; unfolded, its
+ * title wraps in place and is commentable text, and its body follows. Closed, it can be reopened.
  */
 function ItemRow({ item, expanded, onToggle, review }: {
   item: OverviewItem; expanded: boolean; onToggle(): void; review: OverviewReview;
@@ -266,16 +277,21 @@ function ItemRow({ item, expanded, onToggle, review }: {
     <ReferenceRow
       className="session-list__row session-overview-list__item"
       data-overview-item={item.ordinal}
+      onClick={event => { if (foldsItem(event)) onToggle(); }}
       reference={(
         <span className="session-list__link">
           <button type="button" className="session-overview-list__toggle session-overview-list__ordinal" aria-expanded={expanded}
-            aria-label={item.title} onClick={onToggle}>{item.ordinal}</button>
+            aria-label={item.title}>{item.ordinal}</button>
           {title}
-          <button type="button" className="session-overview-list__toggle session-overview-list__chevron" tabIndex={-1}
-            aria-hidden="true" onClick={onToggle}><DisclosureChevronIcon expanded={expanded} /></button>
+          <span className="session-overview-list__chevron" aria-hidden="true"><DisclosureChevronIcon expanded={expanded} /></span>
         </span>
       )}
-      actions={closed ? undefined : (
+      actions={closed ? (
+        <ContextualAction aria-label="Reopen item" {...appTip('Reopen item')} disabled={review.busy}
+          onClick={() => void review.act(() => reopenOverviewItem(review.sessionRef, item.ordinal)).catch(() => undefined)}>
+          <Icon name="restore" size={14} />
+        </ContextualAction>
+      ) : (
         <ContextualAction aria-label="Close item" {...appTip('Close item')} disabled={review.busy}
           onClick={() => void review.act(() => closeOverviewItem(review.sessionRef, item.ordinal)).catch(() => undefined)}>
           <Icon name="stateDone" size={14} />

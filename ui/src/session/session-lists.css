@@ -95,9 +95,13 @@ button.session-list__link:hover .session-list__name {
   initial-value: 0px;
 }
 
+/* An item's title a step above its body's text; its ordinal stays at the small size. */
 .session-overview-list__item {
   --session-overview-ordinal-width: 1.5ch;
+  --list-row-text-size: calc(var(--text-xl) + var(--chrome-text-increment, 0px));
 }
+
+.session-overview-list__item > :not(.reference-row__detail) { cursor: pointer; }
 
 .session-overview-list__ordinal {
   flex: none;
@@ -119,8 +123,7 @@ button.session-list__link:hover .session-list__name {
 
 .session-overview-list__ordinal:hover { color: var(--text-secondary); }
 
-.session-overview-list__ordinal:focus-visible,
-.session-overview-list__chevron:focus-visible {
+.session-overview-list__ordinal:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
   border-radius: var(--radius-sm);

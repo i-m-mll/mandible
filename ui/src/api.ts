@@ -864,6 +864,11 @@ export async function closeOverviewItem(sessionRef: string, ordinal: number): Pr
   await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/close`, {});
 }
 
+/** The user reopens a closed overview item. */
+export async function reopenOverviewItem(sessionRef: string, ordinal: number): Promise<void> {
+  await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/reopen`, {});
+}
+
 /** The last overview of the session read in this page load, however old, without a request. */
 export function retainedSessionOverview(sessionRef: string): SessionOverview | SessionOverviewAmbiguous | null {
   const cached = getJsonCache.get(cacheKeyForGet(`/api/sessions/${encodeURIComponent(sessionRef)}/overview`));

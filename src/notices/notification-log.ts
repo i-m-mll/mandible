@@ -108,7 +108,8 @@ function target(row: NotificationRow, recipient: NotificationRecipient): Notific
   if (row.target_request) return { kind: "request", id: row.target_request };
   if (row.target_conversation) return { kind: "conversation", id: row.target_conversation };
   if (row.subject_kind === "reminder") return { kind: "reminder", id: row.subject_id };
-  if ((row.subject_kind === "message" || row.subject_kind === "overview_submission" || row.subject_kind === "overview_close")
+  if ((row.subject_kind === "message" || row.subject_kind === "overview_submission" || row.subject_kind === "overview_close"
+    || row.subject_kind === "overview_reopen")
     && recipient.kind === "session" && recipient.conversation_id) {
     return { kind: "conversation", id: recipient.conversation_id };
   }

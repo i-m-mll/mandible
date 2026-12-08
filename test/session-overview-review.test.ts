@@ -157,4 +157,16 @@ describe("overview item review", () => {
     expect(woken).toEqual([]);
     expect((await comment(1, "idle", "late")).body.code).toBe("item_state_conflict");
   });
+
+  it("lets the user reopen a closed item, and tells the session without a wake", async () => {
+    await add("ask", "Stop the idle host?");
+    expect((await user("/items/1/reopen", {})).body.code).toBe("item_state_conflict");
+    await user("/items/1/close", {});
+    const reopened = await user("/items/1/reopen", {});
+    expect(reopened.body.item.state).toMatchObject({ status: "open" });
+    expect(notices().map((notice) => notice.subject_kind)).toEqual(["overview_close", "overview_reopen"]);
+    expect(notices()[1]).toMatchObject({ text: 'Mandible: the user reopened overview item 1, "Stop the idle host?".' });
+    expect(woken).toEqual([]);
+    expect((await comment(1, "idle", "now")).status).toBe(201);
+  });
 });

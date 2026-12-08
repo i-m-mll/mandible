@@ -16,13 +16,13 @@ import { broadcast } from "../sse.js";
 import type { Result } from "../tags/tag.js";
 import { itemRoundStates, pendingMembers, storedItemRounds, type ItemRoundState } from "./item-review.js";
 import {
-  closeOverviewItem, itemRow, overviewItemRows, overviewSessionRef, type OverviewSession,
+  closeOverviewItem, itemRow, overviewItemRows, overviewSessionRef, reopenOverviewItem, type OverviewSession,
 } from "./items.js";
 import { overviewItemReviewRound, reviewTextDirectives, type OverviewItemReviewRound } from "./review.js";
 
 /** Subject kinds of the session notices the user's overview actions raise; a submission wakes the session. */
 export const OVERVIEW_NOTICE_KINDS = {
-  submission: "overview_submission", close: "overview_close",
+  submission: "overview_submission", close: "overview_close", reopen: "overview_reopen",
 } as const satisfies Record<string, NotificationSubjectKind>;
 
 /** The outcome recorded when the user closes an item from the overview. */
@@ -203,6 +203,17 @@ export function userCloseOverviewItem(db: Db, session: OverviewSession, ordinal:
     if (!result.ok) return result;
     raiseSessionNotice(db, session, OVERVIEW_NOTICE_KINDS.close, result.value.id,
       `Mandible: the user closed overview item ${ordinal}, ${quoted(result.value.title)}.`, now);
+    return result;
+  }).immediate();
+}
+
+/** The user reopens a closed item from the overview; the session is told at its next turn, without a wake. */
+export function userReopenOverviewItem(db: Db, session: OverviewSession, ordinal: number, now: number): Result<OverviewItem, OverviewItemError> {
+  return db.transaction((): Result<OverviewItem, OverviewItemError> => {
+    const result = reopenOverviewItem(db, session, ordinal, now);
+    if (!result.ok) return result;
+    raiseSessionNotice(db, session, OVERVIEW_NOTICE_KINDS.reopen, result.value.id,
+      `Mandible: the user reopened overview item ${ordinal}, ${quoted(result.value.title)}.`, now);
     return result;
   }).immediate();
 }
