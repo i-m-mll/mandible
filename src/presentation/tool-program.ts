@@ -231,6 +231,16 @@ export function projectToolProgram(name:string,input:Record<string,unknown>|stri
   if(!['exec','functions.exec'].includes(name.toLowerCase())||(kind&&kind!=='custom_tool_call'))return null;
   const script=typeof input==='string'?input:input.code;
   if(typeof script!=='string')return null;
+  // A call is projected several times per derivation (execution, observation, receipt); parsing dominates.
+  const cached=recentPrograms.get(script);
+  if(cached!==undefined){recentPrograms.delete(script);recentPrograms.set(script,cached);return cached;}
+  const program=projectScript(script);
+  recentPrograms.set(script,program);
+  if(recentPrograms.size>256)recentPrograms.delete(recentPrograms.keys().next().value!);
+  return program;
+}
+const recentPrograms=new Map<string,ToolProgram|null>();
+function projectScript(script:string):ToolProgram|null {
   let program;try{program=parse(script,{ecmaVersion:'latest',sourceType:'module'});}catch{return null;}
   if(program.body.some(statement=>statement.type==='FunctionDeclaration'&&statement.id&&GLOBAL_BINDINGS.has(statement.id.name)))return null;
   if(program.body.some(statement=>statement.type==='VariableDeclaration'&&statement.declarations.some(declaration=>identifier(declaration.id)&&GLOBAL_BINDINGS.has(declaration.id.name))))return null;

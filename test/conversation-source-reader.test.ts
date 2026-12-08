@@ -7,6 +7,8 @@ import SqliteDatabase from "../src/sqlite.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { normalizedPositionIdentity } from "../src/conversations/position-space.js";
+import { defaultDisplayEventsFromBlocks } from "../src/conversations/display-context.js";
+import { projectDisplayFragments } from "../src/presentation/fragments.js";
 import { ConversationSourceReader } from "../src/conversations/source-reader.js";
 import { ConversationSourceStore } from "../src/conversations/source-store.js";
 import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from "../src/conversations/source-types.js";
@@ -71,12 +73,14 @@ function replaceBlocks(db: SqliteDatabase, conversationId: string, result: Parse
 }
 
 async function record(db: SqliteDatabase, id: string, filePath: string): Promise<string> {
+  const parsed = await parse(filePath);
   return new ConversationSourceStore(db).recordConversation({
     conversationId: id,
     provider: "codex",
     nativeSessionId: "duplicate-session",
     filePath,
-    blocks: (await parse(filePath)).blocks,
+    blocks: parsed.blocks,
+    links: { intents: parsed.intents, cells: parsed.cells, carry: parsed.carry },
     ...CURRENT_CONVERSATION_SOURCE_EPOCHS,
   });
 }
@@ -127,7 +131,9 @@ describe("versioned conversation source reader", () => {
       expect(origin?.native_tool_id).toBe('new');
       expect(origin?.native_turn_id).toBe('turn-scope');
       expect(parsed.blocks[10].metadata.display_tool_origin).toBeUndefined();
-      expect(parsed.blocks[5].metadata.display_tool_execution?.state).toBe('completed');
+      // The reused cell's origin keeps the state of its own yielded frame; the terminal wait carries the completion.
+      expect(parsed.blocks[5].metadata.display_tool_execution?.state).toBe('ongoing');
+      expect(parsed.blocks[9].metadata.display_tool_execution?.state).toBe('completed');
       const reader=new ConversationSourceReader(db);
       for(const positions of [[6],[7],[9],[5,6,7,8,9]]) {
         const read=await reader.readPositions('cells',positions,{maxBatchBytes:1});
@@ -164,8 +170,13 @@ describe("versioned conversation source reader", () => {
       {type:'response_item',payload:{type:'function_call',call_id:'historical-unpaired',name:'other',arguments:'{}'}}]);
     const parsed=await parse(file);
     expect(parsed.blocks[1].metadata.display_tool_frame).toMatchObject({state:'running',wallTimeSeconds:0});
-    expect(parsed.blocks[1].metadata.display_tool_execution?.state).toBe('unknown');
+    expect(parsed.blocks[1].metadata.display_tool_execution?.state).toBe('ongoing');
     expect(parsed.blocks[2].metadata.display_tool_execution?.state).not.toBe('ongoing');
+    // Without live confirmation, the presented execution of that frame is unknown rather than running.
+    const events = defaultDisplayEventsFromBlocks(parsed.blocks.map(block => ({ ...block, parentPosition: block.position === 1 ? 0 : null })), 'yielded');
+    const call = projectDisplayFragments(events, true).map(fragment => fragment.node).find(node => node.kind === 'activity' && node.source?.position === 0);
+    if (call?.kind !== 'activity' || call.item.type !== 'tool-call-activity') throw new Error('missing yielded call');
+    expect(call.item.executionEvidence?.state).toBe('unknown');
   });
 
   it('hydrates overlapping subitems and unrequested tool parents once, returning only ordered unique requested positions', async () => {

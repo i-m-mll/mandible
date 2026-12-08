@@ -3,6 +3,7 @@ import type {
   ConversationBlock,
   ConversationSource,
   ParserSourceSnapshot,
+  ParseResult,
   Role,
 } from "../parsers/types.js";
 
@@ -133,7 +134,12 @@ export interface RecordConversationSourceInput extends ConversationSourceEpochs 
   blocks: ReadonlyArray<Omit<ConversationBlock, "id" | "conversation_id">>;
   structuralMode?: "replace" | "append";
   blockCount?: number;
+  /** Facts the parsed records address to positions, and the parser state the next append resumes from. */
+  links?: ParsedLinks;
 }
+
+/** What a parse batch addresses to positions beyond its own blocks. */
+export type ParsedLinks = Pick<ParseResult, "intents" | "cells" | "carry">;
 
 export interface RecordConversationSourceAliasInput {
   sourceId: string;
@@ -156,7 +162,7 @@ export interface UpdateConversationSourceCustodyInput {
 
 export const CURRENT_CONVERSATION_SOURCE_EPOCHS: Readonly<ConversationSourceEpochs> = Object.freeze({
   parserFormat: "provider-jsonl",
-  parserVersion: "2",
+  parserVersion: "3",
   normalizationVersion: "2",
   redactionEpoch: 0,
 });

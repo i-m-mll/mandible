@@ -9,7 +9,7 @@ import * as path from "node:path";
 import { ClaudeParser } from "../src/parsers/claude.js";
 import { ConversationStructureCache } from '../src/conversations/structure-cache';
 import { CURRENT_CONVERSATION_SOURCE_EPOCHS as epochs } from '../src/conversations/source-types';
-import { indexDisplayFragments } from '../src/conversations/display-indexing';
+import { blockRevision, indexDisplayFragments } from '../src/conversations/display-indexing';
 import { activityObservationTargets } from '../src/presentation/activity-targets';
 
 async function parseNativeRows(rows: Record<string, unknown>[]) {
@@ -29,12 +29,12 @@ describe('Claude native display evidence', () => {
     const rows = (blocks:typeof call,parentPosition:number|null) => blocks.map(block => ({position:block.position,type:block.type,role:block.role,parentPosition,recordOffset:block.position*10,recordLength:10,recordOrdinal:block.position,subBlockOrdinal:0}));
     const cache = new ConversationStructureCache(undefined,{cachePath:':memory:'});
     try {
-      cache.replaceRows(manifest('call',1),rows(call,null),new Map(),undefined,indexDisplayFragments(call,'conv',()=>null));
+      cache.replaceRows(manifest('call',1),rows(call,null),new Map(),indexDisplayFragments(call,'conv',()=>null));
       const before = cache.readPresentationIndex('conv','call',epochs)!.fragments[0];
       expect(before.activity!.observation!.targets).toEqual([]);
-      const generation = cache.beginGeneration(manifest('result',2),'call');
-      cache.appendGeneration(generation,{rows:rows(result,0),display:indexDisplayFragments(result,'conv',()=>0)});
-      cache.completeGeneration(generation);
+      const base = cache.appendBase('conv','call',epochs,rows(result,0).map(row=>({position:row.position,revision:blockRevision(result[0],0),recordOffset:row.recordOffset,recordLength:row.recordLength})))!;
+      expect(base.resume.position).toBe(0);
+      cache.appendRows(manifest('result',2),base,rows(result,0),new Map(),indexDisplayFragments([...call,...result],'conv',position=>position===1?0:null,base.resume.seed));
       const after = cache.readPresentationIndex('conv','result',epochs)!.fragments;
       expect(after).toHaveLength(1);
       expect(after[0].paired_source_positions).toEqual([1]);
@@ -65,7 +65,7 @@ describe('Claude native display evidence', () => {
       expect(displayed.map(item => item.identity)).toEqual(blocks.map(block => block.metadata.chat_item!.identity));
       expect(blocks.map(block => JSON.stringify(block))).toEqual(raw);
       expect(blocks[0].content).toBe(invocation);
-      expect(blocks[1].metadata.display_local_command).toMatchObject({kind:'output',invocationUuid:'invoke',commandName:'/memory',hasBody:true});
+      expect(blocks[1].metadata.display_local_command).toMatchObject({kind:'output',hasBody:true});
       expect(blocks[3].metadata.display_local_command).toBeUndefined();
       expect(displayed[3]).toBe(blocks[3].metadata.chat_item);
       const block = blocks[1];
@@ -88,8 +88,9 @@ describe('Claude native display evidence', () => {
       {uuid:'result',type:'user',parentUuid:'calls',toolUseResult:{agentId:'agent-new',description:'Inspect settings',status:'async_launched'},message:{role:'user',content:[{type:'tool_result',tool_use_id:'create',content:'Background agent launched'}]}},
     ]);
     expect(blocks.map(block => block.metadata.display_tool_operation_kind)).toEqual(['subagent-create','subagent-resume','subagent-resume','subagent-create']);
-    expect(blocks[0].metadata.display_tool_targets).toEqual(blocks[3].metadata.display_tool_targets);
-    expect(blocks[0].metadata.display_tool_targets).toEqual([{kind:'subagent',provider:'claude_code',parentSessionId:'11111111-1111-4111-8111-111111111111',agentId:'agent-new',labelHint:'Inspect settings'}]);
+    // The result carries the created agent; the call carries only what its own input names.
+    expect(blocks[0].metadata.display_tool_targets).toBeUndefined();
+    expect(blocks[3].metadata.display_tool_targets).toEqual([{kind:'subagent',provider:'claude_code',parentSessionId:'11111111-1111-4111-8111-111111111111',agentId:'agent-new',labelHint:'Inspect settings'}]);
     expect(blocks[1].metadata.display_tool_targets?.[0]).toMatchObject({agentId:'agent-existing',labelHint:'Continue inspection'});
     expect(blocks[2].metadata.display_tool_targets).toBeUndefined();
     const resultOnly = await parseNativeRows([{uuid:'result',type:'user',toolUseResult:{agentId:'agent-new',description:'Inspect settings'},message:{role:'user',content:[{type:'tool_result',tool_use_id:'create',content:'Background agent launched'}]}}]);

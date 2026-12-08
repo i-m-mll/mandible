@@ -17,11 +17,13 @@ import * as path from "node:path";
 import type {
   ActivityKind,
   ChatContentPart,
+  ClientIntent,
   ConversationBlock,
   ConversationParser,
   IncrementalParseInput,
   ParserSourceSnapshot,
   ParseResult,
+  PriorBlockResolver,
   TranscriptOpening,
   ToolContinuationOrigin,
 } from "./types.js";
@@ -524,10 +526,10 @@ export class CodexParser implements ConversationParser {
   }
 
   async parseIncremental(input: IncrementalParseInput): Promise<ParseResult | null> {
-    // Continuation bindings and terminal receipts can revise an earlier cell's observations.
-    // Ingestion needs that source-order history; isolated verified reads supply its indexed evidence.
+    // Waits and exec outputs refer to earlier cells and calls; without a resolver
+    // or a verified session the batch cannot link them, so the caller parses fully.
     const records=parseJsonlStringRecords<CodexRecord>(input.raw);
-    if(!input.nativeSessionId && input.baseBlockCount>0) {
+    if(!input.resolver && !input.nativeSessionId && input.baseBlockCount>0) {
       const calls=new Set(records.flatMap(record=>record.type==='response_item' && ['custom_tool_call','function_call'].includes((record.payload as CodexResponsePayload).type) ? [(record.payload as CodexResponsePayload).call_id] : []));
       if(records.some(record=>{if(record.type!=='response_item') return false;const payload=record.payload as CodexResponsePayload;return (payload.type==='function_call' && ['wait','functions.wait'].includes(payload.name ?? '')) || (['custom_tool_call_output','function_call_output'].includes(payload.type) && !calls.has(payload.call_id) && /^Script (?:running|completed|terminated)/.test(codexToolOutputText(payload.output)));})) return null;
     }
@@ -535,7 +537,7 @@ export class CodexParser implements ConversationParser {
       baseBlockCount: input.baseBlockCount,
       baseRecordCount: input.baseRecordCount ?? 0,
       nativeSessionId: input.nativeSessionId,
-      displayToolCalls: input.displayToolCalls,
+      resolver: input.resolver,
       sourceHash: input.sourceHash,
       sourceMtime: input.sourceMtime,
     });
@@ -554,7 +556,7 @@ export class CodexParser implements ConversationParser {
        * header can come after a fork origin's.
        */
       ownSessionId?: string;
-      displayToolCalls?: IncrementalParseInput['displayToolCalls'];
+      resolver?: PriorBlockResolver;
       sourceHash: string;
       sourceMtime: number;
       sourceSnapshot?: ParserSourceSnapshot;
@@ -670,16 +672,40 @@ export class CodexParser implements ConversationParser {
     let position = options.baseBlockCount;
     // Map call_id → position for linking function outputs to calls
     const callMap = new Map<string, {position:number;name?:string;kind:string}>();
-    const displayToolCalls=new Map(options.displayToolCalls?.map(call=>[call.id,call]));
-    const cells = new Map<string, {origin:ToolContinuationOrigin; observations:typeof blocks}>();
+    const cells = new Map<string, ToolContinuationOrigin>();
+    const cellChanges: ParseResult['cells'] = [];
+    const intents: ClientIntent[] = [];
     const chatPartsByBlock = new Map<number, ChatContentPart[]>();
-    let pendingUserBlockIndex: number | null = null;
+    let awaitingIntent: number | null = options.resolver?.carry?.awaitingIntent ?? null;
+    // The model a block carries is the first one a turn_context has named by its record.
+    let blockModel: string | null = options.resolver?.carry?.model ?? null;
+    // Earlier calls and open cells this batch refers to, read through the resolver.
+    const priorCalls = new Map<number, Omit<ConversationBlock, "id" | "conversation_id">>();
+    if (options.resolver) {
+      const payloads = records.flatMap(record => record.type === "response_item" ? [record.payload as CodexResponsePayload] : []);
+      // A call parsed in this batch replaces its resolved entry when its block is pushed, as in one pass.
+      for (const id of new Set(payloads.flatMap(payload => ["function_call_output", "custom_tool_call_output"].includes(payload.type) && payload.call_id ? [payload.call_id] : []))) {
+        const call = await options.resolver.toolCall(id);
+        if (!call) continue;
+        priorCalls.set(call.position, call);
+        callMap.set(id, { position: call.position, name: call.metadata.tool_name, kind: call.metadata.tool_kind ?? "" });
+      }
+      const waited = [...payloads.filter(payload => payload.type === "function_call" && ["wait", "functions.wait"].includes(payload.name ?? "")).map(payload => parseToolArguments(payload.arguments)),
+        ...[...priorCalls.values()].map(call => call.metadata.tool_input)];
+      for (const cell of new Set(waited.flatMap(input => input && typeof input === "object" && "cell_id" in input ? [String(input.cell_id)] : []))) {
+        const call = await options.resolver.cell(cell);
+        const origin = call ? execOrigin(call, sessionId) : undefined;
+        if (call && origin) { priorCalls.set(call.position, call); cells.set(cell, origin); }
+      }
+    }
+    const blockAt = (position: number) => priorCalls.get(position) ?? blocks[position - options.baseBlockCount];
 
     for (let recordIndex = 0; recordIndex < records.length; recordIndex += 1) {
       const rec = records[recordIndex];
       const firstRecordBlock = blocks.length;
       if (!rec.type) continue;
       const ts = rec.timestamp || startedAt || new Date().toISOString();
+      if (rec.type === "turn_context" && !blockModel) blockModel = (rec.payload as CodexTurnContext).model || null;
 
       if (rec.type === "response_item") {
         const payload = rec.payload as CodexResponsePayload;
@@ -739,7 +765,7 @@ export class CodexParser implements ConversationParser {
                 provider_turn_id: turnId,
               },
             });
-            pendingUserBlockIndex = blocks.length - 1;
+            awaitingIntent = blocks[blocks.length - 1].position;
             chatPartsByBlock.set(blocks.length - 1, messageParts);
           } else if (role === "assistant") {
             blocks.push({
@@ -749,7 +775,7 @@ export class CodexParser implements ConversationParser {
               position: position++,
               timestamp: ts,
               parent_id: null,
-              metadata: { model: model || undefined, source_event_type: "assistant" },
+              metadata: { model: blockModel || undefined, source_event_type: "assistant" },
             });
             chatPartsByBlock.set(blocks.length - 1, messageParts);
           }
@@ -764,7 +790,7 @@ export class CodexParser implements ConversationParser {
               timestamp: ts,
               parent_id: null,
               metadata: {
-                model: model || undefined,
+                model: blockModel || undefined,
                 visibility: "default_hidden",
                 source_event_type: "reasoning_summary",
               },
@@ -781,7 +807,7 @@ export class CodexParser implements ConversationParser {
               timestamp: ts,
               parent_id: null,
               metadata: {
-                model: model || undefined,
+                model: blockModel || undefined,
                 visibility: "default_hidden",
                 source_event_type: "reasoning_content",
               },
@@ -827,7 +853,7 @@ export class CodexParser implements ConversationParser {
               parent_id: null,
               metadata: { source_event_type: "codex_delegation" },
             });
-            pendingUserBlockIndex = blocks.length - 1;
+            awaitingIntent = blocks[blocks.length - 1].position;
             chatPartsByBlock.set(blocks.length - 1, [{ type: "text", text: prompt }]);
           } else {
             const output = codexToolOutputText(payload.output);
@@ -843,7 +869,7 @@ export class CodexParser implements ConversationParser {
                 tool_id: payload.call_id || undefined,
                 tool_name: payload.call_id ? callMap.get(payload.call_id)?.name : undefined,
                 tool_kind: "function_call_output",
-                display_tool_frame: codexResultFrame(payload.output,payload.call_id ? callMap.get(payload.call_id) ?? displayToolCalls.get(payload.call_id) : undefined),
+                display_tool_frame: codexResultFrame(payload.output,payload.call_id ? callMap.get(payload.call_id) : undefined),
                 tool_output: output.length > 1000 ? undefined : output,
                 visibility: "default_hidden",
                 source_event_type: "function_call_output",
@@ -883,7 +909,7 @@ export class CodexParser implements ConversationParser {
               tool_id: payload.call_id || undefined,
               tool_name: payload.call_id ? callMap.get(payload.call_id)?.name : undefined,
               tool_kind: "custom_tool_call_output",
-              display_tool_frame: codexResultFrame(payload.output,payload.call_id ? callMap.get(payload.call_id) ?? displayToolCalls.get(payload.call_id) : undefined),
+              display_tool_frame: codexResultFrame(payload.output,payload.call_id ? callMap.get(payload.call_id) : undefined),
               tool_output: output.length > 1000 ? undefined : output,
               visibility: "default_hidden",
               source_event_type: "custom_tool_call_output",
@@ -893,13 +919,10 @@ export class CodexParser implements ConversationParser {
       } else if (rec.type === "event_msg") {
         const evt = rec.payload as CodexEventMsg;
         if (evt.type === "user_message") {
-          if (pendingUserBlockIndex !== null && typeof evt.client_id === "string" && evt.client_id) {
-            blocks[pendingUserBlockIndex].dag_uuid = evt.client_id;
-            blocks[pendingUserBlockIndex].metadata.client_intent_id = evt.client_id;
-            const item = blocks[pendingUserBlockIndex].metadata.chat_item;
-            if (item) item.identity.native_item_id = evt.client_id;
+          if (awaitingIntent !== null && typeof evt.client_id === "string" && evt.client_id) {
+            intents.push({ position: awaitingIntent, clientId: evt.client_id });
           }
-          pendingUserBlockIndex = null;
+          awaitingIntent = null;
         } else if (evt.type === "token_count") {
           const usageTelemetry = normalizeCodexTokenCount(evt);
           if (usageTelemetry) {
@@ -968,33 +991,22 @@ export class CodexParser implements ConversationParser {
         if(block.type==='tool_use' && ['wait','functions.wait'].includes(block.metadata.tool_name ?? '')) {
           const input=block.metadata.tool_input;
           const cell=input && typeof input==='object' && 'cell_id' in input ? String(input.cell_id) : undefined;
-          const binding=cell ? cells.get(cell) : undefined;
-          if(binding && (!nativeTurn || !binding.origin.native_turn_id || nativeTurn===binding.origin.native_turn_id)) block.metadata.display_tool_origin=binding.origin;
+          const origin=cell ? cells.get(cell) : undefined;
+          if(origin && (!nativeTurn || !origin.native_turn_id || nativeTurn===origin.native_turn_id)) block.metadata.display_tool_origin=origin;
         }
         if(block.type==='tool_result') {
-          const call=block.parent_id===null ? undefined : blocks[Number(block.parent_id)-options.baseBlockCount];
+          const call=block.parent_id===null ? undefined : blockAt(Number(block.parent_id));
           const frame=block.metadata.display_tool_frame;
           block.metadata.display_tool_origin=call?.metadata.display_tool_origin;
           block.metadata.display_tool_execution={state:frame?.state==='running' ? 'ongoing' : frame?.state==='terminated' ? 'cancelled' : 'completed',provenance:frame ? 'native-wrapper' : 'paired-result'};
-          if(call) call.metadata.display_tool_execution=block.metadata.display_tool_execution;
           if(frame && call) {
-            const origin=call.metadata.display_tool_origin ?? (call.metadata.tool_id && call.metadata.tool_kind==='custom_tool_call' && ['exec','functions.exec'].includes(call.metadata.tool_name ?? '') ? {provider:'codex' as const,session_id:sessionId,native_tool_id:call.metadata.tool_id,...(call.metadata.display_tool_turn_id ? {native_turn_id:call.metadata.display_tool_turn_id} : {}),position:call.position,source_record_ordinal:call.metadata.source_record_ordinal!,source_sub_block_ordinal:call.metadata.source_sub_block_ordinal!} : undefined);
+            const origin=execOrigin(call,sessionId);
             const input=call.metadata.tool_input;
             const waitedCell=input && typeof input==='object' && 'cell_id' in input ? String(input.cell_id) : undefined;
-            if(waitedCell && call.metadata.display_tool_origin && frame.state!=='running') {
-              const binding=cells.get(waitedCell);
-              if(binding) for(const observed of binding.observations) {
-                observed.metadata.display_tool_execution={state:frame.state==='terminated' ? 'cancelled' : 'completed',provenance:'native-wrapper'};
-                const observedCall=observed.parent_id===null ? undefined : blocks[Number(observed.parent_id)-options.baseBlockCount];
-                if(observedCall) observedCall.metadata.display_tool_execution=observed.metadata.display_tool_execution;
-              }
-              cells.delete(waitedCell);
-            }
-            if(frame.cellID && origin) {
-              const existing=waitedCell===frame.cellID ? cells.get(frame.cellID) : undefined;
-              const binding=existing ?? {origin,observations:[]};
-              binding.observations.push(block);
-              cells.set(frame.cellID,binding);
+            if(waitedCell && call.metadata.display_tool_origin && frame.state!=='running' && cells.delete(waitedCell)) cellChanges.push({cellId:waitedCell,position:null});
+            if(frame.cellID && origin && !(waitedCell===frame.cellID && cells.has(frame.cellID))) {
+              cells.set(frame.cellID,origin);
+              cellChanges.push({cellId:frame.cellID,position:origin.position});
             }
           }
         }
@@ -1028,14 +1040,9 @@ export class CodexParser implements ConversationParser {
       }
     }
 
-    for(const binding of cells.values()) for(const observed of binding.observations) {
-      observed.metadata.display_tool_execution={state:'unknown',provenance:'native-wrapper'};
-      const call=blocks.find(candidate=>candidate.type==='tool_use' && String(candidate.position)===observed.parent_id);
-      if(call) call.metadata.display_tool_execution=observed.metadata.display_tool_execution;
-    }
     for(const block of blocks) {
       const origin=block.metadata.display_tool_origin;
-      const call=origin ? blocks[origin.position-options.baseBlockCount] : undefined;
+      const call=origin ? blockAt(origin.position) : undefined;
       if(origin && call?.metadata.tool_name && call.metadata.tool_kind) block.metadata.display_tool_operation={origin,name:call.metadata.tool_name,kind:call.metadata.tool_kind,input:call.metadata.tool_input};
     }
 
@@ -1074,7 +1081,17 @@ export class CodexParser implements ConversationParser {
       createdByAgent,
       spawnTasks: lineage.agentId && lineage.taskName ? [{ agentId: lineage.agentId, task: lineage.taskName }] : [],
       blocks,
+      intents,
+      cells: cellChanges,
+      carry: { awaitingIntent, model: blockModel },
       ...(options.sourceSnapshot ? { sourceSnapshot: options.sourceSnapshot } : {}),
     };
   }
+}
+
+/** The exec call a cell's continuations chain back to: the call's own origin, or the call itself when it opened the cell. */
+function execOrigin(call: Omit<ConversationBlock, "id" | "conversation_id">, sessionId: string): ToolContinuationOrigin | undefined {
+  return call.metadata.display_tool_origin ?? (call.metadata.tool_id && call.metadata.tool_kind==='custom_tool_call' && ['exec','functions.exec'].includes(call.metadata.tool_name ?? '')
+    ? {provider:'codex' as const,session_id:sessionId,native_tool_id:call.metadata.tool_id,...(call.metadata.display_tool_turn_id ? {native_turn_id:call.metadata.display_tool_turn_id} : {}),
+      position:call.position,source_record_ordinal:call.metadata.source_record_ordinal!,source_sub_block_ordinal:call.metadata.source_sub_block_ordinal!} : undefined);
 }

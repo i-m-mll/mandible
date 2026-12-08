@@ -15,6 +15,7 @@ import type {
   IncrementalParseInput,
   ParserSourceSnapshot,
   ParseResult,
+  PriorBlockResolver,
   SpawnTask,
 } from "./types.js";
 import { attachTranscriptChatItem, firstUserMessageOpening, type ParseOptions } from "./types.js";
@@ -233,6 +234,7 @@ export class ClaudeParser implements ConversationParser {
       baseBlockCount: input.baseBlockCount,
       baseRecordCount: input.baseRecordCount ?? 0,
       nativeSessionId: input.nativeSessionId,
+      resolver: input.resolver,
       sourceHash: input.sourceHash,
       sourceMtime: input.sourceMtime,
     });
@@ -245,6 +247,7 @@ export class ClaudeParser implements ConversationParser {
       baseBlockCount: number;
       baseRecordCount: number;
       nativeSessionId?: string;
+      resolver?: PriorBlockResolver;
       sourceHash: string;
       sourceMtime: number;
       sourceSnapshot?: ParserSourceSnapshot;
@@ -348,8 +351,19 @@ export class ClaudeParser implements ConversationParser {
     const toolUseMap = new Map<string, number>();
     const toolNameMap = new Map<string, string>();
     const agentCalls = new Map<string, {metadata:BlockMetadata; description?:string}>();
+    if (options.resolver) {
+      // A call parsed in this batch replaces its resolved entry when its block is pushed, as in one pass.
+      const content = records.flatMap(record => Array.isArray(record.message?.content) ? record.message.content as Array<{type?:string;tool_use_id?:string}> : []);
+      for (const id of new Set(content.flatMap(block => block.type === "tool_result" && block.tool_use_id ? [block.tool_use_id] : []))) {
+        const call = await options.resolver.toolCall(id);
+        if (!call) continue;
+        toolUseMap.set(id, call.position);
+        if (call.metadata.tool_name) toolNameMap.set(id, call.metadata.tool_name);
+        const input = call.metadata.tool_input && typeof call.metadata.tool_input === "object" ? call.metadata.tool_input as Record<string, unknown> : {};
+        if (call.metadata.display_tool_operation_kind) agentCalls.set(id, {metadata: call.metadata, ...(typeof input.description === "string" ? {description: input.description} : {})});
+      }
+    }
     const spawnTasks: SpawnTask[] = [];
-    const commands = new Map<string, string>();
     const chatPartsByBlock = new Map<number, ChatContentPart[]>();
 
     for (let recordIndex = 0; recordIndex < records.length; recordIndex += 1) {
@@ -410,7 +424,6 @@ export class ClaudeParser implements ConversationParser {
                 ? [{kind:'subagent' as const, provider:'claude_code' as const, parentSessionId:sessionId, agentId:agentResult.agentId,
                   ...(agentResult.description || agentCall?.description ? {labelHint:agentResult.description || agentCall?.description} : {})}]
                 : undefined;
-              if (agentCall && targets) agentCall.metadata.display_tool_targets = targets;
               const spawnTask = agentResult?.description || agentCall?.description;
               if (targets && spawnTask && agentCall?.metadata.display_tool_operation_kind !== 'subagent-resume') {
                 spawnTasks.push({agentId:targets[0].agentId, task:spawnTask});
@@ -640,11 +653,8 @@ export class ClaudeParser implements ConversationParser {
           const output = claudeCommandOutput(block.content);
           if (invocation) {
             block.metadata.display_local_command = {kind:'invocation', ...invocation};
-            commands.set(rec.uuid, invocation.name);
           } else if (output) {
-            const commandName = rec.commandRun?.command || (rec.parentUuid ? commands.get(rec.parentUuid) : undefined);
-            block.metadata.display_local_command = {kind:'output', stream:output.stream, summary:output.summary, hasBody:!!output.body,
-              ...(rec.parentUuid ? {invocationUuid:rec.parentUuid} : {}), ...(commandName ? {commandName} : {})};
+            block.metadata.display_local_command = {kind:'output', stream:output.stream, summary:output.summary, hasBody:!!output.body};
           }
         }
         const sourceEventType = block.metadata.source_event_type
@@ -717,6 +727,9 @@ export class ClaudeParser implements ConversationParser {
       createdByAgent: false,
       spawnTasks,
       blocks,
+      intents: [],
+      cells: [],
+      carry: { awaitingIntent: null, model: null },
       ...(options.sourceSnapshot ? { sourceSnapshot: options.sourceSnapshot } : {}),
       ...(providerTitle ? { providerTitle: title } : {}),
       ...(providerTitleSource ? { providerTitleSource } : {}),

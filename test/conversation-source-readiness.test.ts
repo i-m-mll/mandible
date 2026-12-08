@@ -12,7 +12,7 @@ import { readConversationSourceReadiness } from "../src/conversations/source-rea
 import { ConversationSourceStore } from "../src/conversations/source-store.js";
 import { ConversationSourceReader } from "../src/conversations/source-reader.js";
 import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from "../src/conversations/source-types.js";
-import { ConversationStructureCache, getConversationStructureCache } from "../src/conversations/structure-cache.js";
+import { ConversationStructureCache, getConversationStructureCache, STRUCTURE_RETENTION_WINDOW_MS, sweepConversationStructureCache } from "../src/conversations/structure-cache.js";
 
 let actor: IngestionActor;
 vi.mock("../src/ingestion-actor.js", async (importOriginal) => {
@@ -120,7 +120,7 @@ describe("source metadata readiness and canonical ingestion repair", () => {
       parser_format: CURRENT_CONVERSATION_SOURCE_EPOCHS.parserFormat,
       parser_version: failure === "old-epochs" ? "old" : CURRENT_CONVERSATION_SOURCE_EPOCHS.parserVersion,
       normalization_version: CURRENT_CONVERSATION_SOURCE_EPOCHS.normalizationVersion,
-      redaction_epoch: CURRENT_CONVERSATION_SOURCE_EPOCHS.redactionEpoch, block_count: failure === "missing" ? 0 : rows.length }, failure === "missing" ? [] : rows,new Map(),undefined,indexDisplayFragments((failure==='missing'?[]:rows).map(value=>({...value,content:'',timestamp:null,metadata:{}})),id,position=>rows.find(value=>value.position===position)?.parentPosition??null));
+      redaction_epoch: CURRENT_CONVERSATION_SOURCE_EPOCHS.redactionEpoch, block_count: failure === "missing" ? 0 : rows.length }, failure === "missing" ? [] : rows,new Map(),indexDisplayFragments((failure==='missing'?[]:rows).map(value=>({...value,content:'',timestamp:null,metadata:{}})),id,position=>rows.find(value=>value.position===position)?.parentPosition??null));
     expect(readConversationSourceReadiness(db, id)).toMatchObject({ status: "repair_needed", reason: "projection_incomplete" });
     const mtime = fs.statSync(file).mtimeMs;
     const repaired = await repairConversationSourceReadiness(db, id);
@@ -142,7 +142,7 @@ describe("source metadata readiness and canonical ingestion repair", () => {
       first.replaceRows({ conversation_id: id, source_version_id: version,
         parser_format: CURRENT_CONVERSATION_SOURCE_EPOCHS.parserFormat, parser_version: CURRENT_CONVERSATION_SOURCE_EPOCHS.parserVersion,
         normalization_version: CURRENT_CONVERSATION_SOURCE_EPOCHS.normalizationVersion,
-        redaction_epoch: CURRENT_CONVERSATION_SOURCE_EPOCHS.redactionEpoch, block_count: rows.length }, rows,new Map(),undefined,indexDisplayFragments(rows.map(value=>({...value,content:'',timestamp:null,metadata:{}})),id,position=>rows.find(value=>value.position===position)?.parentPosition??null));
+        redaction_epoch: CURRENT_CONVERSATION_SOURCE_EPOCHS.redactionEpoch, block_count: rows.length }, rows,new Map(),indexDisplayFragments(rows.map(value=>({...value,content:'',timestamp:null,metadata:{}})),id,position=>rows.find(value=>value.position===position)?.parentPosition??null));
       expect(second.readPage(id, version, { offset: 0, limit: 10 })).toBeNull();
     } finally {
       first.close(); second.close(); otherDb.close();
@@ -152,7 +152,7 @@ describe("source metadata readiness and canonical ingestion repair", () => {
     }
   });
 
-  it("finishes an admitted scan while newer publications prune its navigation generation", async () => {
+  it("finishes an admitted scan while newer publications supersede its version and the sweep removes it", async () => {
     const { file, id } = await seed();
     const append = (index: number) => fs.appendFileSync(file, row({ type: "response_item", timestamp: `2026-10-01T00:00:${index + 2}Z`,
       payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: `tail ${index}` }] } }));
@@ -164,6 +164,7 @@ describe("source metadata readiness and canonical ingestion repair", () => {
       contents.push(block.content);
       if (contents.length === 1) {
         for (let index = 2; index < 8; index++) { append(index); await actor.ingest([file]); }
+        sweepConversationStructureCache(db, { now: Date.now() + STRUCTURE_RETENTION_WINDOW_MS });
         expect(getConversationStructureCache(db).blockCount(id, before)).toBeNull();
       }
     }, { pageSize: 1 });

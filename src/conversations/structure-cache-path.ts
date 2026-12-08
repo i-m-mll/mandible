@@ -4,9 +4,7 @@ import path from "node:path";
 import { resolvesToProductionDbPath } from "../../cli/production-db-guard.cjs";
 import { getMandibleCacheDir } from "../platform-paths.js";
 
-export const CONVERSATION_STRUCTURE_CACHE_VERSION = 20;
-
-const SQLITE_SIDECARS = ["-wal", "-shm", "-journal"] as const;
+export const CONVERSATION_STRUCTURE_CACHE_VERSION = 21;
 
 /** Where the production ledger's derived conversation files live. */
 export function conversationCacheDir(): string {
@@ -50,27 +48,6 @@ function unlinkIfPresent(file: string): void {
   try { fs.unlinkSync(file); } catch (error) { if (errno(error) !== "ENOENT") throw error; }
 }
 
-/**
- * Moves the ledger-adjacent v20 family into `dir` when `dir` has none yet.
- * Sidecars move before the main file, so the main file's arrival marks a
- * complete adoption; a main file without its WAL is still consistent as of its
- * last checkpoint. Across volumes nothing moves, and the obsolete-family sweep
- * drops the legacy files: the cache is rebuildable.
- */
-function adoptLedgerAdjacentCache(ledgerPath: string, dir: string): void {
-  const target = structureCacheFile(dir, CONVERSATION_STRUCTURE_CACHE_VERSION);
-  const legacy = `${ledgerAdjacentBase(ledgerPath)}.v${CONVERSATION_STRUCTURE_CACHE_VERSION}`;
-  if (fs.existsSync(target) || !fs.existsSync(legacy)) return;
-  for (const suffix of SQLITE_SIDECARS) unlinkIfPresent(target + suffix);
-  for (const suffix of [...SQLITE_SIDECARS, ""]) {
-    try { fs.renameSync(legacy + suffix, target + suffix); }
-    catch (error) {
-      if (errno(error) === "EXDEV") return;
-      if (errno(error) !== "ENOENT") throw error;
-    }
-  }
-}
-
 function removeObsoleteFamilies(ledgerPath: string, dir: string): void {
   const current = new RegExp(`^structure\\.v${CONVERSATION_STRUCTURE_CACHE_VERSION}\\.db(-wal|-shm|-journal)?$`);
   for (const name of fs.readdirSync(dir)) {
@@ -87,13 +64,10 @@ function removeObsoleteFamilies(ledgerPath: string, dir: string): void {
 
 /**
  * Brings a cache-rooted ledger's structure cache files to the current layout
- * before the writer opens them: adopts the ledger-adjacent v20 family without a
- * rebuild, then unlinks every family that is not the current one.
- * Delete the adoption step with the next format bump, when the ledger-adjacent
- * location can only hold obsolete versions.
+ * before the writer opens them: unlinks every family that is not the current
+ * one, here and beside the ledger.
  */
 export function settleConversationStructureCacheFiles(ledgerPath: string, dir: string): void {
   fs.mkdirSync(dir, { recursive: true });
-  adoptLedgerAdjacentCache(ledgerPath, dir);
   removeObsoleteFamilies(ledgerPath, dir);
 }
