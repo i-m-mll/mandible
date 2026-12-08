@@ -1,3 +1,4 @@
+import { onLayerEvent } from './notesShield';
 import { createRoot } from 'react-dom/client';
 import { INTERFACE_NOTES_EMBED, type EmbedControl } from '../../../src/interface-notes/contract';
 import embedStyles from 'mandible-embed-styles';
@@ -6,7 +7,7 @@ import { AgentationHost } from './AgentationHost';
 import { connectToBridge } from './embedClient';
 import { InterfaceNotesMenu, type InterfaceNotesMenuPorts } from './InterfaceNotesMenu';
 import { configureInterfaceNotes, releaseInterfaceNotes, startInterfaceNotes } from './interfaceNotesStore';
-import { keepOnTop, useTopLayerContainer } from './topLayer';
+import { keepOnTop } from './topLayer';
 
 /**
  * The interface-notes embed: the module script another app's dev page loads from
@@ -21,10 +22,6 @@ const HOST_ELEMENT = 'mandible-interface-notes';
 
 function Notice({ children }: { children: string }): JSX.Element {
   return <NoticeBox severity="error" density="compact">{children}</NoticeBox>;
-}
-
-function EmbedToolbar({ appName }: { appName: string }): JSX.Element | null {
-  return <AgentationHost appName={appName} portalContainer={useTopLayerContainer()} />;
 }
 
 /** What one mount added to the page, removed in reverse. */
@@ -65,8 +62,8 @@ async function mount(): Promise<void> {
   });
 
   const root = createHost(current);
-  const ports: InterfaceNotesMenuPorts = { transport, Notice };
-  mountTree(current, root, <><EmbedToolbar appName={identity.project.name} /><InterfaceNotesMenu ports={ports} /></>);
+  const ports: InterfaceNotesMenuPorts = { transport, Notice, layerEvents: onLayerEvent };
+  mountTree(current, root, <><AgentationHost appName={identity.project.name} /><InterfaceNotesMenu ports={ports} /></>);
   const stop = startInterfaceNotes();
   current.cleanups.push(() => { stop(); });
 }
