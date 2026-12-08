@@ -1,0 +1,12 @@
+{
+  "isolated": [
+    "ledger:read",
+    "ledger:write",
+    "files:preview",
+    "preferences:instance",
+    "dialog:project-folder"
+  ],
+  "liveSourced": [
+    "notes:source"
+  ]
+}

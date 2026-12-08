@@ -9,6 +9,7 @@ import { isPersistentIabPreviewBranch } from "../src/request-preview-policy.js";
 import { resolveInstanceInfo } from "../src/instance-policy.js";
 import { authorizeEffects, effectsForInstance, STANDARD_PREVIEW_EFFECTS, validatePreviewWritableRoots } from "../src/security/effect-policy.js";
 import { openDb, PRODUCTION_DB_PATH } from "../src/db.js";
+import previewEffects from "../src/security/preview-effects.json";
 import { readUserSetting, writeUserSetting } from "../src/user-settings.js";
 
 import { registeredOperationRouter } from "./helpers/registered-operation-router.js";
@@ -80,8 +81,10 @@ describe("instance effect policy", () => {
   });
 
   it("writes interface notes to the source instance only from a copy of the live ledger", () => {
-    expect(effectsForInstance("preview", PRODUCTION_DB_PATH)).toContain("notes:source");
-    expect(preview().allowed_effects).not.toContain("notes:source");
+    // The native preview verifier admits exactly these ceilings, in this order, from the same contract.
+    expect(effectsForInstance("preview", PRODUCTION_DB_PATH)).toEqual([...previewEffects.isolated, ...previewEffects.liveSourced]);
+    expect(preview().allowed_effects).toEqual(previewEffects.isolated);
+    expect(previewEffects.liveSourced).toContain("notes:source");
     expect(() => preview({ MANDIBLE_ALLOWED_EFFECTS: JSON.stringify(STANDARD_PREVIEW_EFFECTS) }))
       .toThrow("exceeds the role's effect ceiling");
   });

@@ -35,11 +35,37 @@ fn read_json(file: &Path) -> Result<Value, String> {
     serde_json::from_slice(&fs::read(file).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
-fn isolated_preview_effects() -> Value {
-    serde_json::from_str(include_str!(
-        "../../src/security/isolated-preview-effects.json"
-    ))
-    .expect("isolated preview effect contract must be valid JSON")
+/// The effect ceiling the daemon reports for a preview (`effectsForInstance` in
+/// `src/security/effect-policy.ts`): the isolated ceiling, plus the live-sourced effects exactly
+/// when the preview was copied from the live ledger.
+fn preview_effects(live_sourced: bool) -> Value {
+    let contract: Value =
+        serde_json::from_str(include_str!("../../src/security/preview-effects.json"))
+            .expect("preview effect contract must be valid JSON");
+    let mut effects = contract["isolated"]
+        .as_array()
+        .expect("isolated preview effects")
+        .clone();
+    if live_sourced {
+        effects.extend(
+            contract["liveSourced"]
+                .as_array()
+                .expect("live-sourced preview effects")
+                .iter()
+                .cloned(),
+        );
+    }
+    Value::Array(effects)
+}
+
+fn is_live_ledger(source_db: &Value, live_ledger: &Path) -> bool {
+    match (
+        source_db.as_str().map(fs::canonicalize),
+        fs::canonicalize(live_ledger),
+    ) {
+        (Some(Ok(source)), Ok(live)) => source == live,
+        _ => false,
+    }
 }
 
 impl NativePreview {
@@ -75,7 +101,7 @@ impl NativePreview {
         Ok(url)
     }
 
-    fn validate(&self, manifest: &Value, health: &Value) -> Result<(), String> {
+    fn validate(&self, manifest: &Value, health: &Value, live_ledger: &Path) -> Result<(), String> {
         self.initial_url()?;
         let root = self
             .manifest
@@ -125,7 +151,8 @@ impl NativePreview {
             || instance["db_path"] != manifest["db"]
             || instance["db_path_source"] != "iab-preview-copy"
             || instance["source_db_path"] != manifest["sourceDb"]
-            || instance["allowed_effects"] != isolated_preview_effects()
+            || instance["allowed_effects"]
+                != preview_effects(is_live_ledger(&instance["source_db_path"], live_ledger))
             || health["startup_commit"]["hash"] != env["MANDIBLE_BACKEND_GENERATION"]
             || home != self.home
             || home.starts_with(&root)
@@ -171,7 +198,11 @@ pub fn configuration(file: &std::ffi::OsStr) -> Result<NativePreview, String> {
         .text()
         .map_err(|e| e.to_string())?;
     let health = serde_json::from_str(&response).map_err(|e| e.to_string())?;
-    config.validate(&manifest, &health)?;
+    config.validate(
+        &manifest,
+        &health,
+        &crate::default_mandible_home().join("mandible.db"),
+    )?;
     Ok(config)
 }
 
@@ -197,7 +228,9 @@ pub fn page_loaded(
         return;
     }
     let launch = webview.state::<crate::NativeLaunch>();
-    let Some(config) = launch.preview() else { return };
+    let Some(config) = launch.preview() else {
+        return;
+    };
     if webview.label() == "main" && config.permits(url) {
         if let Some(window) = webview.app_handle().get_webview_window("main") {
             if !POSITION_EVIDENCE_INSTALLED.swap(true, Ordering::AcqRel) {
@@ -296,15 +329,38 @@ mod tests {
         let health = serde_json::json!({ "ready": true, "warm": true, "startup_commit": { "hash": "generation" },
             "instance": { "role": "preview", "instance_id": instance, "public_origin": origin, "installation_id": "installation",
                 "db_path": preview.join("ledger.db"), "source_db_path": base.join("source.db"), "db_path_source": "iab-preview-copy",
-                "allowed_effects": isolated_preview_effects() } });
-        assert!(config.validate(&manifest, &health).is_ok());
-        for foreign_effect in ["process:external", "notes:source"] {
-            let mut foreign_health = health.clone();
-            foreign_health["instance"]["allowed_effects"]
-                .as_array_mut()
-                .unwrap()
-                .push(foreign_effect.into());
-            assert!(config.validate(&manifest, &foreign_health).is_err());
+                "allowed_effects": preview_effects(false) } });
+        let live_ledger = base.join("live.db");
+        fs::write(base.join("source.db"), "").unwrap();
+        fs::write(&live_ledger, "").unwrap();
+        assert!(config.validate(&manifest, &health, &live_ledger).is_ok());
+        let mut live_manifest = manifest.clone();
+        live_manifest["sourceDb"] = serde_json::json!(live_ledger);
+        let mut live_health = health.clone();
+        live_health["instance"]["source_db_path"] = serde_json::json!(live_ledger);
+        live_health["instance"]["allowed_effects"] = preview_effects(true);
+        assert!(config
+            .validate(&live_manifest, &live_health, &live_ledger)
+            .is_ok());
+        assert!(config
+            .validate(&manifest, &live_health, &live_ledger)
+            .is_err());
+        let mut live_isolated = live_health.clone();
+        live_isolated["instance"]["allowed_effects"] = preview_effects(false);
+        assert!(config
+            .validate(&live_manifest, &live_isolated, &live_ledger)
+            .is_err());
+        for (manifest, health) in [(&manifest, &health), (&live_manifest, &live_health)] {
+            for foreign_effect in ["process:external", "notes:source"] {
+                let mut foreign_health = health.clone();
+                foreign_health["instance"]["allowed_effects"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(foreign_effect.into());
+                assert!(config
+                    .validate(manifest, &foreign_health, &live_ledger)
+                    .is_err());
+            }
         }
         let mut context = crate::native_context();
         let authority = context.runtime_authority_mut();
@@ -382,7 +438,10 @@ mod tests {
         ] {
             selected.initial_path = Some(path.into());
             assert!(selected.initial_url().is_err(), "{path}");
-            assert!(selected.validate(&manifest, &health).is_err(), "{path}");
+            assert!(
+                selected.validate(&manifest, &health, &live_ledger).is_err(),
+                "{path}"
+            );
         }
         for (pointer, value) in [
             ("/instance/role", "production"),
@@ -393,16 +452,18 @@ mod tests {
             let mut mismatched = health.clone();
             *mismatched.pointer_mut(pointer).unwrap() = value.into();
             assert!(
-                config.validate(&manifest, &mismatched).is_err(),
+                config
+                    .validate(&manifest, &mismatched, &live_ledger)
+                    .is_err(),
                 "{pointer}"
             );
         }
         let mut foreign = config.clone();
         foreign.origin = crate::PRODUCTION_ORIGIN.into();
-        assert!(foreign.validate(&manifest, &health).is_err());
+        assert!(foreign.validate(&manifest, &health, &live_ledger).is_err());
         foreign = config.clone();
         foreign.home = preview.clone();
-        assert!(foreign.validate(&manifest, &health).is_err());
+        assert!(foreign.validate(&manifest, &health, &live_ledger).is_err());
         fs::remove_dir_all(base).unwrap();
     }
 }
