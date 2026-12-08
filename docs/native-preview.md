@@ -42,6 +42,8 @@ The copied app has a unique bundle identifier, executable name and window title,
 
 Navigation stays on the selected preview origin. Its remote permissions allow window dragging, theme changes and native presentation queries. Daemon control, connection setup, production bootstrap and deep-link handling are unavailable.
 
+The app starts only when the preview reports exactly the effect ceiling its source gives it, from `src/security/preview-effects.json`. A preview copied from the live ledger, the default, adds `notes:source`, so interface notes sent from its toolbar reach the live ledger as they do from an in-app browser preview. A preview copied from any other database (`--db`) keeps its notes in its copy.
+
 The command returns after matching page-load evidence. The native receipt contains the bundle/build identity, exact executable/PID/process identity, parent preview, profile, logs and window identity. Page-load evidence alone does not prove visible frame behavior; inspect the actual window during review.
 
 ## Stop and cleanup
