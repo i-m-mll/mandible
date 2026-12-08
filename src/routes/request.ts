@@ -11,7 +11,6 @@ import { exactAgentRef } from "../ambient-provider-identity.js";
 import { responsibilityActor, sessionResponsibilityActor } from "../responsibility.js";
 import { describeCustodyHolder } from "../work-unit-custody.js";
 import type { LedgerReader } from "../ledger-reads/index.js";
-import { parseProtectedRootDirtyAction } from "../request-protected-root-dirty-action.js";
 import { REQUEST_TYPES, EXTERNAL_EDITOR_SETTING } from "../contracts.js";
 import { RequestQueue, RequestQueueError, publicationBlockerFor } from "../request-queue.js";
 import { readGitFilePair } from "../git-change-review.js";
@@ -176,11 +175,6 @@ export function registerRequestRoutes(
       res.status(400).json({ error: SPEC_CONTENT_REFUSAL });
       return;
     }
-    const dirtyAction = parseProtectedRootDirtyAction(body.protected_root_dirty_action);
-    if (!dirtyAction.ok) {
-      res.status(400).json({ error: dirtyAction.error });
-      return;
-    }
     if ("depends_on_id" in body) { res.status(400).json({ error: "'depends_on_id' is retired; use depends_on_ids as an array of request references." }); return; }
     if ("issues" in body) { res.status(400).json({ error: ISSUES_REFUSAL }); return; }
     if ("canonical_message" in body) { res.status(400).json({ error: CANONICAL_MESSAGE_REFUSAL, code: "change_message_required" }); return; }
@@ -208,11 +202,6 @@ export function registerRequestRoutes(
       res.status(400).json({ error: CUSTODY_TRANSFER_SUBMISSION_REFUSAL });
       return;
     }
-    if (dirtyAction.action && (payload.type ?? "merge") !== "merge") {
-      res.status(400).json({ error: "'protected_root_dirty_action' applies only to merge requests." });
-      return;
-    }
-    payload.protected_root_dirty_action = dirtyAction.action;
     const isRequestMerge = (payload.type ?? "merge") === "merge";
     if (isRequestMerge && !requestQueue.externalEffectsAllowed) {
       res.status(403).json({

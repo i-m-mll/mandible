@@ -15,9 +15,7 @@ Request statuses: `pending`, `executing`, `approved`, `needs_rebase`, `completed
 ### POST /api/requests/check
 
 Check whether a merge request is clean against its target branch and queued
-pairwise-independent merge requests. The check is read-only: it rejects tracked
-dirty worktree state and in-progress merges before using Git merge-tree objects
-without writing to the worktree.
+pairwise-independent merge requests. The check is read-only: it rejects staged changes, in-progress merges, and local edits of files the merge changes (unless they already equal the merged content), using Git merge-tree objects without writing to the worktree. Local edits of other files are left in place.
 
 **Request body:**
 
@@ -75,7 +73,6 @@ Prerequisites are canonicalized into a sorted, deduplicated set. Missing or ambi
 | `caveats` | string | no | Merge only: known limitations and uncertainty |
 | `canonical_message` | — | — | Retired; refused |
 | `post_merge_handoff` | string | no | Handoff note for next session |
-| `protected_root_dirty_action` | object | no | Merge only. What an explicit protected-root dirty policy did: `{policy, action, branch, worktree, stash, files: [{status, path}], message}`. Stored on the request and returned read-only as `protected_root_dirty_action` |
 | `issue_references` | string[] | no | Issue IDs to attach for context; not closed on merge |
 | `issue_closures` | string[] | no | Issue IDs to close on successful merge |
 | `issues` | — | — | Retired; refused. Name close-on-merge issues in `issue_closures` |
@@ -109,7 +106,7 @@ Collection errors or the 10,000-file limit reject submission explicitly.
 **Error responses:**
 - `400` — Invalid payload
 - `409` — Duplicate request exists, or merge-tree independence check found a conflict
-- `422` — Merge preflight could not run safely, such as tracked dirty state or merge-check infrastructure failure
+- `422` — Merge preflight could not run safely, such as staged changes, a local edit the merge overlaps, or merge-check infrastructure failure
 
 ```bash
 curl -X POST http://localhost:19420/api/requests \

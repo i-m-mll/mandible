@@ -127,8 +127,7 @@ export const publicationRunner: PublicationRunner = {
     await run(worktree,executable('mandible'),['request','merge',publication.branch!,
       '--title',publication.message,'--issue',publication.issue_id,'--space-publication',publication.id,'--message',
       `${publication.message}\n\nWhy:\nPublish the selected Spaces document revision while retaining an editable managed copy.`,
-      '--verification',`Frozen source ${publication.source_revision}; destination checked before writing; signed issue-linked commit ${publication.commit_sha}.`,
-      '--dirty-policy','block']);
+      '--verification',`Frozen source ${publication.source_revision}; destination checked before writing; signed issue-linked commit ${publication.commit_sha}.`]);
     const submitted = await readPublicationRequest(worktree,getPublication(db,publication.space_id,publication.id));
     if (!submitted) throw new ExportError('git_failed','Submission outcome is uncertain. Inspect this publication branch in the approvals queue before retrying; the signed proposal is retained.');
     return submitted;

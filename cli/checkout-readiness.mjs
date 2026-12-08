@@ -29,8 +29,13 @@ function submoduleDescription(submodule) {
   return 'submodule has untracked files';
 }
 
-/** Describe each tracked entry of `git status --porcelain=v2 -z` records. */
-export function trackedEntries(records) {
+/**
+ * Describe each entry of `git status --porcelain=v2 -z` records that blocks a
+ * protected sync whatever the merge changes: staged, unmerged, or submodule
+ * state. An unstaged edit of a file blocks only when the merge changes that
+ * file, which `checkout-sync.sh check` decides (issue 860330d).
+ */
+export function blockingEntries(records) {
   const entries = [];
   for (let i = 0; i < records.length; i++) {
     const record = records[i];
@@ -41,11 +46,12 @@ export function trackedEntries(records) {
     for (let n = 0; n < fields; n++) start = record.indexOf(' ', start) + 1;
     const state = record.slice(2, 4).replaceAll('.', ' ');
     const submodule = record.slice(5, 9);
+    if (kind === '2') i++;
+    if (kind !== 'u' && submodule[0] !== 'S' && state[0] === ' ') continue;
     const description = kind === 'u' ? 'unmerged'
       : submodule[0] === 'S' && state[0] === ' ' ? submoduleDescription(submodule)
-      : state[0] !== ' ' && state[1] !== ' ' ? 'staged and unstaged' : state[0] !== ' ' ? 'staged' : 'unstaged';
+      : state[1] !== ' ' ? 'staged and unstaged' : 'staged';
     entries.push(`${description} [${state}]: ${quote(record.slice(start))}`);
-    if (kind === '2') i++;
   }
   return entries;
 }
@@ -70,7 +76,7 @@ async function checkCandidateSync(root, indexPath, candidate, options) {
     try { await copyFile(indexPath, privateIndex); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     const privateOptions = { ...options, env: { ...options.env, GIT_INDEX_FILE: privateIndex } };
-    const check = await observe('bash', [fileURLToPath(new URL('./checkout-sync-check.sh', import.meta.url)), root, candidate.base, candidate.target], privateOptions);
+    const check = await observe('bash', [fileURLToPath(new URL('./checkout-sync.sh', import.meta.url)), 'check', root, candidate.base, candidate.target], privateOptions);
     if (check.status === 0) result = { status: 'clean' };
     else if (check.status === 1) result = { status: 'error', exitCode: 1, message: check.stdout.trim() };
     else result = { status: 'error', exitCode: 2, message: `Checkout sync check failed for ${quote(root)}: ${check.stderr.trim() || String(check.error)}` };
@@ -105,8 +111,8 @@ export async function checkCheckoutReadiness(checkout, candidate, env = process.
   const status = await git(['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=no', '--ignore-submodules=none']);
   if (status.status !== 0) return { status: 'error', exitCode: 2, message: `Could not inspect tracked state in checkout ${quote(root)}. This readiness check changed no checkout files.` };
   const records = status.stdout.split('\0');
-  const entries = trackedEntries(records);
-  if (entries.length) return { status: 'error', exitCode: 1, message: `Protected checkout ${quote(root)}: tracked worktree changes are present:\n${entries.map(entry => `  ${entry}`).join('\n')}\nCheckout blocked: ${entries.join('; ')} (checkout ${quote(root)}). Preserve the edits in their intended worktree, restore a clean checkout and refresh. This readiness check changed no checkout files.` };
+  const entries = blockingEntries(records);
+  if (entries.length) return { status: 'error', exitCode: 1, message: `Protected checkout ${quote(root)}: staged, unmerged or submodule changes are present:\n${entries.map(entry => `  ${entry}`).join('\n')}\nCheckout blocked: ${entries.join('; ')} (checkout ${quote(root)}). Unstage or commit them elsewhere and refresh; unstaged file edits may stay. This readiness check changed no checkout files.` };
   const lockedBeforeSync = await indexLockRefusal(indexPath, root);
   if (lockedBeforeSync) return lockedBeforeSync;
   const branch = records.find(record => record.startsWith('# branch.head '))?.slice(14);

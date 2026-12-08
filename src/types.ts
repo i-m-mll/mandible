@@ -419,11 +419,6 @@ export interface RequestInput {
   merge_head_sha?: string | null;
   /** Route-owned immutable report; never accepted from request callers. */
   change_report?: RequestChangeReport | null;
-  /**
-   * Issue 8ae6b5f — what an explicit protected-root dirty policy did before a
-   * merge submission. Validated by the route; stored on the request.
-   */
-  protected_root_dirty_action?: ProtectedRootDirtyAction | null;
   files_changed?: number;
   additions?: number;
   deletions?: number;
