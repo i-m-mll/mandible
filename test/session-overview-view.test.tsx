@@ -1,20 +1,22 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, waitFor } from './helpers/dom.js';
+import { act, cleanup, fireEvent, screen, waitFor, within } from './helpers/dom.js';
 import { render } from './helpers/notice-test-render';
 import { afterEach, expect, it, vi } from 'vitest';
-import { answerOverviewItem, ApiError, getSessionOverview, submitOverviewReview, type SessionOverview } from '../ui/src/api';
+import { annotateOverviewItem, answerOverviewItem, ApiError, getSessionOverview, submitOverviewReview, type SessionOverview } from '../ui/src/api';
 import { SessionOverviewView } from '../ui/src/views/session-overview';
 import { SessionAgentList } from '../ui/src/session/SessionAgentList';
 import { SessionOverviewList } from '../ui/src/session/SessionOverviewList';
 import { isOwnOverviewLink } from '../ui/src/session/session-overview-tabs';
 import type { OverviewItem } from '../src/contracts';
 import { overviewItemDirectives } from '../src/session-overview/review';
+import { stubBriefingEditorBounds } from './helpers/briefing-editor';
 
 vi.mock('../ui/src/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../ui/src/api')>(),
   getSessionOverview: vi.fn(),
   getSessions: vi.fn(async () => []),
   answerOverviewItem: vi.fn(async () => undefined),
+  annotateOverviewItem: vi.fn(async () => 'comment-2'),
   submitOverviewReview: vi.fn(async () => undefined),
 }));
 
@@ -49,7 +51,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-afterEach(() => { cleanup(); vi.resetAllMocks(); window.history.replaceState(null, '', '/'); window.localStorage.clear(); });
+afterEach(() => { cleanup(); vi.resetAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); window.localStorage.clear(); });
 
 it('keeps missing and failed replacement distinct from the previous resolved session', async () => {
   vi.mocked(getSessionOverview).mockImplementation(async (ref) => {
@@ -183,6 +185,19 @@ it('answers an open ask item\'s field against its current round, and sends what 
   await waitFor(() => expect(submitOverviewReview).toHaveBeenCalledWith('root', [{ round_id: 'round-2', members: ['comment-1'] }]));
 });
 
+it('retracts a field\'s answer when its selected choice is clicked again', async () => {
+  const body = ':::spec-item{key="way" type="single_choice" required="true"}\nPick one.\n::option[Left]{key="left"}\n::option[Right]{key="right"}\n:::\n';
+  const ask = { ...item(1, 'ask', body), round_id: 'round-1', directives: [] as OverviewItem['directives'] };
+  ask.directives = overviewItemDirectives(ask);
+  ask.review = { ...ask.review, answers: [{ key: 'way', response_event_id: 'answer-1', value: { option_key: 'right' }, sent: false }] };
+  render(<SessionOverviewList overview={{ ...overview('root'), items: [ask] }} />);
+  fireEvent.click(screen.getByRole('button', { name: /Item 1/ }));
+  const choices = await screen.findAllByRole('radio');
+  fireEvent.click(choices[1]);
+  await waitFor(() => expect(answerOverviewItem).toHaveBeenCalledWith('root', 1, { round_id: 'round-1', key: 'way',
+    mutation: { operation: 'retract', expected_response_event_id: 'answer-1' } }));
+});
+
 it('draws a closed item\'s answer fields read-only', async () => {
   const body = ':::spec-item{key="go" type="verdict" required="true"}\nGo?\n:::\n';
   const ask = { ...item(1, 'ask', body, true), directives: [] as OverviewItem['directives'] };
@@ -191,4 +206,25 @@ it('draws a closed item\'s answer fields read-only', async () => {
   fireEvent.click(screen.getByRole('button', { name: /Closed/ }));
   fireEvent.click(screen.getByRole('button', { name: /Item 1/ }));
   expect((await screen.findByRole('button', { name: 'Keep' }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('edits a draft comment and leaves a sent one uneditable', async () => {
+  stubBriefingEditorBounds();
+  const note = { ...item(1, 'note', 'Deploys pause Friday afternoon.'), round_id: 'round-2' };
+  const comment = (id: string, sent: boolean, quote: string) => {
+    const start = `# Item 1\n\n${note.body}`.indexOf(quote);
+    return { annotation_event_id: id, round_id: 'round-1', kind: 'comment' as const, quote, body: `On ${quote}`, replacement_text: null,
+      created_at: 1, sent, anchor: { status: 'preserved' as const, start_offset: start, end_offset: start + quote.length, quote } };
+  };
+  note.review = { ...note.review, annotations: [comment('comment-1', false, 'Friday'), comment('sent-1', true, 'afternoon')] };
+  render(<SessionOverviewList overview={{ ...overview('root'), items: [note] }} />);
+  fireEvent.click(screen.getByRole('button', { name: /Item 1/ }));
+  const card = async (body: string) => (await screen.findAllByText(body))[0].closest('article') as HTMLElement;
+  expect(within(await card('On afternoon')).queryByRole('button', { name: 'Edit', exact: true })).toBeNull();
+  fireEvent.click(within(await card('On Friday')).getByRole('button', { name: 'Edit', exact: true }));
+  const composer = await screen.findByRole('textbox', { name: 'Add a comment…' });
+  fireEvent.input(composer, { target: { value: 'Thursday too?' } });
+  fireEvent.keyDown(composer, { key: 'Enter' });
+  await waitFor(() => expect(annotateOverviewItem).toHaveBeenCalledWith('root', 1,
+    { round_id: 'round-1', mutation: { operation: 'edit', annotation_event_id: 'comment-1', body: 'Thursday too?' } }));
 });

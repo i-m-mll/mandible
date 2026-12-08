@@ -3,7 +3,7 @@ import { markdown } from '@codemirror/lang-markdown';
 import { forceParsing } from '@codemirror/language';
 import { Compartment, EditorSelection, EditorState, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/view';
-import { type Ref, useImperativeHandle, useLayoutEffect, useRef } from 'react';
+import { type Ref, useContext, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import {
   editMarkdownSource, exactMarkdownSource, externalSourceUpdate, markdownEditorRange, markdownSelection, markdownSourceRange,
   markdownValue, replaceMarkdownSource, type MarkdownSelection, type MarkdownSourceEdit, type MarkdownSourceRange,
@@ -13,11 +13,13 @@ import { markdownPreview, markdownDirectives, markdownPreviewPolicy, type Markdo
 import { markdownSyntax } from './markdown/syntax';
 import { Icon } from './icons/Icon';
 import { appTip } from './shared/AppHoverTips';
+import { CommentHighlightsContext, type CommentHighlights, commentHighlightControl } from './shared/comment-highlights';
 import './MarkdownDocument.css';
 
 export type { MarkdownDirective, MarkdownDirectiveRenderer, MarkdownDirectives } from './markdown/preview';
 export type { MarkdownSelection, MarkdownSourceRange } from './markdown/source';
-export type MarkdownRangeDecoration = MarkdownSourceRange & { id: string; className: string };
+/** A highlighted range; `continued` marks the remainder of a range that starts before this document's text. */
+export type MarkdownRangeDecoration = MarkdownSourceRange & { id: string; className: string; continued?: boolean };
 export type MarkdownDocumentHandle = {
   select: (range: MarkdownSourceRange, focus?: boolean) => void;
   edit: (edits: readonly MarkdownSourceEdit[], selection?: MarkdownSourceRange) => void;
@@ -28,6 +30,8 @@ export type MarkdownDocumentHandle = {
   reveal: (range: MarkdownSourceRange, focus?: boolean) => void;
   previewComment?: (range: MarkdownSourceRange | null) => void;
 };
+/** What a comment surface needs of the text it annotates. */
+export type CommentedDocument = Pick<MarkdownDocumentHandle, 'select' | 'bounds' | 'reveal' | 'previewComment'>;
 
 type MarkdownDocumentProps = {
   editingExtension?: import('@codemirror/state').Extension;
@@ -93,14 +97,25 @@ const commentPreview = StateField.define<DecorationSet>({
   provide: field => EditorView.decorations.from(field),
 });
 
-function commentRanges(state: EditorState, decorations: readonly MarkdownRangeDecoration[] = []) {
+/**
+ * Marks each range. A range that is a thread of the enclosing comment surface opens that thread: its first fragment,
+ * up to the end of its first line, is the thread's one tab stop. The attributes live in the decoration because
+ * CodeMirror removes attributes it did not render.
+ */
+function commentRanges(state: EditorState, decorations: readonly MarkdownRangeDecoration[] = [],
+  highlights: CommentHighlights | null = null) {
   return Decoration.set(decorations.flatMap((item) => {
     if (!Number.isSafeInteger(item.start) || !Number.isSafeInteger(item.end)) return [];
     const { from, to } = markdownEditorRange(state, item);
-    return from < to ? [Decoration.mark({
-      class: item.className,
-      attributes: { 'data-markdown-range-id': item.id },
-    }).range(from, to)] : [];
+    if (from >= to) return [];
+    const attributes: Record<string, string> = { 'data-markdown-range-id': item.id };
+    if (highlights?.active.has(item.id)) attributes['data-comment-active'] = '';
+    const mark = (start: number, end: number, extra?: Record<string, string>) =>
+      Decoration.mark({ class: item.className, attributes: { ...attributes, ...extra } }).range(start, end);
+    if (!highlights?.threads.has(item.id) || item.continued) return [mark(from, to)];
+    const control = commentHighlightControl;
+    const head = state.doc.lineAt(from).to;
+    return head > from && head < to ? [mark(from, head, control), mark(head, to)] : [mark(from, to, control)];
   }), true);
 }
 
@@ -136,6 +151,7 @@ function DocumentSurface(props: MarkdownDocumentProps & { syntax: 'markdown' | '
     editing: new Compartment(),
   }).current;
   const readOnly = props.readOnly || (props.syntax === 'markdown' && isLargeMarkdownDocument(props.value));
+  const highlights = useContext(CommentHighlightsContext);
 
   const comparison = (props: MarkdownDocumentProps & { syntax: 'markdown' | 'plain' }) => comparisonInput.of({
     agent: props.comparison,
@@ -297,9 +313,9 @@ function DocumentSurface(props: MarkdownDocumentProps & { syntax: 'markdown' | '
       editor.dispatch(replaceMarkdownSource(editor.state, props.value));
     }
     if (props.decorations?.length || editor.state.field(rangeDecorations).size > 0) {
-      editor.dispatch({ effects: setRangeDecorations.of(commentRanges(editor.state, props.decorations)) });
+      editor.dispatch({ effects: setRangeDecorations.of(commentRanges(editor.state, props.decorations, highlights)) });
     }
-  }, [props.value, props.decorations]);
+  }, [props.value, props.decorations, highlights]);
 
   useLayoutEffect(() => {
     view.current?.dispatch({ effects: [

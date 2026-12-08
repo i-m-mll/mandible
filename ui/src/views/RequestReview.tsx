@@ -184,6 +184,17 @@ export function useRequestReview(id: string, status: string, updatedAt: unknown,
     });
     await refresh();
   };
+  const edit = async (annotation: RequestReviewComment, body: string) => {
+    const current = permission.current;
+    if (!current.available || !current.data?.active_annotation_event_ids?.includes(annotation.annotation_event_id)) {
+      throw new Error('This comment can no longer be edited.');
+    }
+    const edited = await annotateRequestReview(id, current.data.precondition, annotation.document_binding_id, {
+      operation: 'edit', annotation_event_id: annotation.annotation_event_id, body,
+    });
+    await refresh();
+    comments.select(edited);
+  };
   const changeThread = async (comment: RequestReviewComment, mutation: ReviewThreadMutation) => {
     const current = permission.current;
     if (!current.threadAvailable || !current.data?.annotations.some(note => note.annotation_event_id === comment.annotation_event_id)) {
@@ -209,6 +220,7 @@ export function useRequestReview(id: string, status: string, updatedAt: unknown,
     const draft = data?.status === 'pending' && !!data.active_annotation_event_ids?.includes(comment.annotation_event_id);
     const writable = threadAvailable && comment.annotation_kind === 'comment';
     const resolved = comment.thread.resolved;
+    const deletable = draft && available && !comment.thread.events.length;
     return {
       id: comment.annotation_event_id, quote: comment.quote, range: range(comment),
       author: comment.author?.display_name ?? null, provider: providerOf(comment.author), createdAt: comment.created_at,
@@ -217,7 +229,8 @@ export function useRequestReview(id: string, status: string, updatedAt: unknown,
         ? [{ id: event.id, author: event.author?.display_name ?? null, provider: providerOf(event.author),
           createdAt: event.created_at, body: event.body }]
         : []),
-      onDelete: draft && available && !comment.thread.events.length ? () => remove(comment) : undefined,
+      onDelete: deletable ? () => remove(comment) : undefined,
+      onEdit: deletable && comment.annotation_kind === 'comment' ? body => edit(comment, body) : undefined,
       onResolve: writable && !resolved ? () => changeThread(comment, { operation: 'resolve' }) : undefined,
       onReopen: writable && resolved ? () => changeThread(comment, { operation: 'reopen' }) : undefined,
       onReply: writable && !resolved ? body => changeThread(comment, { operation: 'reply', body }) : undefined,

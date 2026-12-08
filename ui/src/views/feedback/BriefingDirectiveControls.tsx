@@ -5,6 +5,7 @@ import { appTip } from '../../components/shared/AppHoverTips';
 import {
   MarkdownDocument, type MarkdownDocumentHandle, type MarkdownRangeDecoration, type MarkdownSelection,
 } from '../../components/MarkdownDocument';
+import { fromSlice, sliceDecorations } from '../../components/markdown/source-slice';
 import type { BriefingDirectiveItem, BriefingResponseValue } from '../../api';
 
 type DirectiveControlsItem = { id: string; directive: NonNullable<BriefingDirectiveItem['directive']>;
@@ -41,8 +42,8 @@ export function BriefingDirectiveControls({ item, source, current, canInteract, 
       const verdict = current && 'verdict' in current ? current.verdict : null;
       control = (
         <div id={controlId} className="briefing-directive__compact-controls briefing-directive__verdict" role="group" aria-labelledby={promptId} aria-required={item.revision.required} aria-describedby={describedBy}>
-          <ContextualAction presentation="compact" aria-label="Keep" title="Keep" aria-pressed={verdict === 'keep'} disabled={!canInteract} onClick={() => onDirectiveValue?.(item.id, { verdict: 'keep' })}><Icon name="keep" /></ContextualAction>
-          <ContextualAction presentation="compact" aria-label="Dismiss" title="Dismiss" aria-pressed={verdict === 'dismiss'} disabled={!canInteract} onClick={() => onDirectiveValue?.(item.id, { verdict: 'dismiss' })}><Icon name="discard" /></ContextualAction>
+          <ContextualAction presentation="compact" aria-label="Keep" title="Keep" aria-pressed={verdict === 'keep'} disabled={!canInteract} onClick={() => onDirectiveValue?.(item.id, verdict === 'keep' ? null : { verdict: 'keep' })}><Icon name="keep" /></ContextualAction>
+          <ContextualAction presentation="compact" aria-label="Dismiss" title="Dismiss" aria-pressed={verdict === 'dismiss'} disabled={!canInteract} onClick={() => onDirectiveValue?.(item.id, verdict === 'dismiss' ? null : { verdict: 'dismiss' })}><Icon name="discard" /></ContextualAction>
         </div>
       );
     } else if (type === 'single_choice' || type === 'multi_choice') {
@@ -60,6 +61,7 @@ export function BriefingDirectiveControls({ item, source, current, canInteract, 
                 value={option.key}
                 checked={selected.has(option.key)}
                 disabled={!canInteract}
+                onClick={type === 'single_choice' && selected.has(option.key) ? () => onDirectiveValue?.(item.id, null) : undefined}
                 onChange={() => {
                   if (type === 'single_choice') onDirectiveValue?.(item.id, { option_key: option.key });
                   else {
@@ -107,7 +109,7 @@ export function BriefingDirectiveControls({ item, source, current, canInteract, 
         <fieldset id={controlId} className="briefing-directive__rating" aria-labelledby={promptId} aria-required={item.revision.required} aria-invalid={Boolean(error)} aria-describedby={describedBy}>
           <legend className="sr-only">Rating from 1 to 5</legend>
           {[1, 2, 3, 4, 5].map((value) => (
-            <label key={value}><input type="radio" name={`${radioGroupScope}-${controlId}-rating`} value={value} checked={rating === value} disabled={!canInteract} onClick={() => onDirectiveValue?.(item.id, { rating: value })} /><span>{value}</span></label>
+            <label key={value}><input type="radio" name={`${radioGroupScope}-${controlId}-rating`} value={value} checked={rating === value} disabled={!canInteract} onClick={() => onDirectiveValue?.(item.id, rating === value ? null : { rating: value })} /><span>{value}</span></label>
           ))}
         </fieldset>
       );
@@ -123,6 +125,9 @@ export function BriefingDirectiveControls({ item, source, current, canInteract, 
           <span><small>{selectedIndex + 1} of {variants.length}</small></span>
           <ContextualAction presentation="compact" aria-label="Next text variant" disabled={!canInteract || selectedIndex === variants.length - 1}
             onClick={() => onDirectiveValue?.(item.id, { option_key: variants[selectedIndex + 1].key })}><Icon name="nextChange" /></ContextualAction>
+          {selectedKey !== null && <ContextualAction presentation="compact" className="briefing-directive__clear" aria-label="Clear response"
+            {...appTip('Clear response')} disabled={!canInteract} onClick={() => onDirectiveValue?.(item.id, null)}>
+            <Icon name="clearVerdict" /></ContextualAction>}
         </div>
       ) : null;
     }
@@ -134,39 +139,22 @@ export function BriefingDirectiveControls({ item, source, current, canInteract, 
     );
   };
 
-  const clearResponseAction = (item: DirectiveControlsItem, current: BriefingResponseValue | null, promptId: string) => (
-    <span className="briefing-directive__clear-slot">
-      {current ? (
-        <ContextualAction className="briefing-directive__clear" aria-label="Clear response" title="Clear response"
-          aria-describedby={promptId} disabled={!canInteract} onClick={() => {
-            setTextEdit('');
-            onDirectiveValue?.(item.id, null);
-          }}><Icon name="clearVerdict" /></ContextualAction>
-      ) : null}
-    </span>
-  );
-
-
   const directive = item.directive;
   const variants = item.revision.variants ?? [];
   const value = current && 'option_key' in current ? current.option_key : null;
   const span = variants.find((variant) => variant.key === value) ?? variants[0] ?? directive;
-  const start = span.body_start_offset;
-  const end = span.body_end_offset;
+  const slice = { start: span.body_start_offset, end: span.body_end_offset };
+  const { start, end } = slice;
   const quote = source.slice(start, end);
-  const relativeDecorations = decorations.flatMap((range) => range.start < end && range.end > start
-    ? [{ ...range, start: Math.max(range.start, start) - start, end: Math.min(range.end, end) - start }]
-    : []);
   return (
     <section className="briefing-directive" aria-labelledby={promptId}>
       <div id={promptId}>
         <MarkdownDocument value={quote} readOnly ariaLabel="Directive text" previewPolicy={BRIEFING_MARKDOWN_PREVIEW}
-          documentRef={documentRef} decorations={relativeDecorations} onDecorationClick={onDecorationClick}
-          onSelectionChange={(selection) => onSelect({ ...selection, start: selection.start + start, end: selection.end + start })} />
+          documentRef={documentRef} decorations={sliceDecorations(slice, decorations)} onDecorationClick={onDecorationClick}
+          onSelectionChange={(selection) => onSelect(fromSlice(slice, selection))} />
       </div>
       <div className="briefing-directive__controls">
         {responseControls(item, current, promptId)}
-        {clearResponseAction(item, current, promptId)}
         {onComment && <ContextualAction aria-label="Comment on directive" {...appTip('Comment')} disabled={!canInteract}
           onClick={() => onComment({ start, end, quote })}><Icon name="comment" /></ContextualAction>}
       </div>

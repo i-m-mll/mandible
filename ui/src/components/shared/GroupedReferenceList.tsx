@@ -67,7 +67,8 @@ export function GroupedReferenceList({ groups, fold }: { groups: readonly Refere
 /**
  * A row of a grouped reference list: the reference, an optional one-line summary after it, content shown only while
  * the row is hovered or focused (icon actions, then hover-only facts), trailing state at the right edge, and an
- * optional detail below. The hover content takes its width from the reference and summary, never from `trailing`.
+ * optional detail below. The hover content takes its width from the reference and summary, never from `trailing`; the
+ * detail spans the reference and hover columns, so revealing the hover content never reflows it.
  */
 export function ReferenceRow({ reference, summary, hover, actions, trailing, detail, className, ...rest }: {
   reference: ReactNode;
@@ -85,7 +86,6 @@ export function ReferenceRow({ reference, summary, hover, actions, trailing, det
           {reference}
           {summary}
         </div>
-        {detail}
       </div>
       {revealed && (
         <div className="reference-row__hover contextual-hover contextual-action-scope">
@@ -94,6 +94,7 @@ export function ReferenceRow({ reference, summary, hover, actions, trailing, det
         </div>
       )}
       {trailing && <div className="reference-row__trailing">{trailing}</div>}
+      {detail && <div className="reference-row__detail">{detail}</div>}
     </div>
   );
 }

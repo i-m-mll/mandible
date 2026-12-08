@@ -376,13 +376,6 @@
   gap: var(--space-2);
 }
 
-.briefing-directive__clear-slot {
-  display: grid;
-  width: 1.3em;
-  height: 1.3em;
-  place-items: center;
-}
-
 .briefing-directive__compact-controls {
   display: inline-grid;
   grid-auto-flow: column;
@@ -502,10 +495,8 @@ textarea.briefing-directive__text {
   outline-offset: 1px;
 }
 
-.briefing-directive__clear {
-  width: 1.3em;
-  height: 1.3em;
-  padding: .2em;
+.briefing-directive:not(:hover, :focus-within) .briefing-directive__clear {
+  visibility: hidden;
 }
 
 .briefing-directive__error {

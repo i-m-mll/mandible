@@ -78,20 +78,6 @@
   display: none;
 }
 
-.document-comments__gutter {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-end: calc(-1 * var(--space-4));
-  inline-size: var(--app-header-control-size);
-  pointer-events: none;
-}
-
-.document-comments__gutter > div {
-  position: absolute;
-  inset-inline: 0;
-  pointer-events: auto;
-}
-
 .document-comment {
   position: relative;
   display: flex;
@@ -113,6 +99,12 @@
 
 [data-markdown-range-id].review-range[data-comment-active] {
   background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+[data-markdown-range-id].review-range[tabindex]:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+  border-radius: var(--radius-sm);
 }
 
 .document-comment[data-draft=true] {
@@ -229,35 +221,26 @@
   }
 }
 
-.document-comment-surface[data-comment-margin=true] > .document-comment-surface__layout:has(> :is(.document-comments__margin, .document-comments__composer)) {
+.document-comment-surface[data-comment-margin=true] > .document-comment-surface__layout:has(> .document-comments__margin) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
 }
 
 .document-comment-surface[data-comment-margin=true] > .document-comment-surface__layout
-  > :is(.document-comment-surface__text, .document-comments__margin, .document-comments__composer) {
+  > :is(.document-comment-surface__text, .document-comments__margin) {
   grid-area: 1 / 1;
   min-inline-size: 0;
 }
 
-.document-comment-surface[data-comment-margin=true] > .document-comment-surface__layout
-  > :is(.document-comments__margin, .document-comments__composer) {
+.document-comment-surface[data-comment-margin=true] > .document-comment-surface__layout > .document-comments__margin {
   justify-self: start;
   inline-size: var(--comment-card-width);
   margin-inline-start: var(--comment-margin-start);
-}
-
-.document-comment-surface[data-comment-margin=true] > .document-comment-surface__layout > .document-comments__margin {
   display: flow-root;
 }
 
-.document-comment-surface[data-comment-margin=true] > :is(.document-comments__gutter, .document-comments__thread-popover) {
+.document-comment-surface[data-comment-margin=true] > .document-comments__thread-popover {
   display: none;
 }
 
-.document-comment-surface[data-comment-margin=true] > .document-comment-surface__layout > .document-comments__composer {
-  position: relative;
-  inset: auto;
-  margin-block-start: var(--comment-top);
-}

@@ -1,6 +1,7 @@
 // The user's review of overview items: rounds stored on first use, one submit
 // across items as unsigned checkpoint submissions with one waking notice, drafts
-// that outlive an edit, and closing an item from the overview.
+// that outlive an edit and can be edited on their own round, and closing an item
+// from the overview.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { AmbientProviderIdentity } from "../src/ambient-provider-identity.js";
@@ -116,6 +117,23 @@ describe("overview item review", () => {
       .get(original.round_id)).toEqual({ text: "# Deploy window\n\nDeploys pause Friday afternoon." });
   });
 
+  it("edits a draft carried across an agent's edit in place, on the round it was made on", async () => {
+    await add("note", "Deploy window", "Deploys pause Friday afternoon.");
+    await comment(1, "Friday afternoon", "Thursday too?");
+    const [draft] = (await item(1)).review.annotations;
+    await call("PATCH", "/api/overview/items/1", { body: "Deploys pause Friday afternoon and Thursday evening." }, agent);
+
+    const edit = (id: string, body: string) => user("/items/1/annotations",
+      { round_id: draft.round_id, mutation: { operation: "edit", annotation_event_id: id, body } });
+    const edited = await edit(draft.annotation_event_id, "And Monday?");
+    expect(edited.status).toBe(201);
+    expect((await item(1)).review.annotations).toEqual([expect.objectContaining({
+      annotation_event_id: edited.body.event_id, round_id: draft.round_id, quote: "Friday afternoon", body: "And Monday?",
+      sent: false, anchor: draft.anchor,
+    })]);
+    expect((await edit(draft.annotation_event_id, "Tuesday?")).status).toBe(409);
+  });
+
   it("refuses a submit of a review that changed since it was shown", async () => {
     await add("note", "Deploy window", "Deploys pause Friday afternoon.");
     await comment(1, "Friday", "Which Friday?");
@@ -138,5 +156,17 @@ describe("overview item review", () => {
     expect(notices()).toMatchObject([{ subject_kind: "overview_close", text: 'Mandible: the user closed overview item 1, "Stop the idle host?".' }]);
     expect(woken).toEqual([]);
     expect((await comment(1, "idle", "late")).body.code).toBe("item_state_conflict");
+  });
+
+  it("lets the user reopen a closed item, and tells the session without a wake", async () => {
+    await add("ask", "Stop the idle host?");
+    expect((await user("/items/1/reopen", {})).body.code).toBe("item_state_conflict");
+    await user("/items/1/close", {});
+    const reopened = await user("/items/1/reopen", {});
+    expect(reopened.body.item.state).toMatchObject({ status: "open" });
+    expect(notices().map((notice) => notice.subject_kind)).toEqual(["overview_close", "overview_reopen"]);
+    expect(notices()[1]).toMatchObject({ text: 'Mandible: the user reopened overview item 1, "Stop the idle host?".' });
+    expect(woken).toEqual([]);
+    expect((await comment(1, "idle", "now")).status).toBe(201);
   });
 });

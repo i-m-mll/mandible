@@ -930,7 +930,7 @@
 .chat-right-sidebar__content {
   --chat-content-inline-inset: 18px;
   min-height: 0;
-  padding: 16px var(--chat-content-inline-inset);
+  padding: var(--space-6) var(--chat-content-inline-inset) var(--space-4);
 }
 
 .chat-right-sidebar__detail {
