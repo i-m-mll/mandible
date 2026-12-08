@@ -1,3 +1,4 @@
+import { onLayerEvent } from './notesShield';
 import { createRoot } from 'react-dom/client';
 import { INTERFACE_NOTES_EMBED, type EmbedControl } from '../../../src/interface-notes/contract';
 import embedStyles from 'mandible-embed-styles';
@@ -65,7 +66,7 @@ async function mount(): Promise<void> {
   });
 
   const root = createHost(current);
-  const ports: InterfaceNotesMenuPorts = { transport, Notice };
+  const ports: InterfaceNotesMenuPorts = { transport, Notice, layerEvents: onLayerEvent };
   mountTree(current, root, <><EmbedToolbar appName={identity.project.name} /><InterfaceNotesMenu ports={ports} /></>);
   const stop = startInterfaceNotes();
   current.cleanups.push(() => { stop(); });

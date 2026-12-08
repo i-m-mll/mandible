@@ -7,6 +7,7 @@ import {
 } from '../../../src/interface-notes/contract';
 import { appTip } from '../components/shared/AppHoverTips';
 import { useAnchoredMenu, type AnchoredMenuPlacement } from '../hooks/useAnchoredMenu';
+import type { LayerEvents } from './notesShield';
 import { InterfaceNotesApiError, type InterfaceNotesTransport } from './notesTransport';
 import { getInterfaceNotesSnapshot, markFiled, reconcile, setLoadedIssue, useInterfaceNotes } from './interfaceNotesStore';
 import './InterfaceNotesMenu.css';
@@ -29,6 +30,8 @@ export type InterfaceNotesMenuPorts = {
     /** Stages the notes, in this order, on the selected Chat's draft and shows it; returns a refusal message or null. */
     stage(notes: readonly InterfaceNote[]): string | null;
   };
+  /** In the embed, where the menu is in a notes layer: the layers' events, which the page's window and document never see. */
+  layerEvents?: LayerEvents;
   /** Mandible only: the display id and title of the loaded issue. */
   issueTitle?(issueRef: string): Promise<{ id: string; title: string }>;
 };
@@ -135,7 +138,7 @@ export function InterfaceNotesMenu({ ports }: { ports: InterfaceNotesMenuPorts }
 }
 
 function OpenMenu({ request: opened, ports }: { request: MenuRequest; ports: InterfaceNotesMenuPorts }): JSX.Element {
-  const { transport, Notice, chat, issueTitle } = ports;
+  const { transport, Notice, chat, issueTitle, layerEvents } = ports;
   const { unfiled, loadedIssue } = useInterfaceNotes();
   const anchorRef = useMemo(() => ({ current: opened.anchor }), [opened]);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -155,6 +158,7 @@ function OpenMenu({ request: opened, ports }: { request: MenuRequest; ports: Int
     onDismiss: dismiss,
     onEscape: title === null ? undefined : () => setTitle(null),
     placement: opened.placement,
+    layerEvents,
   });
   const visible = style?.visibility === 'visible';
 

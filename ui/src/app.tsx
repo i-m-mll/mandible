@@ -1,3 +1,4 @@
+import './annotation/notesShield';
 import { IntegrationIntroduction } from './components/AgentIntegrations';
 import { SESSION_OPEN_TARGET_SETTING, SessionOpenTargetContext, sessionOpenTarget } from './session-open-target';
 import { Icon, type IconName } from './components/icons/Icon';
