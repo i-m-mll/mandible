@@ -1,15 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import type { SqliteStatement } from "./sqlite.js";
 import type { Db } from "./db.js";
 import type { Logger, LogLevel } from "./types.js";
 import { stderrLogRotationRecord } from "./stderr-log-chain.js";
+import { getMandibleCacheDir } from "./platform-paths.js";
 
 const LEVELS: LogLevel[] = ["debug", "info", "warn", "error"];
-const DEFAULT_LOG_FILE_PATH = path.join(os.homedir(), ".cache", "mandible", "launchd-stderr.log");
+const DEFAULT_LOG_FILE_PATH = path.join(getMandibleCacheDir(), "launchd-stderr.log");
 const DEFAULT_STDERR_MAX_BYTES = 16 * 1024 * 1024;
 const DEFAULT_STDERR_KEEP_SEGMENTS = 5;
 const PERSIST_MIN_INDEX = LEVELS.indexOf("info");

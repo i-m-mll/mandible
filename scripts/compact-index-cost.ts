@@ -51,26 +51,18 @@ function publish(id:string,blocks:ReturnType<typeof normalized>[],count=blocks.l
 }
 try {
   const publications=cases.map((value,id)=>publish('case-'+id,[normalized(value)]));
-  const factDb=new SqliteDatabase(path.join(root,'index.v19'),{readonly:true});
-  const ids=cases.map((_,id)=>(factDb.prepare('SELECT cache_id FROM cache_conversations WHERE conversation_id=? AND ready=1').get('case-'+id) as {cache_id:number}).cache_id);
-  const scalar=factDb.prepare('SELECT flags,execution_kind,execution_count FROM cache_display_fragments WHERE cache_conversation_id=? AND position=0');
-  const operations=factDb.prepare('SELECT category,count,native_name,other_kind FROM cache_fragment_operations WHERE cache_conversation_id=? AND position=0 ORDER BY ordinal');
-  const steps=factDb.prepare('SELECT shell,forwarding FROM cache_execution_steps WHERE cache_conversation_id=? AND position=0 ORDER BY ordinal');
-  const readFact=(id:number)=>{const facts=scalar.all(ids[id]) as Array<{flags:number;execution_kind:number|null;execution_count:number|null}>;sink+=facts.reduce((sum,row)=>sum+row.flags+(row.execution_count??0),0);for(const row of operations.all(ids[id]) as Array<{category:number;count:number}>)sink+=row.category+row.count;for(const row of steps.all(ids[id]) as Array<{shell:string|null;forwarding:number}>)sink+=row.forwarding+(row.shell?.length??0);};
   const read=(id:number)=>{const value=cache.readPresentationIndex('case-'+id,'one',epochs)!;sink+=value.fragments.length+value.positions.length;};
   const reports=cases.map((value,id)=>{
     const file=path.join(root,id+'.json');fs.writeFileSync(file,JSON.stringify(value));
     const samples=Array.from({length:repeats},()=>({
       derive_available_ms:time(()=>{const facts=derive(value);sink+=facts.flags+(facts.operations?.length??0);}),
       acquire_parse_derive_ms:time(()=>{const facts=derive(JSON.parse(fs.readFileSync(file,'utf8')));sink+=facts.flags+(facts.operations?.length??0);}),
-      read_compact_ms:time(()=>readFact(id)),
       full_index_reader_ms:time(()=>read(id)),
       derive_compact_ms:time(()=>{const facts=compact[id];sink+=facts.flags+compactToolRunFacts(facts.operations??[]).length;}),
     }));
     return {name:value.name,source_bytes:fs.statSync(file).size,
       invocation_reuse:{complete_plan:1,bounded_acquisition:1,hydrated_rows:'source is already acquired for details'},samples};
   });
-  factDb.close();
   const longBlocks=Array.from({length:window},(_,index)=>normalized(cases[index%cases.length],index));
   const longPublication=publish('selected',longBlocks);
   const complete=Array.from({length:repeats},()=>{const started=performance.now();const index=cache.readPresentationIndex('selected','one',epochs)!;
@@ -79,7 +71,7 @@ try {
   const bounded=Array.from({length:repeats},()=>{const started=performance.now();const result=cache.readDisplayContext('selected','one',longBlocks.map(block=>block.position),epochs)!;sink+=result.fragments.length;return performance.now()-started;});
   const append=publish('selected',[normalized(cases[1],window)],window+1,'two','one');
   cache.close();cacheClosed=true;
-  const db=new SqliteDatabase(path.join(root,'index.v19'),{readonly:true});
+  const db=new SqliteDatabase(cache.cachePath,{readonly:true});
   const storage=db.prepare(`SELECT name,SUM(pgsize) AS allocated,SUM(payload) AS payload,SUM(unused) AS unused FROM dbstat GROUP BY name ORDER BY allocated DESC`).all();db.close();
-  console.log(JSON.stringify({schema:'compact-semantic-cost@1',runtime:Bun.version,repeats,iterations,publications,long_publication:longPublication,append,storage,owned_tables:CONVERSATION_CACHE_FORMAT.tables,reports,complete_128_plan_ms:complete,bounded_128_acquisition_ms:bounded,sink},null,2));
+  console.log(JSON.stringify({schema:'compact-semantic-cost@1',runtime:Bun.version,repeats,iterations,publications,long_publication:longPublication,append,storage,owned_tables:Object.keys(CONVERSATION_CACHE_FORMAT.tables),reports,complete_128_plan_ms:complete,bounded_128_acquisition_ms:bounded,sink},null,2));
 } finally {if(!cacheClosed)cache.close();fs.rmSync(root,{recursive:true,force:true});}

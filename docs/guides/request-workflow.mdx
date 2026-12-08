@@ -52,52 +52,15 @@ Description, `Verification:` and `Caveats:`. Requests carry no separate spec; a 
 belongs in a tracked document registered as an artifact and linked to the
 issue.
 
-### Protected-Root Dirty Policy
+### Local Edits in the Protected Checkout
 
-Before submitting a merge, `mandible request merge` checks the protected-branch worktree.
-It never restores, checks out, cleans, or otherwise discards dirty files. The
-default policy is `block`: tracked, staged, or untracked dirtiness causes the
-request to fail with the exact file list.
+The protected checkout may carry the owner's uncommitted edits, for example files an application writes as the owner works. A merge leaves them in place unless they overlap it. Submission, approval readiness and execution apply one rule, the dry run of the sync the merge performs (`cli/checkout-sync.sh check`, Git's two-tree `read-tree -m -u`):
 
-Override one request explicitly with:
+- An unstaged edit of a file the merge does not change stays in place, across the approval wait and the merge. The CLI and the executor name such files.
+- An edit of a file the merge changes blocks, and the refusal names that file. If the file on disk already equals its merged content (edited, added or deleted to match), it does not block; the merge adopts it as it is.
+- Staged changes block: the index must equal the target before the sync.
 
-```bash
-mandible request merge feature/add-dark-mode \
-  --title "Merge feature/add-dark-mode: dark mode support" \
-  --issue abc1234 \
-  --dirty-policy branch-off
-```
-
-Repos can set their default in `mandible.toml` or `.mandible.toml`:
-
-```toml
-[request.protected_root_dirty]
-default_policy = "block"
-allow_untracked = false
-branch_prefix = "shelve/protected-root"
-include_untracked = true
-```
-
-Supported policies:
-
-| Policy | Behavior |
-| --- | --- |
-| `block` | Fail without modifying the protected root. |
-| `allow-untracked` | Continue only when all dirtiness is untracked files. |
-| `stash` | Preserve dirty state as a stash commit under `refs/mandible/protected-root-dirty/`, outside the stash stack every worktree shares, then continue. Restore it with `git stash apply --index <sha>`. |
-| `branch-off` | Move dirty state to a `shelve/protected-root-*` branch and worktree, then continue. |
-
-When `allow-untracked`, `stash`, or `branch-off` lets a submission continue, the
-CLI prints the stash, branch, and worktree details and sends the action with the
-request. Mandible stores it on the request as `protected_root_dirty_action`,
-and the approval page shows it read-only under
-**Protected-root changes**, so the reviewer can see where uncommitted work went.
-
-After the explicit dirty policy is resolved, request submission and approved
-merge execution both use the same `mandible request check` for tracked dirty state
-and merge-tree conflict prediction. User-specific worktree hygiene, such as
-symlink repair, should be configured as an explicit policy hook rather than as
-part of the core merge predicate.
+Nothing is fingerprinted at submission; an edit made during the approval wait is judged at execution by the same rule. Mandible never stashes, restores, checks out or discards the owner's files. After the sync, the executor checks that `HEAD` is the merge, the index is the merged tree, and no file the merge changed differs from it on disk.
 
 ### What Gets Submitted
 
@@ -200,7 +163,7 @@ If the merge doesn't complete within 10 minutes (e.g., git hangs on a network op
 
 ## 7. Post-Merge Hooks
 
-After a successful merge (exit code 0), Mandible runs any configured request hooks. For example, a repository might have hooks that:
+After a successful merge (exit code 0), Mandible runs any configured request hooks, and the target checkout's native Git `post-commit` and `post-merge` hooks, whether or not the merge needed approval. Publication moves the ref itself, so Git does not fire these hooks; Mandible runs them once each, as Git would. For example, a repository might have hooks that:
 
 - Rebuild dist files if source changed.
 - Restart the Mandible daemon if its own dist changed.
@@ -216,7 +179,7 @@ Hooks run sequentially. Their output is streamed to the same SSE channel, prefix
 [hook: restart-daemon] ok (890ms)
 ```
 
-Hook failures are logged but don't change the request result — the merge already succeeded.
+A hook failure does not change the request result, since the merge already succeeded, but it is reported: the notice to the session that answers for the request names the failed hook and ends with the last lines of its output, where its stderr is, and `mandible request show` lists the same.
 
 ## 8. Result Recording
 

@@ -29,13 +29,16 @@ it('hydrates the annotated native indexed batch through the public reading route
     const parsed=(await new CodexParser().parse(file))!;
     const isolatedInput={filePath:file,raw:JSON.stringify(fixture.records[1])+'\n',nativeSessionId:'native-batch',baseBlockCount:1,baseRecordCount:2,sourceHash:'fixture',sourceMtime:0};
     const unpaired=(await new CodexParser().parseIncremental(isolatedInput))!.blocks[0];
-    const identity={id:fixture.call_id,name:'exec',kind:'custom_tool_call'};
-    const admitted=(await new CodexParser().parseIncremental({...isolatedInput,displayToolCalls:[identity]}))!.blocks[0];
+    const call=parsed.blocks[0];
+    const resolving=(block:typeof call)=>({toolCall:async (id:string)=>id===block.metadata.tool_id?block:undefined,cell:async ()=>undefined});
+    expect(call.metadata.tool_id).toBe(fixture.call_id);
+    const admitted=(await new CodexParser().parseIncremental({...isolatedInput,resolver:resolving(call)}))!.blocks[0];
     expect(admitted.metadata.display_tool_frame).toEqual(parsed.blocks[1].metadata.display_tool_frame);
     expect(admitted.content).toBe(unpaired.content);
-    expect(admitted.metadata.chat_item).toEqual(unpaired.metadata.chat_item);
+    expect(admitted.metadata.chat_item).toEqual(parsed.blocks[1].metadata.chat_item);
     expect(normalizedPositionIdentity(admitted)).toBe(normalizedPositionIdentity(unpaired));
-    for(const wrong of [{...identity,id:'different-call'},{...identity,kind:'function_call'}]) expect((await new CodexParser().parseIncremental({...isolatedInput,displayToolCalls:[wrong]}))!.blocks[0].metadata.display_tool_frame).toBeUndefined();
+    for(const wrong of [{...call.metadata,tool_id:'different-call'},{...call.metadata,tool_kind:'function_call'}])
+      expect((await new CodexParser().parseIncremental({...isolatedInput,resolver:resolving({...call,metadata:wrong})}))!.blocks[0].metadata.display_tool_frame).toBeUndefined();
     db.prepare(`INSERT INTO conversations(id,source,source_hash,source_mtime,title,started_at,session_id,block_count,created_at,updated_at)
       VALUES('native-batch','codex',?,?,'Native batch','2026-11-02','native-batch',?,'2026-11-02','2026-11-02')`)
       .run(parsed.conversation.source_hash,parsed.conversation.source_mtime,parsed.blocks.length);

@@ -256,27 +256,100 @@ describe("atomic merge", () => {
     expect(git(["rev-parse", "HEAD"], path.join(repo, bump.path))).toBe(bump.base);
   });
 
-  it("reuses the candidate but names a tracked edit arriving after cached preflight without changing refs or index", () => {
-    const base = git(["rev-parse", "main"]);
-    const head = git(["rev-parse", "feature/atomic"]);
-    const cached = candidate(base, head);
-    const index = fs.readFileSync(path.join(repo, ".git", "index"));
-    const invocation = atomicInvocation(base, head, cached, {
-      MANDIBLE_REQUEST_PREFLIGHT_BASE_SHA: base, MANDIBLE_REQUEST_SKIP_MERGE_PREFLIGHT: "1",
-    }, true);
-    invocation.args[1] = invocation.args[1]!.replace("run_merge_preflight() { :; }\n",
-      "eval \"cached_$(declare -f run_merge_preflight)\"\nrun_merge_preflight() { cached_run_merge_preflight \"$@\" || return; printf 'Edit after preflight\\n' > shared.txt; }\n");
-    const result = spawnSync("bash", invocation.args, { ...invocation.options, encoding: "utf8", timeout: 10_000 });
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(fs.realpathSync(repo));
-    expect(result.stderr).toContain("unstaged [ M]: shared.txt");
-    expect(result.stderr).toContain("This readiness check changed no checkout files");
-    const reason = describeRequestExecutionFailure(result.stderr, result.status);
-    expect(reason).toContain("Checkout blocked: unstaged [ M]: shared.txt");
-    expect(git(["rev-parse", "main"])).toBe(base);
-    expect(fs.readFileSync(path.join(repo, ".git", "index"))).toEqual(index);
-    expect(fs.readFileSync(path.join(repo, "shared.txt"), "utf8")).toBe("Edit after preflight\n");
-    expect(result.stderr).not.toContain("MANDIBLE_MERGE_PREPARED");
+  describe("local edits in the protected checkout (issue 860330d)", () => {
+    /** Add a commit to feature/atomic that sets (or, for null, deletes) the given files. */
+    function extendFeature(files: Record<string, string | null>): void {
+      const index = path.join(repo, ".git", "extend-index");
+      const env = { GIT_INDEX_FILE: index };
+      git(["read-tree", "feature/atomic"], repo, env);
+      for (const [name, content] of Object.entries(files)) {
+        if (content === null) { git(["update-index", "--force-remove", "--", name], repo, env); continue; }
+        const blob = spawnSync("git", ["hash-object", "-w", "--stdin"], { cwd: repo, input: content, encoding: "utf8" }).stdout.trim();
+        git(["update-index", "--add", "--cacheinfo", `100644,${blob},${name}`], repo, env);
+      }
+      const tree = git(["write-tree"], repo, env);
+      fs.rmSync(index);
+      const next = git(["commit-tree", tree, "-p", "feature/atomic", "-m", "extend"], repo,
+        { GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@localhost", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@localhost" });
+      git(["update-ref", "refs/heads/feature/atomic", next]);
+    }
+    const read = (name: string) => fs.readFileSync(path.join(repo, name), "utf8");
+    function land(edit?: string) {
+      const base = git(["rev-parse", "main"]);
+      const head = git(["rev-parse", "feature/atomic"]);
+      const index = fs.readFileSync(path.join(repo, ".git", "index"));
+      const invocation = atomicInvocation(base, head, candidate(base, head), {}, true);
+      if (edit) {
+        invocation.args[1] = invocation.args[1]!.replace("run_merge_preflight() { :; }\n", `run_merge_preflight() { ${edit}; }\n`);
+      }
+      const result = spawnSync("bash", invocation.args, { ...invocation.options, encoding: "utf8", timeout: 10_000 });
+      return { result, base, index };
+    }
+    function expectUnchanged({ result, base, index }: ReturnType<typeof land>) {
+      expect(result.status, result.stderr).toBe(1);
+      expect(git(["rev-parse", "main"])).toBe(base);
+      expect(fs.readFileSync(path.join(repo, ".git", "index"))).toEqual(index);
+      expect(result.stderr).not.toContain("MANDIBLE_MERGE_PREPARED");
+    }
+
+    it("lands past an edit of a file the merge does not change, keeping and naming it", () => {
+      write("shared.txt", "owner edit\n");
+      const { result, base } = land();
+      expect(result.status, result.stderr).toBe(0);
+      expect(git(["rev-parse", "main^1"])).toBe(base);
+      expect(read("feature.txt")).toBe("feature\n");
+      expect(read("shared.txt")).toBe("owner edit\n");
+      expect(git(["diff", "--name-only"])).toBe("shared.txt");
+      expect(git(["diff", "--cached", "--name-only"])).toBe("");
+      expect(result.stderr).toMatch(/left in place[^\n]*\n\s+shared\.txt/);
+    });
+
+    it("refuses an edit of a file the merge changes, naming only that file and changing nothing", () => {
+      extendFeature({ "shared.txt": "merged\n" });
+      write("shared.txt", "owner edit\n");
+      write("other.txt", "untracked\n");
+      const landing = land();
+      expectUnchanged(landing);
+      expect(landing.result.stderr).toContain("shared.txt: has uncommitted changes, and the merge changes it");
+      expect(landing.result.stderr).not.toContain("other.txt");
+      expect(read("shared.txt")).toBe("owner edit\n");
+    });
+
+    it("refuses staged changes even on a file the merge does not change", () => {
+      write("shared.txt", "staged edit\n");
+      git(["add", "shared.txt"]);
+      const landing = land();
+      expectUnchanged(landing);
+      expect(landing.result.stderr).toContain("staged [M ]: shared.txt");
+      expect(read("shared.txt")).toBe("staged edit\n");
+    });
+
+    it("adopts files whose bytes on disk already equal the merged content", () => {
+      extendFeature({ "shared.txt": "merged\n" });
+      write("shared.txt", "merged\n");
+      write("feature.txt", "feature\n");
+      const { result } = land();
+      expect(result.status, result.stderr).toBe(0);
+      expect(git(["rev-parse", "main^{tree}"])).toBe(git(["rev-parse", "feature/atomic^{tree}"]));
+      expect(git(["status", "--porcelain"])).toBe("");
+    });
+
+    it("judges an edit made after the preflight by the same rule at execution", () => {
+      extendFeature({ "shared.txt": "merged\n" });
+      const overlapping = land("printf 'late edit\\n' > shared.txt");
+      expectUnchanged(overlapping);
+      expect(overlapping.result.stderr).toContain("shared.txt: has uncommitted changes, and the merge changes it");
+      expect(read("shared.txt")).toBe("late edit\n");
+
+      git(["checkout", "--", "shared.txt"]);
+      fs.writeFileSync(path.join(repo, "untouched.txt"), "base\n");
+      git(["add", "untouched.txt"]);
+      git(["-c", "commit.gpgsign=false", "-c", "user.name=T", "-c", "user.email=t@localhost", "commit", "-qm", "untouched"]);
+      const disjoint = land("printf 'late edit\\n' > untouched.txt");
+      expect(disjoint.result.status, disjoint.result.stderr).toBe(0);
+      expect(read("untouched.txt")).toBe("late edit\n");
+      expect(read("shared.txt")).toBe("merged\n");
+    });
   });
 
   it("publishes only the approval-signed reviewed merge, refusing an unsigned or different commit", () => {
@@ -509,7 +582,7 @@ describe("atomic merge", () => {
       expect(git(["rev-parse", "main"])).toBe(base);
       expect(git(["write-tree"])).toBe(git(["rev-parse", `${base}^{tree}`]));
       expect(fs.readFileSync(path.join(repo, "feature.txt"), "utf8")).toBe("editor wrote this\n");
-      expect(result.stderr).toContain("feature.txt: untracked file where the merge adds one");
+      expect(result.stderr).toContain("feature.txt: untracked file where the merge adds a different one");
       expect(result.stderr).toContain("MANDIBLE_MERGE_PREPARED");
       expect(result.stderr).toContain(`main was restored to ${base.slice(0, 10)}`);
       expect(result.stderr).not.toContain("MANDIBLE_MERGE_APPLIED");

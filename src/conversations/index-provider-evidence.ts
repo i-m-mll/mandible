@@ -1,5 +1,6 @@
 import type SqliteDatabase from '../sqlite.js';
 import type { BlockMetadata } from '../parsers/types.js';
+import type { CacheGeneration } from './index-storage.js';
 import { EXECUTION_STATES, EXECUTION_PROVENANCES, FRAME_STATES, enumEntry } from './index-observations.js';
 export type ProviderIndexEvidence=Pick<BlockMetadata,'display_tool_execution'|'display_tool_origin'|'display_tool_frame'>;
 export function providerEvidenceWriter(db:SqliteDatabase,generation:number) {
@@ -12,8 +13,8 @@ export function providerEvidenceWriter(db:SqliteDatabase,generation:number) {
       origin?.session_id??null,origin?.native_tool_id??null,origin?.native_turn_id??null,origin?.position??null,origin?.source_record_ordinal??null,origin?.source_sub_block_ordinal??null);
   };
 }
-export function readProviderEvidence(db:SqliteDatabase,generation:number,positions?:readonly number[]):Map<number,ProviderIndexEvidence> {
-  const rows=db.prepare(`SELECT * FROM cache_provider_evidence WHERE cache_conversation_id=? ${positions?'AND position IN(SELECT value FROM json_each(?))':''}`).all(generation,...(positions?[JSON.stringify([...new Set(positions)])]:[])) as Array<any>;
+export function readProviderEvidence(db:SqliteDatabase,generation:CacheGeneration,positions?:readonly number[]):Map<number,ProviderIndexEvidence> {
+  const rows=db.prepare(`SELECT * FROM cache_provider_evidence WHERE cache_conversation_id=? AND position<? ${positions?'AND position IN(SELECT value FROM json_each(?))':''}`).all(generation.id,generation.count,...(positions?[JSON.stringify([...new Set(positions)])]:[])) as Array<any>;
   return new Map(rows.map(row=>[row.position,{
     ...(row.execution_state===null?{}:{display_tool_execution:{state:enumEntry(EXECUTION_STATES,row.execution_state),provenance:enumEntry(EXECUTION_PROVENANCES,row.execution_provenance)}}),
     ...(row.frame_start===null?{}:{display_tool_frame:{kind:'codex-script' as const,payloadStart:row.frame_start,payloadEnd:row.frame_end,state:enumEntry(FRAME_STATES,row.frame_state),timingScope:'wrapper' as const,...(row.frame_cell===null?{}:{cellID:row.frame_cell}),...(row.frame_seconds===null?{}:{wallTimeSeconds:row.frame_seconds})}}),

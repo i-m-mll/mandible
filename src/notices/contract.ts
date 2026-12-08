@@ -48,7 +48,8 @@ export type OutcomeStep =
   | (StepBase & { kind: "action"; action: string; issue: string })
   /** A merge finalizer step other than branch removal. */
   | (StepBase & { kind: "finalizer"; step: string })
-  | (StepBase & { kind: "hook"; hook_id: string; required: boolean })
+  /** `detail`: the last lines of a failed hook's output, where its stderr ends. */
+  | (StepBase & { kind: "hook"; hook_id: string; required: boolean; detail?: string })
   | (StepBase & { kind: "branch_removal"; branch: string; reason: BranchKeptReason | null; detail?: string });
 
 export interface OutcomeReport {

@@ -380,8 +380,8 @@ describe("protected delivery evidence", () => {
     fs.appendFileSync(path.join(repo, ".git", "hooks", "post-merge"), "# changed after review\n");
     (await queue.setResult(next.id, 0, publishTestCandidate(db, repo, (await queue.getRequest(next.id))!).output));
     await hooks.runPending((await queue.getRequest(next.id))!);
-    expect(hooks.getRun(next.id, "native-git-post-merge")?.exit_code).not.toBe(0);
-    expect(hooks.convergence(next.id).state).toBe("pending");
+    expect(hooks.getRun(next.id, "native-git-post-merge")).toMatchObject({ state: "failed", attempts: 1 });
+    expect(hooks.convergence(next.id).state).toBe("failed");
   });
 
   it("settles frozen publication evidence after the real checkout disappears while initial admission and corrupt proof refuse", async () => {

@@ -54,7 +54,7 @@ mandible request merge <branch> --title <text> [--issue <id>]... [--closes-issue
   (--message T | --message-file F) --verification T [--caveats T] [--narrative F] [--target B] [--approval]
   [--promote-briefing GROUP EXPECTED-BASE PROPOSAL]
   [--diff-summary T] [--handoff T] [--repo R]
-  [--cwd P] [--target B] [--depends-on ID] [--dirty-policy block|allow-untracked|stash|branch-off]
+  [--cwd P] [--target B] [--depends-on ID]
   [--supersedes ID --expected-revision N --expected-custody-generation N] [--drop-superseded-action ORDINAL:REASON]...
   [--json] [--force|-f]
 mandible request force-push|branch-delete|config-change|data-delete --command <command> --cwd <path> --repo <ref> --title <text> --issue <id>
@@ -67,7 +67,7 @@ mandible request review address <request> <comment> [--json]
 mandible request review approval <request> > review.json    # operator only
 mandible request approve <request> (--revision <n> | --review <file>)    # operator only
 mandible request deliver <branch> --title <text> (--message T | --message-file F) --verification T [--caveats T]
-  [--issue <id>] [--kind <kind>] [--dirty-policy block|allow-untracked|stash|branch-off]    # operator only
+  [--issue <id>] [--kind <kind>]    # operator only
 mandible request land <branch> [opts]    # executes the merge; invoked by daemon
 mandible commit -m <message>    # operator only; commits the staged changes to the protected branch with one touch
 mandible commit-message check (-m <message> | -F <file>|-)    # exit 0 valid, 1 refused (reason on stderr), 2 usage; no daemon
@@ -103,7 +103,12 @@ mandible conversations show <id|session-id> [--json] [--blocks]
 mandible conversations blocks <id|session-id> [--role R] [--type T] [--content TEXT] [--limit N] [--offset N] [--json]
 mandible conversations export <id|session-id> [--format json|markdown]           # NO --json flag here
 mandible conversations search "<query>" [--provider claude|codex|antigravity|all] [--role user|assistant]
-  [--since Nd|ISO] [--limit N] [--title] [--json]   # daemon caps hits at 100; a larger --limit warns
+  [--since Nd|ISO] [--limit N] [--title] [--exact] [--json]   # daemon caps hits at 100; a larger --limit warns
+  # default: ranked from the prose index (titles, user/assistant/plan text); each word matches on its own, "a quoted phrase" as a phrase
+  #   titles containing the whole query rank first; stderr reports conversations not indexed yet
+  # --title: titles only; --role: hits in that role's messages only
+  # --exact: literal substring scan of every transcript, tool output included, with progress on stderr;
+  #   stops at 20 s with partial results (coverage.stopped: "deadline")
 
 ## ARTIFACT
 mandible artifact ingest <path...> [--project P] [--commit REF] [--artifact REF] [--issue <id>] [--role R] [--managed|--copy|--link]

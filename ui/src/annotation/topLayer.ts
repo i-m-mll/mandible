@@ -1,39 +1,19 @@
 import { useEffect, useState } from 'react';
 
 /**
- * Keeps the embed above everything the host page draws. Each of the embed's layers
- * (its shadow host, Agentation's portal) is a manual popover, so it is in the top
- * layer, above any z-index. A modal dialog makes everything outside itself inert,
+ * Keeps the notes layers above everything the page draws, on Mandible's own page and
+ * in the embed. Each layer (Agentation's portal, the embed's shadow host) is a manual
+ * popover, so it is in the top layer, above any z-index. A modal dialog makes everything outside itself inert,
  * so while the host has one open the layers live inside the newest one. A host
  * layer that enters the top layer after ours (a popover, a fullscreen element) is
- * answered by showing ours again, which puts them last. Keys typed into the
- * embed stop at its layers, so the host's key handling never sees them.
+ * answered by showing ours again, which puts them last; the notes interface's own
+ * popovers (`data-feedback-toolbar`) neither trigger that nor go beneath it. Events in the layers are
+ * kept from the host by `notesShield.ts`.
  */
 
 const PORTAL = '[data-agentation-portal]';
 const LAYER_STYLE = 'position:fixed;inset:0 auto auto 0;margin:0;padding:0;border:0;background:transparent;'
   + 'width:0;height:0;overflow:visible';
-
-const KEY_EVENTS = ['keydown', 'keyup', 'keypress'] as const;
-const sealed = new WeakSet<HTMLElement>();
-
-function typedIntoField(event: Event): boolean {
-  const origin = event.composedPath()[0];
-  return origin instanceof HTMLElement && (origin.matches('input, textarea, select') || origin.isContentEditable);
-}
-
-/**
- * Stops key events at `layer` once the embed's own handlers inside it have run.
- * Agentation's page shortcuts listen on the document and skip keys typed into a
- * field, so its portal stops only those; the embed's host stops every key.
- */
-function seal(layer: HTMLElement, stops: (event: Event) => boolean): void {
-  if (sealed.has(layer)) return;
-  sealed.add(layer);
-  for (const type of KEY_EVENTS) {
-    layer.addEventListener(type, (event) => { if (stops(event)) event.stopPropagation(); });
-  }
-}
 
 /** The host's open modal dialogs, oldest first. */
 let modals: HTMLDialogElement[] = [];
@@ -74,41 +54,87 @@ function raise(layer: HTMLElement, into?: HTMLElement): void {
   restore?.focus({ preventScroll: true });
 }
 
-/** Mounts the embed's shadow host in the top layer and keeps it there; returns the function that stops. */
+/** Layers raised after Agentation's portal, in order: the embed's shadow host. */
+const layers: HTMLElement[] = [];
+
+/** The notes interface's own popovers in the page's DOM, such as Mandible's Send menu, which stay above the layers. */
+function notesPopovers(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>(`[data-feedback-toolbar]:popover-open:not(${PORTAL}, ${PORTAL} *)`)]
+    .filter((popover) => !layers.includes(popover));
+}
+
+/** Raises everything that sits after the portal; the portal's own toggle calls this once it is raised. */
+function raiseAfterPortal(): void {
+  for (const layer of layers) raise(layer);
+  for (const popover of notesPopovers()) raise(popover);
+}
+
+function raiseAll(): void {
+  const portal = document.querySelector<HTMLElement>(PORTAL);
+  if (portal?.matches(':popover-open')) raise(portal);
+  else raiseAfterPortal();
+}
+
+function onToggle(event: Event): void {
+  const target = event.target;
+  if (!(target instanceof HTMLElement) || (event as ToggleEvent).newState !== 'open') return;
+  if (target.matches(PORTAL)) raiseAfterPortal();
+  else if (!layers.includes(target) && !target.matches('[data-feedback-toolbar]')) raiseAll();
+}
+
+let holders = 0;
+let stopTracking: (() => void) | null = null;
+
+/**
+ * Keeps the notes layers on top while held: follows the page's modal dialogs and answers every later top-layer entry
+ * that is not part of the notes interface by raising them again. Returns the release.
+ */
+function holdTopLayer(): () => void {
+  holders += 1;
+  if (holders === 1) {
+    trackModals();
+    const observer = new MutationObserver(trackModals);
+    observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+    document.addEventListener('toggle', onToggle, true);
+    document.addEventListener('fullscreenchange', raiseAll);
+    stopTracking = () => {
+      observer.disconnect();
+      document.removeEventListener('toggle', onToggle, true);
+      document.removeEventListener('fullscreenchange', raiseAll);
+      modals = [];
+    };
+  }
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    holders -= 1;
+    if (holders === 0) {
+      stopTracking?.();
+      stopTracking = null;
+    }
+  };
+}
+
+/** Mounts the embed's shadow host in the top layer after Agentation's portal and keeps it there; returns the function that stops. */
 export function keepOnTop(host: HTMLElement): () => void {
   host.setAttribute('popover', 'manual');
   host.style.cssText = LAYER_STYLE;
-  seal(host, () => true);
+  layers.push(host);
   const place = () => raise(host, container());
   listeners.add(place);
+  const release = holdTopLayer();
   place();
-  trackModals();
-  const observer = new MutationObserver(trackModals);
-  observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
-  const raiseAll = () => {
-    const portal = document.querySelector<HTMLElement>(PORTAL);
-    // The portal's own toggle raises the host after it.
-    if (portal?.matches(':popover-open')) raise(portal);
-    else raise(host);
-  };
-  const onToggle = (event: Event) => {
-    const target = event.target;
-    if (!(target instanceof HTMLElement) || target === host || (event as ToggleEvent).newState !== 'open') return;
-    if (target.matches(PORTAL)) {
-      seal(target, typedIntoField);
-      raise(host);
-    }
-    else raiseAll();
-  };
-  document.addEventListener('toggle', onToggle, true);
-  document.addEventListener('fullscreenchange', raiseAll);
   return () => {
     listeners.delete(place);
-    observer.disconnect();
-    document.removeEventListener('toggle', onToggle, true);
-    document.removeEventListener('fullscreenchange', raiseAll);
-    modals = [];
+    layers.splice(layers.indexOf(host), 1);
+    release();
   };
+}
+
+/** Keeps the notes layers on top while the calling component is mounted. */
+export function useNotesTopLayer(): void {
+  useEffect(holdTopLayer, []);
 }
 
 /** Where Agentation mounts: the host's newest modal dialog, or the body. */

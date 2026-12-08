@@ -1,16 +1,20 @@
 import { isSqliteBusy } from "./sqlite.js";
 import { parentPort, workerData } from "node:worker_threads";
 import { openDb, setDb } from "./db.js";
+import { ProseIndexWriter } from "./conversations/prose-index.js";
 import {
   configureIngestionWorker,
+  configureProseIndexWriter,
   ingestBatchForWorker,
   ingestedPathNeedsFollowup,
   reconcileForWorker,
+  repairConversationSourceReadiness,
   triggerFullIngestForWorker,
 } from "./ingestion.js";
 import type { IngestionWorkerRequest, IngestionWorkerResponse } from "./ingestion-worker-protocol.js";
 import { IngestionWorkerService } from "./ingestion-worker-service.js";
 import { isConversationSourceChangedError } from "./conversations/source-store.js";
+import { STRUCTURE_RETENTION_WINDOW_MS, sweepConversationStructureCache } from "./conversations/structure-cache.js";
 import type { Logger } from "./types.js";
 
 const port = parentPort;
@@ -51,20 +55,45 @@ const checkpointTimer = setInterval(() => {
   }
 }, checkpointIntervalMs);
 
+// Half the retention window, so a superseded version is deleted at most 1.5 windows after supersession.
+const structureSweepTimer = setInterval(() => {
+  try {
+    const removed = sweepConversationStructureCache(db);
+    if (removed.versions || removed.lineages) logger("debug", "structure_cache_swept", removed);
+  } catch (error) {
+    if (!isSqliteBusy(error)) throw error;
+  }
+}, STRUCTURE_RETENTION_WINDOW_MS / 2);
+
 const service = new IngestionWorkerService({
-  ingest: async (filePath, requirements, withinPass) => {
+  ingest: async (filePath, requirements, withinPass, cooperate) => {
     await withBusyRetry(() => ingestBatchForWorker(
-      [filePath], requirements.forceFull, requirements.bypassSameMtimeUnchanged, true, undefined, withinPass,
+      [filePath], requirements.forceFull, requirements.bypassSameMtimeUnchanged, true, cooperate, withinPass,
     ));
   },
   needsFollowup: ingestedPathNeedsFollowup,
   reconcile: (startup, cooperate, ingest) => withBusyRetry(() => reconcileForWorker(startup, cooperate, ingest)),
   fullIngest: (cooperate, ingest) => withBusyRetry(() => triggerFullIngestForWorker(cooperate, ingest)),
 });
+// The backfill prepares structure through this worker's own queue as a
+// non-priority request, so selected reads are served ahead of it.
+const proseIndex = new ProseIndexWriter(db, {
+  prepare: (conversationId) => repairConversationSourceReadiness(db, conversationId, {
+    priority: false,
+    actor: {
+      ingest: async (paths, forceFull = false, bypassSameMtimeUnchanged = false, priority = false) => {
+        await service.execute({ kind: "ingest", paths, forceFull, bypassSameMtimeUnchanged, priority });
+      },
+    },
+  }),
+});
+const proseIndexStop = new AbortController();
+configureProseIndexWriter(proseIndex);
 port.on("message", (request: IngestionWorkerRequest) => {
   void handle(request);
 });
 send({ kind: "ready" });
+void proseIndex.run({ signal: proseIndexStop.signal, log: logger });
 
 async function handle(
   request: IngestionWorkerRequest,
@@ -110,5 +139,8 @@ async function withBusyRetry<T>(operation: () => Promise<T>): Promise<T> {
 
 process.once("exit", () => {
   clearInterval(checkpointTimer);
+  clearInterval(structureSweepTimer);
+  proseIndexStop.abort();
+  try { proseIndex.close(); } catch { /* best effort */ }
   try { db.close(); } catch { /* best effort */ }
 });

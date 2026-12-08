@@ -5,55 +5,6 @@ prepare_merge_request() {
 source "${MANDIBLE_CLI_DIR}/request-preflight.sh"
 source "${MANDIBLE_CLI_DIR}/commit-subject.sh"
 
-# --- Repo config helpers ---
-
-read_mandible_toml_value() {
-  local repo_root="$1"
-  local section="$2"
-  local key="$3"
-  local config_file=""
-
-  for candidate in "$repo_root/mandible.toml" "$repo_root/.mandible.toml"; do
-    if [[ -f "$candidate" ]]; then
-      config_file="$candidate"
-      break
-    fi
-  done
-  [[ -n "$config_file" ]] || return 1
-
-  awk -v section="$section" -v key="$key" '
-    function trim(value) {
-      gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", value)
-      return value
-    }
-    BEGIN { in_section = 0 }
-    /^[ \t]*#/ { next }
-    /^[ \t]*\[/ {
-      current = $0
-      sub(/^[ \t]*\[/, "", current)
-      sub(/\][ \t]*$/, "", current)
-      in_section = (trim(current) == section)
-      next
-    }
-    in_section {
-      split($0, parts, "=")
-      candidate = trim(parts[1])
-      if (candidate == key) {
-        value = substr($0, index($0, "=") + 1)
-        value = trim(value)
-        sub(/[ \t]*#.*/, "", value)
-        value = trim(value)
-        if ((substr(value, 1, 1) == "\"" && substr(value, length(value), 1) == "\"") ||
-            (substr(value, 1, 1) == "'"'"'" && substr(value, length(value), 1) == "'"'"'")) {
-          value = substr(value, 2, length(value) - 2)
-        }
-        print value
-        exit 0
-      }
-    }
-  ' "$config_file"
-}
-
 # Canonical message fields are composed from explicit inputs.
 validate_issue_ref_tokens() {
   local ref
@@ -78,30 +29,6 @@ reject_comment_lines() {
   fi
 }
 
-normalize_dirty_policy() {
-  case "$1" in
-    ""|block) echo "block" ;;
-    allow-untracked|allow_untracked) echo "allow-untracked" ;;
-    stash) echo "stash" ;;
-    branch-off|branch_off) echo "branch-off" ;;
-    *)
-      echo "Error: invalid --dirty-policy '$1'. Must be one of: block, allow-untracked, stash, branch-off" >&2
-      exit 2
-      ;;
-  esac
-}
-
-truthy_config_value() {
-  case "$1" in
-    true|True|TRUE|1|yes|Yes|YES|on|On|ON) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-safe_branch_component() {
-  printf '%s' "$1" | tr '/: .' '____' | tr -cd 'A-Za-z0-9._-'
-}
-
 # The root of the cwd's repository: the parent of its common Git dir, so a
 # linked worktree resolves to its main checkout.
 local_git_repo_root() {
@@ -117,187 +44,6 @@ resolve_registered_project() {
   local ref="$1" response
   response=$(api_get "/api/projects/$(urlencode "$ref")") || return 1
   printf '%s' "$response" | jq -er '.project | select(.id and .project_key) | "\(.id)\t\(.project_key)"'
-}
-
-git_status_for_json() {
-  local status="$1"
-  if [[ -z "$status" ]]; then
-    printf '[]'
-  else
-    printf '%s\n' "$status" | jq -R '{
-      status: .[0:2],
-      path: (.[3:] | sub("^\""; "") | sub("\"$"; ""))
-    }' | jq -sc .
-  fi
-}
-
-build_dirty_action_json() {
-  local policy="$1"
-  local action="$2"
-  local status="$3"
-  local branch_name="${4:-}"
-  local worktree_path="${5:-}"
-  local stash_ref="${6:-}"
-  local message="$7"
-
-  jq -nc \
-    --arg policy "$policy" \
-    --arg action "$action" \
-    --arg branch "$branch_name" \
-    --arg worktree "$worktree_path" \
-    --arg stash "$stash_ref" \
-    --arg message "$message" \
-    --argjson files "$(git_status_for_json "$status")" \
-    '{
-      policy: $policy,
-      action: $action,
-      branch: (if $branch == "" then null else $branch end),
-      worktree: (if $worktree == "" then null else $worktree end),
-      stash: (if $stash == "" then null else $stash end),
-      files: $files,
-      message: $message
-    }'
-}
-
-# The dirty state of a checkout as one commit shaped like `git stash push`
-# output (parents: HEAD, the index, and the untracked files when included),
-# built under temporary index files so it never enters refs/stash, the stack
-# every worktree of the repository shares (issue 029661a). Restore it with
-# `git stash apply --index <sha>`. Prints the commit SHA, and writes the
-# captured untracked paths NUL-separated to $4 so the caller removes only those.
-snapshot_dirty_state() {
-  local root="$1" include_untracked="$2" label="$3" untracked_list="$4"
-  local scratch head index_tree index_commit work_tree untracked_tree untracked_commit
-  local -a parents
-  scratch=$(mktemp -d) || return 1
-  : > "$untracked_list"
-  if ! head=$(git -C "$root" rev-parse --verify HEAD) ||
-    ! index_tree=$(git -C "$root" write-tree) ||
-    ! index_commit=$(git -C "$root" commit-tree "$index_tree" -p "$head" -m "index on ${label}") ||
-    ! cp "$(git -C "$root" rev-parse --path-format=absolute --git-path index)" "$scratch/work" ||
-    ! GIT_INDEX_FILE="$scratch/work" git -C "$root" add --update -- ":/" ||
-    ! work_tree=$(GIT_INDEX_FILE="$scratch/work" git -C "$root" write-tree); then
-    rm -rf "$scratch"
-    return 1
-  fi
-  parents=(-p "$head" -p "$index_commit")
-  if truthy_config_value "$include_untracked"; then
-    if ! git -C "$root" ls-files -z --others --exclude-standard -- ":/" > "$untracked_list"; then
-      rm -rf "$scratch"
-      return 1
-    fi
-    if [[ -s "$untracked_list" ]]; then
-      if ! GIT_INDEX_FILE="$scratch/untracked" git -C "$root" update-index --add -z --stdin < "$untracked_list" ||
-        ! untracked_tree=$(GIT_INDEX_FILE="$scratch/untracked" git -C "$root" write-tree) ||
-        ! untracked_commit=$(git -C "$root" commit-tree "$untracked_tree" -m "untracked files on ${label}"); then
-        rm -rf "$scratch"
-        return 1
-      fi
-      parents+=(-p "$untracked_commit")
-    fi
-  fi
-  rm -rf "$scratch"
-  git -C "$root" commit-tree "$work_tree" "${parents[@]}" -m "On ${label}"
-}
-
-ensure_clean_with_dirty_policy() {
-  local target="$1"
-  local base="$2"
-  local source="$3"
-  local policy="$4"
-  local branch_prefix="$5"
-  local include_untracked="$6"
-  local status tracked_status remaining timestamp untracked_list snapshot snapshot_ref restore
-  local shelve_branch safe_branch shelve_root message
-
-  status=$(git -C "$target" status --porcelain=v1 2>/dev/null || true)
-  if [[ -z "$status" ]]; then
-    printf 'null'
-    return 0
-  fi
-
-  tracked_status=$(printf '%s\n' "$status" | grep -v '^??' || true)
-  case "$policy" in
-    block)
-      echo "Error: protected branch worktree is dirty; the merge request will not modify it." >&2
-      echo "$status" >&2
-      echo "Move, commit, or explicitly request --dirty-policy stash or --dirty-policy branch-off." >&2
-      exit 1
-      ;;
-    allow-untracked)
-      if [[ -n "$tracked_status" ]]; then
-        echo "Error: protected branch worktree has tracked/staged changes; the merge request will not modify it." >&2
-        echo "$status" >&2
-        exit 1
-      fi
-      message="Protected branch worktree has untracked files; continuing because dirty policy is allow-untracked."
-      echo "Warning: $message" >&2
-      echo "$status" >&2
-      build_dirty_action_json "$policy" "allowed-untracked" "$status" "" "" "" "$message"
-      return 0
-      ;;
-    stash|branch-off)
-      timestamp=$(date +%Y%m%d-%H%M%S)
-      untracked_list=$(mktemp)
-      if ! snapshot=$(snapshot_dirty_state "$target" "$include_untracked" \
-        "${base}: mandible protected-root dirty state before merge request " "$untracked_list"); then
-        rm -f "$untracked_list"
-        echo "Error: dirty policy ${policy} could not snapshot protected-root changes; the protected root was not modified." >&2
-        exit 1
-      fi
-      snapshot_ref="refs/mandible/protected-root-dirty/${timestamp}-$(safe_branch_component "$source")"
-      if ! git -C "$target" update-ref -m "merge request " "$snapshot_ref" "$snapshot" ""; then
-        rm -f "$untracked_list"
-        echo "Error: could not record protected-root snapshot ${snapshot} at ${snapshot_ref}; the protected root was not modified." >&2
-        exit 1
-      fi
-      restore="git -C '${target}' stash apply --index ${snapshot}"
-
-      git -C "$target" reset --hard --quiet HEAD
-      if [[ -s "$untracked_list" ]]; then
-        (cd "$target" && xargs -0 rm -f -- < "$untracked_list")
-      fi
-      rm -f "$untracked_list"
-      remaining=$(git -C "$target" status --porcelain=v1 2>/dev/null || true)
-      if ! truthy_config_value "$include_untracked"; then
-        remaining=$(printf '%s\n' "$remaining" | grep -v '^??' || true)
-      fi
-      if [[ -n "$remaining" ]]; then
-        echo "Error: the protected root changed while dirty policy ${policy} was clearing it:" >&2
-        echo "$remaining" >&2
-        echo "The earlier state is preserved as stash commit ${snapshot} at ${snapshot_ref}; restore it with: ${restore}" >&2
-        exit 1
-      fi
-
-      if [[ "$policy" == "stash" ]]; then
-        message="Protected-root changes were preserved as stash commit ${snapshot} at ${snapshot_ref} before merge request submission. Restore them with: ${restore}"
-        echo "Warning: $message" >&2
-        build_dirty_action_json "$policy" "stashed" "$status" "" "" "$snapshot" "$message"
-        return 0
-      fi
-
-      shelve_branch="${branch_prefix}-${timestamp}"
-      while git -C "$target" rev-parse --verify "refs/heads/${shelve_branch}" >/dev/null 2>&1; do
-        sleep 1
-        timestamp=$(date +%Y%m%d-%H%M%S)
-        shelve_branch="${branch_prefix}-${timestamp}"
-      done
-      safe_branch=$(safe_branch_component "$shelve_branch")
-      shelve_root="${target}/worktrees/${safe_branch}"
-      mkdir -p "$(dirname "$shelve_root")"
-      if ! git -C "$target" worktree add -b "$shelve_branch" "$shelve_root" "$base" >/dev/null ||
-        ! git -C "$shelve_root" stash apply --index "$snapshot" >/dev/null; then
-        echo "Error: could not move protected-root changes to ${shelve_branch}." >&2
-        echo "They are preserved as stash commit ${snapshot} at ${snapshot_ref}; restore them in a clean checkout of ${base} with: git stash apply --index ${snapshot}" >&2
-        exit 1
-      fi
-      git -C "$target" update-ref -d "$snapshot_ref" "$snapshot"
-      message="Protected-root changes were moved to branch ${shelve_branch} at ${shelve_root} before merge request submission."
-      echo "Warning: $message" >&2
-      build_dirty_action_json "$policy" "branched-off" "$status" "$shelve_branch" "$shelve_root" "" "$message"
-      return 0
-      ;;
-  esac
 }
 
 # --- Review text ---
@@ -399,30 +145,6 @@ if [[ "$force" != "true" ]]; then
   fi
 fi
 
-# --- Resolve protected-root dirty policy ---
-
-configured_dirty_policy=$(read_mandible_toml_value "$target_cwd" "request.protected_root_dirty" "default_policy" || true)
-configured_allow_untracked=$(read_mandible_toml_value "$target_cwd" "request.protected_root_dirty" "allow_untracked" || true)
-configured_branch_prefix=$(read_mandible_toml_value "$target_cwd" "request.protected_root_dirty" "branch_prefix" || true)
-configured_include_untracked=$(read_mandible_toml_value "$target_cwd" "request.protected_root_dirty" "include_untracked" || true)
-
-if [[ -z "$dirty_policy" ]]; then
-  if [[ -n "$configured_dirty_policy" ]]; then
-    dirty_policy="$configured_dirty_policy"
-  elif truthy_config_value "$configured_allow_untracked"; then
-    dirty_policy="allow-untracked"
-  else
-    dirty_policy="block"
-  fi
-fi
-dirty_policy=$(normalize_dirty_policy "$dirty_policy")
-if [[ -z "$dirty_branch_prefix" ]]; then
-  dirty_branch_prefix="${configured_branch_prefix:-shelve/protected-root}"
-fi
-if [[ -z "$configured_include_untracked" ]]; then
-  configured_include_untracked="true"
-fi
-
 # --- Verify branch has unique commits ---
 
 # Two dots on purpose (unlike the diff range below, issue 1512471): the
@@ -449,18 +171,16 @@ if [[ -z "$unique_log" ]]; then
   exit 1
 fi
 
-# --- Verify or preserve protected branch worktree dirtiness ---
-
-# Bug: 350817b — never destructively auto-fix protected-root dirtiness.
-# Policy is explicit via --dirty-policy or repo-local mandible.toml /
-# .mandible.toml [request.protected_root_dirty].
-protected_root_dirty_action_json=$(ensure_clean_with_dirty_policy \
-  "$target_cwd" "$base_branch" "$branch" "$dirty_policy" "$dirty_branch_prefix" "$configured_include_untracked")
-
 # --- Pre-flight: check merge cleanliness through Mandible ---
 # This is the same read-only preflight used by `mandible request check` and the
 # merge executor. It deliberately does not call user dotfiles policy scripts.
+# It refuses the root checkout's state only where the merge's sync would
+# fail (issue 860330d); other local edits stay where they are.
 mandible_request_merge_preflight "$target_cwd" "$branch" "$base_branch" "$repo"
+if left_in_place=$(git -C "$target_cwd" diff --name-only) && [[ -n "$left_in_place" ]]; then
+  printf 'Local edits in %s stay in place across the merge:\n' "$target_cwd" >&2
+  printf '%s\n' "$left_in_place" | sed 's/^/  /' >&2
+fi
 
 # --- Build command and metadata ---
 

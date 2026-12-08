@@ -48,6 +48,10 @@ export class SqliteError extends Error {
 export function isSqliteBusy(error: unknown): boolean {
   return error instanceof SqliteError && (error.primaryCode === 5 || error.primaryCode === 6);
 }
+/** The file is damaged or is not a database: SQLITE_CORRUPT or SQLITE_NOTADB. */
+export function isSqliteCorrupt(error: unknown): boolean {
+  return error instanceof SqliteError && (error.primaryCode === 11 || error.primaryCode === 26);
+}
 export function isSqliteConstraint(error: unknown): boolean {
   return error instanceof SqliteError && error.primaryCode === 19;
 }
@@ -112,6 +116,7 @@ let runtimeConfigured = false;
 export default class SqliteDatabase {
   private readonly native: NativeDatabase;
   private savepoint = 0;
+  private readonly statements = new Map<string, SqliteStatement>();
   private readonly commitCallbacks: Array<{ callbacks: Array<() => void>; managed: boolean }> = [];
   readonly name: string;
   readonly readonly: boolean;
@@ -137,9 +142,15 @@ export default class SqliteDatabase {
   serialize(): Buffer { return sqliteCall(() => Buffer.from(this.native.serialize())); }
   get inTransaction() { return this.native.isTransaction; }
   get open() { return this.native.isOpen; }
-  close() { return sqliteCall(() => this.native.close()); }
+  close() { this.statements.clear(); return sqliteCall(() => this.native.close()); }
   exec(sql: string): this { sqliteCall(() => this.native.exec(sql)); return this; }
   prepare(sql: string): SqliteStatement { return new SqliteStatement(sqliteCall(() => this.native.prepare(sql))); }
+  /** A statement prepared once per connection for this SQL text; for hot paths with constant SQL. Do not change its return mode. */
+  statement(sql: string): SqliteStatement {
+    let statement = this.statements.get(sql);
+    if (!statement) this.statements.set(sql, statement = this.prepare(sql));
+    return statement;
+  }
   pragma(sql: string, options: { simple?: boolean } = {}): any {
     const statement = this.prepare(`PRAGMA ${sql}`);
     if (options.simple) { const row = statement.arrays().get(); return row?.[0]; }

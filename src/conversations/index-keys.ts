@@ -1,8 +1,10 @@
 import type { IndexKeyRecipe } from './conversation-index.js';
 import type SqliteDatabase from '../sqlite.js';
+import type { CacheEncoder } from './index-storage.js';
 
-export type KeyRecipeRow = {recipe:number;scope_id:number|null;item_kind:string|null;basis:string|null;native_id:string|null;content_index:number|null;record_ordinal:number|null;prefix:string|null;suffix:string|null};
-export const KEY_RECIPE_COLUMNS = 'recipe,scope_id,item_kind,basis,native_id,content_index,record_ordinal,prefix,suffix';
+/** A recipe as decoded strings; storage codes `item_kind` and `basis` as words and both native columns as native ids. */
+export type KeyRecipeRow = {recipe:number;scope_id:number|null;item_kind:string|null;basis:string|null;native_id:string|null;native_turn:string|null;content_index:number|null;record_ordinal:number|null;prefix:string|null;suffix:string|null};
+export const KEY_RECIPE_COLUMNS = 'recipe,scope_id,item_kind,basis,native_id,native_turn,content_index,record_ordinal,prefix,suffix';
 
 /** The sole v18 string decoder; fresh ingestion supplies native primitives. */
 export function legacyIndexKeyRecipe(key:string,conversationId:string):IndexKeyRecipe {
@@ -34,13 +36,13 @@ export function legacyIndexKeyRecipe(key:string,conversationId:string):IndexKeyR
   throw new Error(`Unknown legacy Chat key recipe: ${key.slice(0,100)}`);
 }
 type ScopeCatalog={byKey:Map<string,number>;byId:Map<number,{provider:string;session_id:string}>;next:number};
-export function indexKeyEncoder(db:SqliteDatabase,generation:number,conversationId:string):(key:IndexKeyRecipe)=>unknown[] {
+export function indexKeyEncoder(db:SqliteDatabase,generation:number,conversationId:string,encoder:CacheEncoder):(key:IndexKeyRecipe)=>unknown[] {
   const scopes=db.prepare('SELECT scope_id,provider,session_id FROM cache_native_scopes WHERE cache_conversation_id=?').all(generation) as Array<{scope_id:number;provider:string;session_id:string}>;
   const catalog:ScopeCatalog={byKey:new Map(scopes.map(row=>[JSON.stringify([row.provider,row.session_id]),row.scope_id])),byId:new Map(scopes.map(row=>[row.scope_id,row])),next:Math.max(0,...scopes.map(row=>row.scope_id))+1};
-  return key=>encodeIndexKey(db,generation,conversationId,key,catalog);
+  return key=>encodeIndexKey(db,generation,conversationId,key,encoder,catalog);
 }
-export function encodeIndexKey(db:SqliteDatabase,generation:number,conversationId:string,key:IndexKeyRecipe,catalog?:ScopeCatalog): unknown[] {
-  const empty={scope_id:null,item_kind:null,basis:null,native_id:null,content_index:null,record_ordinal:null,prefix:null,suffix:null};
+export function encodeIndexKey(db:SqliteDatabase,generation:number,conversationId:string,key:IndexKeyRecipe,encoder:CacheEncoder,catalog?:ScopeCatalog): unknown[] {
+  const empty={scope_id:null,item_kind:null,basis:null,native_id:null,native_turn:null,content_index:null,record_ordinal:null,prefix:null,suffix:null};
   let row:KeyRecipeRow;
   const wrapper={prefix:'prefix' in key?key.prefix??null:null,suffix:'suffix' in key?key.suffix??null:null};
   if(key.kind==='native')row={recipe:0,...empty,...wrapper,native_id:key.value};
@@ -59,11 +61,11 @@ export function encodeIndexKey(db:SqliteDatabase,generation:number,conversationI
     if(key.kind==='identity'){row.item_kind=key.itemKind;row.basis=key.basis;row.native_id=key.nativeId??null;row.record_ordinal=key.recordOrdinal??null;row.content_index=key.contentIndex;}
     else if(key.kind==='execution'){row.basis='execution';row.native_id=key.nativeId;}
     else if(key.kind==='response-record'){row.basis='response:record';row.record_ordinal=key.recordOrdinal;}
-    else {row.basis='response:native';row.native_id=key.nativeId;row.item_kind=key.turnId;}
+    else {row.basis='response:native';row.native_id=key.nativeId;row.native_turn=key.turnId;}
   }
   const decoded=decodeIndexKey(db,generation,conversationId,row,catalog?.byId);
   if(decoded!==indexKeyString(key,conversationId))throw new Error('Lossy Chat identity recipe');
-  return KEY_RECIPE_COLUMNS.split(',').map(column=>row[column as keyof KeyRecipeRow]);
+  return [row.recipe,row.scope_id,encoder.word(row.item_kind),encoder.word(row.basis),encoder.native(row.native_id),encoder.native(row.native_turn),row.content_index,row.record_ordinal,row.prefix,row.suffix];
 }
 export function indexKeyString(key:IndexKeyRecipe,conversationId:string):string {
   if(key.kind==='native')return `${key.prefix??''}${key.value}${key.suffix??''}`;
@@ -85,7 +87,7 @@ export function decodeIndexKey(db:SqliteDatabase,generation:number,conversationI
   const prefix=[scope.provider,scope.session_id];
   const value=row.basis==='execution' ? [...prefix,row.native_id]
     :row.basis==='response:record' ? [...prefix,['record',row.record_ordinal]]
-    :row.basis==='response:native' ? [...prefix,['native',row.item_kind,row.native_id]]
+    :row.basis==='response:native' ? [...prefix,['native',row.native_turn,row.native_id]]
     :[...prefix,row.item_kind,row.basis,row.basis==='record' ? row.record_ordinal : row.native_id,row.content_index];
   return `${row.prefix??''}${JSON.stringify(value)}${row.suffix??''}`;
 }

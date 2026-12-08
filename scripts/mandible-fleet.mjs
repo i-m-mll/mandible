@@ -12,15 +12,15 @@
 // signals, starts, or stops a process.
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { getMandibleCacheDir } from '../src/platform-paths.ts';
 
 const DAEMON_ENTRY_PATTERN = /(^|\/)dist\/index\.js(\s|$)/;
 const LEGACY_PREVIEW_LABEL_PATTERN = /^bio\.mll\.mandible\.preview\./;
 const PREVIEW_BASE_DIR = process.env.MANDIBLE_PREVIEW_BASE_DIR
-  || path.join(os.homedir(), ".cache", "mandible", "previews");
+  || path.join(getMandibleCacheDir(), "previews");
 const HEALTH_TIMEOUT_MS = 1_500;
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {

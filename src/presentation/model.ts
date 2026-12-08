@@ -29,7 +29,25 @@ export type StreamState = {
   nodes: RenderNode[];
   initEvent: SystemInitEvent | null;
   resultEvent: ResultEvent | null;
+  /** Where a fold over a longer stream must restart to reproduce every node from here on. */
+  resume: FoldResume;
+  /** Native turns of assistant segments flushed after another turn was rendered, in flush order. */
+  recurringTurns: string[];
 };
+
+/**
+ * The fold state carried across a restart: the native turn last rendered before
+ * the restart point. A resumed fold knows no earlier rendered turn, so it keys
+ * an assistant segment differently from a one-pass fold when the segment's
+ * native turn was rendered before another turn (`StreamState.recurringTurns`).
+ * Native turn ids do recur after another turn has started, in 744 of 17,410
+ * transcripts in December 2026, but only on user messages and system
+ * activities, which never consult the rendered turns; the assistant case
+ * occurred in none. First builds log it as `conversation_fold_turn_recurred`.
+ */
+export type FoldSeed = { renderedTurn?: string };
+/** The earliest source position whose node is still open, or none, with the seed at that point. */
+export type FoldResume = { position: number | null; seed: FoldSeed };
 
 let turnIndexCounter = 0;
 export const TOOL_RESULT_EXCERPT_CHARS = 12000;
@@ -137,7 +155,7 @@ export function boundToolResultBlock(
   };
 }
 
-export function buildStreamState(events: StreamEvent[], standaloneItems = false): StreamState {
+export function buildStreamState(events: StreamEvent[], standaloneItems = false, seed: FoldSeed = {}): StreamState {
   turnIndexCounter = 0;
 
   const nodes: RenderNode[] = [];
@@ -146,7 +164,10 @@ export function buildStreamState(events: StreamEvent[], standaloneItems = false)
   let pendingAssistant: AssistantEvent | null = null;
   let pendingCanonicalTurnId: string | undefined;
   let pendingCanonicalRowKey: string | undefined;
-  const renderedCanonicalTurns = new Set<string>();
+  const renderedCanonicalTurns = new Set<string>(seed.renderedTurn ? [seed.renderedTurn] : []);
+  let renderedTurn = seed.renderedTurn;
+  let pendingStart: FoldResume = { position: null, seed };
+  const recurringTurns: string[] = [];
   const pendingResults = new Map<string, ToolResultContentBlock>();
   let userMsgIdx = 0;
 
@@ -160,7 +181,11 @@ export function buildStreamState(events: StreamEvent[], standaloneItems = false)
       // after gaps or activity keep distinct content identities.
       const key = pendingCanonicalTurnId && !renderedCanonicalTurns.has(pendingCanonicalTurnId)
         ? pendingCanonicalTurnId : pendingCanonicalRowKey ?? turn.id;
-      if (pendingCanonicalTurnId) renderedCanonicalTurns.add(pendingCanonicalTurnId);
+      if (pendingCanonicalTurnId) {
+        if (renderedCanonicalTurns.has(pendingCanonicalTurnId) && pendingCanonicalTurnId !== renderedTurn) recurringTurns.push(pendingCanonicalTurnId);
+        renderedCanonicalTurns.add(pendingCanonicalTurnId);
+        renderedTurn = pendingCanonicalTurnId;
+      }
       nodes.push({
         kind: 'assistant_turn',
         key,
@@ -239,6 +264,7 @@ export function buildStreamState(events: StreamEvent[], standaloneItems = false)
         });
       } else if (item.type === 'message' || item.type === 'plan') {
         if (!pendingAssistant) {
+          pendingStart = { position: source?.position ?? null, seed: { renderedTurn } };
           pendingAssistant = {
             type: 'assistant',
             uuid: turnEventId,
@@ -268,6 +294,7 @@ export function buildStreamState(events: StreamEvent[], standaloneItems = false)
         const toolId = toolItem.phase === 'call' ? source?.blockId ?? nativeToolId : source?.parentBlockId ?? nativeToolId;
         if (toolItem.phase === 'call') {
           if (!pendingAssistant) {
+            pendingStart = { position: source?.position ?? null, seed: { renderedTurn } };
             pendingAssistant = {
               type: 'assistant',
               uuid: turnEventId,
@@ -276,7 +303,7 @@ export function buildStreamState(events: StreamEvent[], standaloneItems = false)
               message: { id: turnEventId, role: 'assistant', content: [] },
             };
             pendingCanonicalTurnId = turnId;
-          pendingCanonicalRowKey = key;
+            pendingCanonicalRowKey = key;
           }
           pendingAssistant.message.content.push({
             type: 'tool_use',
@@ -402,9 +429,10 @@ export function buildStreamState(events: StreamEvent[], standaloneItems = false)
     }
   }
 
+  const resume: FoldResume = pendingAssistant ? pendingStart : { position: null, seed: { renderedTurn } };
   flushPendingTurn();
 
-  return { nodes, initEvent, resultEvent };
+  return { nodes, initEvent, resultEvent, resume, recurringTurns };
 }
 
 export function extractTurns(nodes: RenderNode[]): RenderedTurn[] {
@@ -530,11 +558,14 @@ export type ActivityDisplayEntry =
 
 export function toolCallActivity(block:import('./types.js').ToolUseContentBlock,turn:RenderedTurn):ToolCallActivity {
   const result=turn.toolResults.get(block.id)??null;
+  const evidence=result?.source?.toolExecution??block.source?.toolExecution??block.executionEvidence;
+  const executionActive=block.executionActive&&!result;
   return {type:'tool-call-activity',id:block.id,name:block.name,toolKind:block.toolKind,input:block.input,result,
     turnId:block.sourceIdentity?block.sourceIdentity.turnId:turn.assistantEvent.message.id??turn.assistantEvent.uuid,
     sessionId:turn.assistantEvent.session_id,sourceIdentity:block.sourceIdentity,operationContext:block.source?.toolOperation,callSource:block.source,
-    executionEvidence:result?.source?.toolExecution??block.source?.toolExecution??block.executionEvidence,
-    executionActive:block.executionActive&&!result};
+    // A frame that reported itself running is current execution only while the live session confirms it.
+    executionEvidence:evidence?.state==='ongoing'&&!executionActive?{state:'unknown',provenance:'managed-generation'}:evidence,
+    executionActive};
 }
 
 export function expandInlineActivities(nodes: readonly RenderNode[]): RenderNode[] {

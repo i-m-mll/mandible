@@ -251,8 +251,10 @@ file_rpc_warn_truncated_blocks() {
 
 # The body is a subshell, so its variables are already private. They must not be
 # `local`: `exit` from the signal traps pops function scope before the EXIT trap runs.
+# With report_progress=1 it reports progress on stderr at most once a second.
 conversation_search_read() (
-  request="$1" search_id="" observer_token="" previous_progress="" unchanged=0
+  request="$1" report_progress="${2:-0}" search_id="" observer_token="" previous_progress="" unchanged=0
+  resubmitted=0 reported="" reported_at=-1
   output_file=$(api_temp_file)
   release_search() {
     if [[ -n "$observer_token" ]]; then
@@ -273,6 +275,13 @@ conversation_search_read() (
       api_report_terminal_response GET "$request" "$status" "$output_file"
       return 22
     fi
+    reason=$(printf '%s\n' "$response" | jq -r '.reason // ""')
+    if [[ "$state" == expired && ( "$reason" == snapshot_expired || "$reason" == worker_restarted ) ]] && (( ! resubmitted )); then
+      resubmitted=1 search_id="" observer_token="" previous_progress="" unchanged=0
+      printf 'Search resubmitted (%s).\n' "$reason" >&2
+      current_request="$request"
+      continue
+    fi
     if [[ "$state" != pending ]]; then
       printf '%s\n' "$response"
       return 0
@@ -280,10 +289,18 @@ conversation_search_read() (
     search_id=$(printf '%s\n' "$response" | jq -er '.search_id') || return 1
     observer_token=$(printf '%s\n' "$response" | jq -er '.observer_token') || return 1
     progress=$(printf '%s\n' "$response" | jq -c '[.phase,.progress]')
+    if (( report_progress )) && [[ "$progress" != "$reported" ]] && (( SECONDS > reported_at )); then
+      printf '%s\n' "$response" | jq -r --argjson elapsed "$SECONDS" '.progress as $p | {
+          queued: "Search queued",
+          preparing: "Search preparing: \($p.prepared) of \($p.eligible) conversations checked",
+          scanning: "Search scanning: \($p.scanned) of \($p.eligible) conversations read, \($p.matched) matched"
+        }[.phase] + " (\($elapsed) s)"' >&2
+      reported="$progress" reported_at=$SECONDS
+    fi
     if [[ "$progress" == "$previous_progress" ]]; then unchanged=$((unchanged + 1)); else unchanged=0; fi
     previous_progress="$progress"
     retry_ms=$(printf '%s\n' "$response" | jq -r '.retry_after_ms')
-    delay=$(awk -v retry="$retry_ms" -v repeats="$unchanged" 'BEGIN { backoff = repeats > 5 ? 5000 : 250 * (2 ^ repeats); if (backoff > 5000) backoff = 5000; if (retry < 250) retry = 250; print (retry > backoff ? retry : backoff) / 1000 }')
+    delay=$(awk -v retry="$retry_ms" -v repeats="$unchanged" -v cap="$(( report_progress ? 1000 : 5000 ))" 'BEGIN { backoff = repeats > 5 ? cap : 250 * (2 ^ repeats); if (backoff > cap) backoff = cap; if (retry < 250) retry = 250; print (retry > backoff ? retry : backoff) / 1000 }')
     sleep "$delay"
     current_request="${request}&search_id=$(urlencode "$search_id")&observer_token=$(urlencode "$observer_token")"
   done
@@ -304,8 +321,9 @@ conversation_search_failure_text() {
     | "Search \(.state) (\(.reason)): \(if .detail then "the daemon failed: \(.detail)" else $text[.reason] end)"'
 }
 
-conversation_search_coverage_warning() {
-  jq -r '
+# jq definitions shared by the search renderers: the coverage warning and one result line.
+CONVERSATION_SEARCH_JQ='
+  def coverage_warning:
     {
       source_unavailable: "transcript no longer on disk",
       source_changed: "transcript changed during the search",
@@ -314,15 +332,36 @@ conversation_search_coverage_warning() {
       repair_failed: "transcript could not be indexed",
       repair_unavailable: "transcript could not be indexed"
     } as $text
-    | select(.coverage.complete == false and .coverage.stopped == null)
-    | "Searched \(.coverage.scanned) of \(.coverage.eligible) conversations. Not searched:",
-      (.coverage.unread | to_entries[] | "  \(.value.count) \($text[.key] // "transcript not indexed yet") (\(.key)), e.g. \(.value.examples | join(", "))")'
-}
+    | if .coverage.unindexed != null then
+        select(.coverage.unindexed > 0) | "\(.coverage.unindexed) of \(.coverage.eligible) conversations are not indexed yet; --exact scans them."
+      else
+        select(.coverage.complete == false and .coverage.stopped != "match_limit")
+        | if .coverage.stopped == "deadline"
+          then "Stopped at the deadline: searched \(.coverage.scanned) of \(.coverage.eligible) conversations."
+          else "Searched \(.coverage.scanned) of \(.coverage.eligible) conversations. Not searched:" end,
+          (.coverage.unread | to_entries[] | "  \(.value.count) \($text[.key] // "transcript not indexed yet") (\(.key)), e.g. \(.value.examples | join(", "))")
+      end;
+  def limit_warning($requested):
+    select(.limit < $requested) | "Warning: --limit \($requested) exceeds the server cap; at most \(.limit) hits are returned.";
+  def result_lines:
+    .results[] |
+    .conversation as $c |
+    ($c.source | sub("claude_code"; "claude")) as $source |
+    ($c.started_at[0:10] // "?") as $date |
+    ($c.title // "" | if length > 60 then .[0:60] + "..." else . end) as $title |
+    if .block and .snippet == null then
+      "[\($source)] \($date) | \"\($title)\" | block \(.block.position)"
+    elif .block then
+      "[\($source)] \($date) | \"\($title)\" | \(.block.role): \(.snippet)"
+    else
+      "[\($source)] \($date) | \"\(.snippet)\""
+    end;
+'
 
 conversation_search() {
-  local query="" provider="all" role="" since="" limit=20 title=0 json=0 source request response
+  local query="" provider="all" role="" since="" limit=20 title=0 exact=0 json=0 source request response
   local binding
-  binding=$(mandible_bind_arguments "conversations.search" '{"query":{"position":0},"provider":{"option":"provider"},"role":{"option":"role"},"since":{"option":"since"},"limit":{"option":"limit"},"title":{"option":"title","constant":"1"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "conversations.search" '{"query":{"position":0},"provider":{"option":"provider"},"role":{"option":"role"},"since":{"option":"since"},"limit":{"option":"limit"},"title":{"option":"title","constant":"1"},"exact":{"option":"exact","constant":"1"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
   eval "$binding"
   source=$(conversation_source "$provider")
   request="/api/conversations/search?q=$(urlencode "$query")&limit=$(urlencode "$limit")"
@@ -330,32 +369,29 @@ conversation_search() {
   if [[ -n "$role" ]]; then request="${request}&role=$(urlencode "$role")"; fi
   if [[ -n "$since" ]]; then request="${request}&since=$(urlencode "$since")"; fi
   if (( title )); then request="${request}&title=true"; fi
-  response=$(conversation_search_read "$request") || return $?
-  local state
-  state=$(printf '%s\n' "$response" | jq -r '.state // "complete"')
-  if [[ "$state" != complete ]]; then
-    if (( json )); then printf '%s\n' "$response" | jq .; fi
-    printf '%s\n' "$response" | conversation_search_failure_text >&2
-    return 1
-  fi
-  printf '%s\n' "$response" | conversation_search_coverage_warning >&2
-  printf '%s\n' "$response" | jq -r --argjson requested "$limit" \
-    'select(.limit < $requested) | "Warning: --limit \($requested) exceeds the server cap; at most \(.limit) hits are returned."' >&2
-  if (( json )); then
-    printf '%s\n' "$response" | jq .
+  if (( exact )); then
+    request="${request}&exact=true"
+    response=$(conversation_search_read "$request" 1) || return $?
+    if [[ "$(printf '%s\n' "$response" | jq -r '.state // "complete"')" != complete ]]; then
+      if (( json )); then printf '%s\n' "$response" | jq .; fi
+      printf '%s\n' "$response" | conversation_search_failure_text >&2
+      return 1
+    fi
   else
-    printf '%s\n' "$response" | jq -r '
-      .results[] |
-      .conversation as $c |
-      ($c.source | sub("claude_code"; "claude")) as $source |
-      ($c.started_at[0:10] // "?") as $date |
-      ($c.title // "" | if length > 60 then .[0:60] + "..." else . end) as $title |
-      if .block then
-        "[\($source)] \($date) | \"\($title)\" | \(.block.role): \(.snippet)"
-      else
-        "[\($source)] \($date) | \"\(.snippet)\""
-      end'
+    response=$(api_get "$request") || return $?
   fi
+  if (( json )); then
+    printf '%s\n' "$response" | jq -r --argjson requested "$limit" "$CONVERSATION_SEARCH_JQ coverage_warning, limit_warning(\$requested)" >&2
+    printf '%s\n' "$response" | jq .
+    return 0
+  fi
+  # One jq pass renders everything; lines bound for stderr carry a leading \x01.
+  local line
+  printf '%s\n' "$response" | jq -r --argjson requested "$limit" \
+    "$CONVERSATION_SEARCH_JQ (coverage_warning, limit_warning(\$requested) | \"\\u0001\" + .), result_lines" |
+    while IFS= read -r line; do
+      if [[ "$line" == $'\x01'* ]]; then printf '%s\n' "${line:1}" >&2; else printf '%s\n' "$line"; fi
+    done
 }
 
 # Issue 71a287e — on-demand credential-leak sweep over the normalized index.

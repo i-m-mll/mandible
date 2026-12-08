@@ -41,6 +41,7 @@ interface HookRow {
   required: number;
   state: "pending" | "running" | "complete" | "failed" | "retired";
   exit_code: number | null;
+  output: string;
 }
 
 interface StoredFinalizerStep {
@@ -82,6 +83,17 @@ function actionStep(row: ActionRow, status: NoticeStatus): OutcomeStep {
   }
 }
 
+const HOOK_DETAIL_LINES = 5;
+const HOOK_DETAIL_CHARS = 600;
+
+/** The last nonblank lines of a hook's output, bounded; the request holds the rest. */
+function outputTail(output: string): string | null {
+  const lines = output.split(/\r?\n/).map((line) => line.trimEnd()).filter((line) => line.trim());
+  const tail = lines.slice(-HOOK_DETAIL_LINES).join("\n");
+  if (!tail) return null;
+  return tail.length > HOOK_DETAIL_CHARS ? `…${tail.slice(tail.length - HOOK_DETAIL_CHARS + 1)}` : tail;
+}
+
 function hookStep(row: HookRow): OutcomeStep {
   const step = (state: OutcomeStepState, reason: string | null): OutcomeStep =>
     ({ kind: "hook", hook_id: row.hook_id, required: row.required === 1, state, reason });
@@ -89,7 +101,10 @@ function hookStep(row: HookRow): OutcomeStep {
     case "complete": return step("done", null);
     case "pending":
     case "running": return step("pending", null);
-    case "failed": return step("failed", row.exit_code == null ? "timed out" : `exit ${row.exit_code}`);
+    case "failed": {
+      const detail = outputTail(row.output);
+      return { ...step("failed", row.exit_code == null ? "timed out" : `exit ${row.exit_code}`), ...(detail ? { detail } : {}) };
+    }
     case "retired": return step("skipped", "retired");
   }
 }
@@ -166,7 +181,7 @@ export function createOutcomeReporter(db: Db): OutcomeReporter {
      WHERE a.request_id = ? ORDER BY a.ordinal, a.staged_at, a.id`,
   );
   const hooksQuery = db.prepare(
-    "SELECT hook_id, required, state, exit_code FROM request_hook_executions WHERE request_id = ?",
+    "SELECT hook_id, required, state, exit_code, output FROM request_hook_executions WHERE request_id = ?",
   );
 
   return (requestId) => {

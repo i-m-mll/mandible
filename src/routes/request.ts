@@ -11,7 +11,6 @@ import { exactAgentRef } from "../ambient-provider-identity.js";
 import { responsibilityActor, sessionResponsibilityActor } from "../responsibility.js";
 import { describeCustodyHolder } from "../work-unit-custody.js";
 import type { LedgerReader } from "../ledger-reads/index.js";
-import { parseProtectedRootDirtyAction } from "../request-protected-root-dirty-action.js";
 import { REQUEST_TYPES, EXTERNAL_EDITOR_SETTING } from "../contracts.js";
 import { RequestQueue, RequestQueueError, publicationBlockerFor } from "../request-queue.js";
 import { readGitFilePair } from "../git-change-review.js";
@@ -41,7 +40,8 @@ import {
   AttributionReadResolver,
   requestAttributionReadFields,
 } from "../identity/read-projection.js";
-import { ClientAuthzError, isUserRequest, requireAttribution, requireOperator } from "../client-auth/authz.js";
+import { attributionForRequest, ClientAuthzError, isUserRequest, requireAttribution, requireOperator } from "../client-auth/authz.js";
+import type { EvidenceMethod } from "../users/types.js";
 import { SignedActionRefused, sendSigningRefusal } from "../operator-signing/http.js";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -176,11 +176,6 @@ export function registerRequestRoutes(
       res.status(400).json({ error: SPEC_CONTENT_REFUSAL });
       return;
     }
-    const dirtyAction = parseProtectedRootDirtyAction(body.protected_root_dirty_action);
-    if (!dirtyAction.ok) {
-      res.status(400).json({ error: dirtyAction.error });
-      return;
-    }
     if ("depends_on_id" in body) { res.status(400).json({ error: "'depends_on_id' is retired; use depends_on_ids as an array of request references." }); return; }
     if ("issues" in body) { res.status(400).json({ error: ISSUES_REFUSAL }); return; }
     if ("canonical_message" in body) { res.status(400).json({ error: CANONICAL_MESSAGE_REFUSAL, code: "change_message_required" }); return; }
@@ -208,11 +203,6 @@ export function registerRequestRoutes(
       res.status(400).json({ error: CUSTODY_TRANSFER_SUBMISSION_REFUSAL });
       return;
     }
-    if (dirtyAction.action && (payload.type ?? "merge") !== "merge") {
-      res.status(400).json({ error: "'protected_root_dirty_action' applies only to merge requests." });
-      return;
-    }
-    payload.protected_root_dirty_action = dirtyAction.action;
     const isRequestMerge = (payload.type ?? "merge") === "merge";
     if (isRequestMerge && !requestQueue.externalEffectsAllowed) {
       res.status(403).json({
@@ -1077,7 +1067,7 @@ export function registerRequestRoutes(
       const identity = requireOperator(db, req);
       const request = (await requestQueue.reject(req.params.id, reason, {
         user_id: identity.user_id,
-        evidence_method: identity.method,
+        evidence_method: requireAttribution(db, req).evidence_method,
         credential_id: identity.credential_id,
       }));
       res.json({ request_id: request.id, status: request.status, error: request.error });
@@ -1163,10 +1153,14 @@ function resolveRequester(
   req: RequestLike,
   payload: Pick<RequestInput, "command" | "title" | "session_id">,
   requireDurable = false,
-): { ok: true; userId: string; evidenceMethod: string; credentialId: string | null }
+): { ok: true; userId: string; evidenceMethod: EvidenceMethod; credentialId: string | null }
   | { ok: false; status: number; code: string; error: string } {
   const identity = req.client_identity;
-  if (identity) return { ok: true, userId: identity.user_id, evidenceMethod: identity.method, credentialId: identity.credential_id ?? null };
+  if (identity) {
+    const attribution = attributionForRequest(db, req);
+    if (!attribution) return { ok: false, status: 403, code: "attribution_required", error: "Resolved attribution evidence required." };
+    return { ok: true, userId: identity.user_id, evidenceMethod: attribution.evidence_method, credentialId: identity.credential_id ?? null };
+  }
   if (requireDurable) return { ok: false, status: 401, code: "authentication_required", error: "Resolved local identity required." };
   const ambientIdentity = req.ambient_identity ?? null;
   const sessionResolution = payload.session_id
@@ -1318,7 +1312,7 @@ function requestLifecycleActor(db: Db, req: RequestLike, res: ResponseLike): Req
 }
 
 /** The one place a route turns its caller into an `RequestLifecycleActor`. */
-function requesterLifecycleActor(req: RequestLike, requester: { userId: string; evidenceMethod: string; credentialId: string | null }): RequestLifecycleActor {
+function requesterLifecycleActor(req: RequestLike, requester: { userId: string; evidenceMethod: EvidenceMethod; credentialId: string | null }): RequestLifecycleActor {
   const custodian = responsibilityActor(req);
   return {
     user_id: requester.userId,
@@ -1610,7 +1604,7 @@ function requestReviewOperator(db: Db, req: RequestLike): RequestLifecycleActor 
   if (!isUserRequest(db, req)) {
     throw new ClientAuthzError(403, "operator_required", "Only the local operator may act as the reviewer.");
   }
-  return { user_id: identity.user_id, evidence_method: identity.method, credential_id: identity.credential_id,
+  return { user_id: identity.user_id, evidence_method: requireAttribution(db, req).evidence_method, credential_id: identity.credential_id,
     authority_path: "operator" };
 }
 

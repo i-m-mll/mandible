@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { fullTextQueryKey, isFullTextSearch, pendingSearch, type SearchUpdate, type SearchQuery } from "../conversations/full-text-search-jobs.js";
+import { fullTextQueryKey, isExactSearchJob, pendingSearch, type SearchUpdate, type SearchQuery } from "../conversations/full-text-search-jobs.js";
 import { FULL_TEXT_SEARCH_OBSERVER_LEASE_MS, unsettledCoverage, type FullTextSearchPending, type FullTextSearchProgress } from "../conversations/full-text-search-contract.js";
 import { repairConversationSourceReadiness } from "../ingestion.js";
 import { Worker } from "node:worker_threads";
@@ -29,16 +29,20 @@ interface ReaderSlot {
   worker: Worker | null;
   pending: Map<number, PendingRead>;
 }
-export function workerLedgerReaderPool(dbPath: string, { size }: {
+export function workerLedgerReaderPool(dbPath: string, { size, conversationSize = size }: {
   size: number;
+  conversationSize?: number;
 }): LedgerReader {
-  if (!Number.isInteger(size) || size < 1)
+  if (![size, conversationSize].every(count => Number.isInteger(count) && count >= 1))
     throw new Error("ledger reader pool size must be a positive integer");
   let closing = false;
   let nextId = 1;
   const slots: ReaderSlot[] = Array.from({ length: size }, () => ({ worker: null, pending: new Map() }));
-  const conversationSlot: ReaderSlot = { worker: null, pending: new Map() };
-  const allSlots = [...slots, conversationSlot];
+  /** Conversation reads parse transcripts; their own threads keep them from queueing ordinary reads. */
+  const conversationSlots: ReaderSlot[] = Array.from({ length: conversationSize }, () => ({ worker: null, pending: new Map() }));
+  /** Full-text scans run here, so a long scan never queues the ordinary conversation reads behind it. */
+  const searchSlot: ReaderSlot = { worker: null, pending: new Map() };
+  const allSlots = [...slots, ...conversationSlots, searchSlot];
   interface Mirror {
     key: string;
     update: SearchUpdate;
@@ -76,7 +80,7 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
     if (!mirror)
       return;
     mirror.observers.delete(observer);
-    void workerRun(conversationSlot, mirror.kind, { query: { ...mirror.query, search_id: searchId, observer_token: observer, cancel: "true" } } as LedgerReadParams<typeof mirror.kind>).catch(() => { });
+    void workerRun(searchSlot, mirror.kind, { query: { ...mirror.query, search_id: searchId, observer_token: observer, cancel: "true" } } as LedgerReadParams<typeof mirror.kind>).catch(() => { });
   }
   const leaseTimer = setInterval(() => {
     const now = Date.now();
@@ -148,7 +152,7 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
       if (slot.worker !== worker)
         return;
       slot.worker = null;
-      if (slot === conversationSlot)
+      if (slot === searchSlot)
         for (const [searchId, mirror] of searches) {
           mirror.update = { state: "expired", search_id: searchId, reason: "worker_restarted", coverage: unsettledCoverage(mirror.progress) };
         }
@@ -164,7 +168,7 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
       if (closing)
         return Promise.reject(new Error("ledger reader pool is closing"));
       const query = "query" in params ? params.query as SearchQuery : undefined;
-      if (query && isFullTextSearch(kind, query)) {
+      if (query && isExactSearchJob(kind, query)) {
         const key = fullTextQueryKey(kind, query);
         const requested = query.search_id;
         const previousId = searchKeys.get(key);
@@ -189,7 +193,7 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
           mirror = { key, update: pendingSearch(searchId, observer), observers: new Map(), query: { ...query }, kind, accessed: Date.now(),progress:{eligible:0,prepared:0,scanned:0,matched:0} };
           searches.set(searchId, mirror);
           searchKeys.set(key, searchId);
-          void workerRun(conversationSlot, kind, { query: { ...query, search_id: searchId, observer_token: observer }, searchStart: true } as LedgerReadParams<K>).then(value => {
+          void workerRun(searchSlot, kind, { query: { ...query, search_id: searchId, observer_token: observer }, searchStart: true } as LedgerReadParams<K>).then(value => {
             const result = value as {
               status: number;
               json: string;
@@ -224,13 +228,13 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
               options?.signal?.addEventListener("abort", () => releaseObserver(searchId, observer), { once: true });
           }
           if (mirror.update.state === "pending") {
-            void workerRun(conversationSlot, kind, { query: { ...query, search_id: searchId, observer_token: observer } } as LedgerReadParams<K>).catch(() => { });
+            void workerRun(searchSlot, kind, { query: { ...query, search_id: searchId, observer_token: observer } } as LedgerReadParams<K>).catch(() => { });
             return Promise.resolve(mirrorResult({ ...mirror.update, observer_token: observer } as FullTextSearchPending) as LedgerReadResult<K>);
           }
           if (mirror.update.state !== "complete")
             return Promise.resolve(mirrorResult(mirror.update) as LedgerReadResult<K>);
         }
-        return workerRun(conversationSlot, kind, { query: { ...query, search_id: searchId, observer_token: observer } } as LedgerReadParams<K>).then(value => {
+        return workerRun(searchSlot, kind, { query: { ...query, search_id: searchId, observer_token: observer } } as LedgerReadParams<K>).then(value => {
           const result = value as {
             json: string;
           };
@@ -240,7 +244,7 @@ export function workerLedgerReaderPool(dbPath: string, { size }: {
           return value;
         });
       }
-      const slot = isConversationRead(kind) ? conversationSlot : slots.reduce((best, candidate) => candidate.pending.size < best.pending.size ? candidate : best);
+      const slot = (isConversationRead(kind) ? conversationSlots : slots).reduce((best, candidate) => candidate.pending.size < best.pending.size ? candidate : best);
       return workerRun(slot, kind, params);
     },
     async close() {

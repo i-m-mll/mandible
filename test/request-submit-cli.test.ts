@@ -248,7 +248,7 @@ describe("action-specific request preparation", () => {
       expect(server.bodies).toHaveLength(1);
       expect(server.bodies[0]).toMatchObject({
         type: "config-change", command, repo: "example", base_branch: null,
-        head_branch: null, target_repo_root: null, protected_root_dirty_action: null,
+        head_branch: null, target_repo_root: null,
         issue_references: ["settings123"], actions: [],
         depends_on_ids: ["source123", "validation123"],
       });
@@ -435,112 +435,6 @@ describe("request duplicate refusal", () => {
 
 });
 
-
-describe("request protected-root dirty policy", () => {
-  useGitRepo();
-  async function request(args: string[]) {
-    const server = await listenForRequest();
-    try {
-      return await runAsync(args, tempDir, { MANDIBLE_BASE: `http://127.0.0.1:${server.port}` });
-    } finally {
-      await server.close();
-    }
-  }
-  it("blocks tracked dirty protected roots without restoring files", async () => {
-    fs.writeFileSync(path.join(tempDir, "tracked.txt"), "dirty\n", "utf8");
-
-    const result = await request([
-      "request",
-      "merge",
-      "feature/demo",
-      "--title",
-      "Merge feature/demo",
-      "--issue",
-      "350817b",
-    ]);
-
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("protected branch worktree is dirty");
-    expect(result.stderr).toContain("tracked.txt");
-    expect(fs.readFileSync(path.join(tempDir, "tracked.txt"), "utf8")).toBe("dirty\n");
-  });
-
-  it("moves dirty protected-root state to a shelve branch when configured", async () => {
-    fs.writeFileSync(
-      path.join(tempDir, "mandible.toml"),
-      [
-        "[request.protected_root_dirty]",
-        'default_policy = "branch-off"',
-        'branch_prefix = "shelve/protected-root-test"',
-        "include_untracked = true",
-        "",
-      ].join("\n"),
-      "utf8",
-    );
-    git(["add", "mandible.toml"]);
-    git(["commit", "-m", "add mandible config"]);
-    fs.writeFileSync(path.join(tempDir, "tracked.txt"), "dirty\n", "utf8");
-    fs.writeFileSync(path.join(tempDir, "staged.txt"), "staged\n", "utf8");
-    git(["add", "staged.txt"]);
-    fs.writeFileSync(path.join(tempDir, "untracked.txt"), "local\n", "utf8");
-
-    const result = await request([
-      "request",
-      "merge",
-      "feature/demo",
-      "--title",
-      "Merge feature/demo",
-      "--issue",
-      "350817b",
-    ]);
-
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stderr).toContain("Protected-root changes were moved to branch");
-    expect(fs.readFileSync(path.join(tempDir, "tracked.txt"), "utf8")).toBe("base\n");
-    expect(fs.existsSync(path.join(tempDir, "untracked.txt"))).toBe(false);
-
-    const branches = git(["branch", "--list", "shelve/protected-root-test-*"]);
-    const branch = branches.split(/\s+/).find((item) => item.includes("shelve/protected-root-test-"));
-    expect(branch).toBeTruthy();
-    const safeBranch = branch!.replace(/[/: .]/g, "_").replace(/[^A-Za-z0-9._-]/g, "");
-    const shelveRoot = path.join(tempDir, "worktrees", safeBranch);
-    expect(fs.readFileSync(path.join(shelveRoot, "tracked.txt"), "utf8")).toBe("dirty\n");
-    expect(fs.readFileSync(path.join(shelveRoot, "untracked.txt"), "utf8")).toBe("local\n");
-    expect(git(["status", "--porcelain=v1", "--", "staged.txt"], shelveRoot)).toBe("A  staged.txt");
-    expect(git(["stash", "list"])).toBe("");
-    expect(git(["for-each-ref", "refs/mandible/"])).toBe("");
-  });
-
-  it("preserves dirty protected-root state as a stash commit outside the shared stash", async () => {
-    fs.writeFileSync(path.join(tempDir, "tracked.txt"), "dirty\n", "utf8");
-    fs.writeFileSync(path.join(tempDir, "staged.txt"), "staged\n", "utf8");
-    git(["add", "staged.txt"]);
-    fs.writeFileSync(path.join(tempDir, "untracked.txt"), "local\n", "utf8");
-
-    const result = await request([
-      "request",
-      "merge",
-      "feature/demo",
-      "--title",
-      "Merge feature/demo",
-      "--issue",
-      "029661a",
-      "--dirty-policy",
-      "stash",
-    ]);
-
-    expect(result.stderr).toContain("Protected-root changes were preserved as stash commit");
-    expect(git(["status", "--porcelain=v1"])).toBe("");
-    expect(git(["stash", "list"])).toBe("");
-    const snapshot = git(["for-each-ref", "--format=%(objectname)", "refs/mandible/protected-root-dirty/"]);
-    expect(result.stderr).toContain(`stash apply --index ${snapshot}`);
-
-    git(["stash", "apply", "--index", snapshot]);
-    expect(fs.readFileSync(path.join(tempDir, "tracked.txt"), "utf8")).toBe("dirty\n");
-    expect(fs.readFileSync(path.join(tempDir, "untracked.txt"), "utf8")).toBe("local\n");
-    expect(git(["status", "--porcelain=v1", "--", "staged.txt"])).toBe("A  staged.txt");
-  });
-});
 
 // Issue c8817ff — a protected branch with no commits yet can only receive its
 // first history through a request.

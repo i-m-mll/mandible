@@ -9,7 +9,7 @@ import { restoreConversationMetadata, inspectConversationRecovery } from "../src
 import { IngestionActor } from "../src/ingestion-actor.js";
 import { ConversationSourceReader } from "../src/conversations/source-reader.js";
 import { getConversationStructureCache } from "../src/conversations/structure-cache.js";
-import { ConversationSearchCache, SourceBackedConversationSearchSourceAdapter } from "../src/conversations/search-cache.js";
+import { ConversationExactScanner, SourceBackedConversationSearchSourceAdapter } from "../src/conversations/exact-scan.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 
 it("restores authored metadata and discovers native content, with honest missing-source results", async () => {
@@ -23,7 +23,6 @@ it("restores authored metadata and discovers native content, with honest missing
   const original = migratedFileDb(path.join(root, "original.db"));
   let restored: ReturnType<typeof openDb> | undefined;
   let actor: IngestionActor | undefined;
-  let search: ConversationSearchCache | undefined;
   try {
     setDb(original);
     configureIngestionWorker(() => {}, () => {});
@@ -44,7 +43,7 @@ it("restores authored metadata and discovers native content, with honest missing
     const reader = new ConversationSourceReader(restored);
     const content = await reader.readAll(id);
     expect(content.status === "source" && content.value.map(block => block.content)).toEqual(["restorable native needle"]);
-    search = new ConversationSearchCache(new SourceBackedConversationSearchSourceAdapter(restored), { cachePath: path.join(root, "search.db") });
+    const search = new ConversationExactScanner(new SourceBackedConversationSearchSourceAdapter(restored));
     const found = await search.search({ conversationIds: [id], needle: "needle", limit: 5 });
     expect(found.matches.map(match => match.conversation_id)).toEqual([id]);
     fs.unlinkSync(file);
@@ -56,7 +55,6 @@ it("restores authored metadata and discovers native content, with honest missing
     expect(restored.prepare("SELECT notes FROM conversations WHERE id = ?").get(id)).toEqual({ notes: "authored annotation" });
   } finally {
     await actor?.close();
-    search?.close();
     if (restored) { getConversationStructureCache(restored).close(); restored.close(); }
     await stopIngestionGracefully();
     original.close();

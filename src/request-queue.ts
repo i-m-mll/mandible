@@ -35,7 +35,7 @@ import { DOMAIN_EVENTS, OPERATOR_PROOF_WINDOW_MS, type RequestChangeReport, type
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { childOutput, observeChild } from "./child-observation.js";
-import { checkCheckoutReadiness, trackedEntries } from "../cli/checkout-readiness.mjs";
+import { checkCheckoutReadiness, blockingEntries } from "../cli/checkout-readiness.mjs";
 import { accessSync, constants as fsConstants, existsSync, realpathSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -97,7 +97,7 @@ import {
   canonicalReviewField,
   composeMergeMessage,
 } from "./request-change-message.js";
-import type { RequestHook, RebuildFailure } from "./types.js";
+import type { RebuildFailure } from "./types.js";
 import type { RuntimePublicationBinding } from "./runtime-handoff-proof.js";
 import { validateRuntimeSource, verifyRuntimeHandoffAuthority } from "./runtime-handoff-proof.js";
 import { runtimeHandoffLockRefusal, type RuntimeHandoffLock } from "../scripts/runtime-handoff-lock.mjs";
@@ -115,8 +115,8 @@ import {
 } from "./candidate-acceptance.js";
 import type { RequestPublicationBlocker, CandidateAcceptanceProjection, ProtectedBaseAudit } from "./contracts.js";
 import { ACCEPTANCE_EXPECTED_TOTAL_MS } from "../scripts/acceptance-progress.mjs";
-import { REQUEST_HOOK_ENV_ALLOWLIST, RequestHookManager, requestHookPath, formatHookExecutionResult, MANDIBLE_REBUILD_HOOK_ID, type RuntimeCleanupDebt, type RuntimeHandoffReconcileScope, type RuntimeVerificationResult } from "./request-hooks.js";
-import { getMandibleHome, getUserHome } from "./platform-paths.js";
+import { REQUEST_HOOK_ENV_ALLOWLIST, RequestHookManager, type PlannedRequestHook, requestHookPath, formatHookExecutionResult, MANDIBLE_REBUILD_HOOK_ID, type RuntimeCleanupDebt, type RuntimeHandoffReconcileScope, type RuntimeVerificationResult } from "./request-hooks.js";
+import { getMandibleCacheDir, getMandibleHome, getUserHome } from "./platform-paths.js";
 import {
   describeRecomputeRefusal,
   type RecomputeRefusal,
@@ -1523,7 +1523,7 @@ export class RequestQueue {
   /** Daemon incidents this queue raised and resolves once their condition clears. */
   private generatedStorageMaintenance(): GeneratedStorageMaintenance {
     const incident = new GeneratedStorageIncident(this.db, requestLog);
-    const cache = join(getUserHome(), '.cache', 'mandible');
+    const cache = getMandibleCacheDir();
     const previews = join(cache, 'previews');
     const binding = { home: getMandibleHome(), db: this.db.name };
     const refusal = previewLedgerRefusal({ base: previews, home: binding.home, ledger: binding.db });
@@ -2106,10 +2106,10 @@ export class RequestQueue {
       return { outcome: "atomic_needs_recovery", detail: "protected worktree is not on the target branch" };
     }
     const indexTree = (await git(["write-tree"]));
-    const trackedEntriesNow = async () => trackedEntries((await git(["status", "--porcelain=v2", "-z", "--untracked-files=no", "--ignore-submodules=none"])).split("\0"));
+    const blockingEntriesNow = async () => blockingEntries((await git(["status", "--porcelain=v2", "-z", "--untracked-files=no", "--ignore-submodules=none"])).split("\0"));
     if (advanced) {
       const currentTree = (await git(["rev-parse", "--verify", `${targetSha}^{tree}`]));
-      if (indexTree !== currentTree || (await trackedEntriesNow()).length) return { outcome: "atomic_needs_recovery", detail: "Later protected publication has not synchronized; earlier recovery will not change its checkout." };
+      if (indexTree !== currentTree || (await blockingEntriesNow()).length) return { outcome: "atomic_needs_recovery", detail: "Later protected publication has not synchronized; earlier recovery will not change its checkout." };
       return { outcome: "atomic_applied", mergeSha: prepared.merge_sha };
     }
     if (indexTree !== candidateTree) {
@@ -2117,21 +2117,22 @@ export class RequestQueue {
         return { outcome: "atomic_needs_recovery", detail: "protected index is neither the pinned base nor merge tree" };
       }
       try {
-        (await git(["diff", "--quiet"]));
         this.assertExecution(request.id, execution);
         this.assertPublicationAuthority(request, signature.credential_id);
-        (await git(["read-tree", "-m", "-u", (await baseTree(cwd, baseSha)), prepared.merge_sha]));
       } catch (error) {
-        return {
-          outcome: "atomic_needs_recovery",
-          detail: `collision-safe worktree synchronization is blocked: ${errorMessage(error) ?? String(error)}`,
-        };
+        return { outcome: "atomic_needs_recovery", detail: `collision-safe worktree synchronization is blocked: ${errorMessage(error) ?? String(error)}` };
+      }
+      const sync = (await observeChild("bash", [cliScript("checkout-sync.sh"), "apply", cwd, baseSha, prepared.merge_sha], {
+        cwd, encoding: "utf8", timeout: 60_000, env: checkoutGitEnv(),
+      }));
+      if (sync.status !== 0) {
+        return { outcome: "atomic_needs_recovery", detail: `collision-safe worktree synchronization is blocked: ${(sync.stdout || sync.stderr || String(sync.error)).trim()}` };
       }
       if ((await git(["write-tree"])) !== candidateTree) {
         return { outcome: "atomic_needs_recovery", detail: "protected worktree synchronization did not converge" };
       }
     }
-    if ((await trackedEntriesNow()).length) {
+    if ((await blockingEntriesNow()).length) {
       try { this.assertExecution(request.id, execution); this.assertPublicationAuthority(request, signature.credential_id); }
       catch { return { outcome: "atomic_needs_recovery", detail: "Submodule synchronization lost its publication authority." }; }
       const sync = (await observeChild("bash", [cliScript("submodule-sync.sh"), "update", cwd, baseSha, prepared.merge_sha, request.head_branch], {
@@ -2140,10 +2141,16 @@ export class RequestQueue {
       if (sync.status !== 0) {
         return { outcome: "atomic_needs_recovery", detail: `protected checkout submodules did not follow the merge: ${(sync.stdout || sync.stderr || String(sync.error)).trim()}` };
       }
-      const remaining = (await trackedEntriesNow());
+      const remaining = (await blockingEntriesNow());
       if (remaining.length) {
         return { outcome: "atomic_needs_recovery", detail: `protected checkout differs from the merge tree: ${remaining.join("; ")}` };
       }
+    }
+    const synced = (await observeChild("bash", [cliScript("checkout-sync.sh"), "verify", cwd, baseSha, prepared.merge_sha], {
+      cwd, encoding: "utf8", timeout: 60_000, env: checkoutGitEnv(),
+    }));
+    if (synced.status !== 0) {
+      return { outcome: "atomic_needs_recovery", detail: (synced.stdout || synced.stderr || String(synced.error)).trim() };
     }
     try { this.assertExecution(request.id, execution); this.assertPublicationAuthority(request, signature.credential_id); if (!isUnbornBase(baseSha)) (await git(["update-ref", "ORIG_HEAD", baseSha])); }
     catch { return { outcome: "atomic_needs_recovery", detail: "Native post-hook original-head input could not be restored." }; }
@@ -2451,7 +2458,6 @@ export class RequestQueue {
         // Issue 8ae6b5f — new requests carry no spec; the column holds history.
         spec_content: null,
         narrative: payload.narrative ?? null,
-        protected_root_dirty_action: payload.protected_root_dirty_action ?? null,
         repo: payload.repo,
         base_branch: payload.base_branch,
         head_branch: payload.head_branch,
@@ -4419,11 +4425,17 @@ export class RequestQueue {
     }));
   }
 
-  private async planApprovalHooks(request: MandibleRequest): Promise<void> {
+  /**
+   * Plan the hooks every landing runs, whatever its approval tier: the
+   * configured hooks and the target checkout's native post-commit and
+   * post-merge, which publication by ref update does not fire. Like Git, a
+   * native hook runs once; a non-zero exit fails it.
+   */
+  private async planLandingHooks(request: MandibleRequest): Promise<void> {
     const observed = this.observationToken(request.id, request);
-    const nativeHooks: RequestHook[] = [];
+    const nativeHooks: PlannedRequestHook[] = [];
     if (request.type === "merge") {
-      if (!request.cwd) throw new RequestQueueError("merge_check_failed", "Protected hook context is unavailable.");
+      if (!request.cwd) throw new RequestQueueError("merge_check_failed", "Landing hook context is unavailable.");
       const quote = (value: string) => "'" + value.replace(/'/g, "'\"'\"'") + "'";
       const names = ["post-commit", "post-merge"] as const;
       const paths = (await this.nativeHookPaths(request.cwd, names));
@@ -4440,7 +4452,7 @@ export class RequestQueue {
         const command = `current=$(/usr/bin/git rev-parse HEAD) || exit 1; [ "$current" = "$MANDIBLE_REQUEST_MERGE_COMMIT_SHA" ] || { echo 'Native ${name} recovery requires its published checkout; later protected bytes will not be changed.' >&2; exit 1; }; actual=$(/usr/bin/shasum -a 256 ${quote(hookPath)}) || exit 1; [ "\${actual%% *}" = ${quote(digest)} ] || { echo 'Reviewed native ${name} hook changed; operator inspection is required.' >&2; exit 1; }; exec ${quote(hookPath)}${args}`;
         nativeHooks.push({ id: `native-git-${name}`, repo_pattern: request.repo ?? "", request_type: "merge", command,
           label: `Git ${name}`, enabled: true, builtin: true, required: true, position: name === "post-commit" ? -2 : -1,
-          created_at: this.now(), updated_at: this.now() });
+          max_attempts: 1, created_at: this.now(), updated_at: this.now() });
       }
     }
     this.assertObservation(request.id, observed);
@@ -4612,7 +4624,7 @@ export class RequestQueue {
         if (request.type === "merge" && (request.execution_mode === "remote" || (await this.hasNativeMergeHooks(request.cwd)))) {
           throw new RequestQueueError("merge_check_failed", "Protected candidate publication requires a local checkout without unsupported native hooks. No protected state changed.");
         }
-        (await this.planApprovalHooks(request));
+        (await this.planLandingHooks(request));
         const observed = this.observationToken(request.id, request);
         if (request.merge_effective_head_sha) await this.approveTimePreflightEnv(request);
         await this.assertReviewedCandidateCurrent(request);
@@ -4908,6 +4920,7 @@ export class RequestQueue {
         throw new RequestQueueError("lifecycle_conflict", "A Mandible update holds publication into this repository; retry the merge after it.");
       }
       this.assertObservation(request.id, observed);
+      await this.planLandingHooks(request);
       const now = this.now();
       const gated = this.db.transaction(() => {
         this.assertLifecycleCas(request, custody, expectedRevision, expectedGeneration);

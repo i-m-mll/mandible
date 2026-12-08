@@ -145,7 +145,7 @@ export interface BlockMetadata {
   /** Bounded native command facts; full output stays in canonical content. */
   display_local_command?:
     | { kind: 'invocation'; name: string; args: string }
-    | { kind: 'output'; stream: 'stdout' | 'stderr'; summary: string; hasBody: boolean; invocationUuid?: string; commandName?: string };
+    | { kind: 'output'; stream: 'stdout' | 'stderr'; summary: string; hasBody: boolean };
   execution_state?: "active" | "settled" | "unknown";
   tool_name?: string;
   tool_kind?: string;
@@ -296,7 +296,30 @@ export interface ParseResult {
   providerTitle?: string;
   /** Provider record that supplied providerTitle, when precedence matters across batches. */
   providerTitleSource?: "custom-title" | "ai-title";
+  /**
+   * Client intent ids a later record assigns to an earlier user message, each
+   * addressed to that message's position. The message block itself never
+   * carries them, so its revision does not depend on whether the event arrived.
+   */
+  intents: ClientIntent[];
+  /**
+   * Codex exec cells this batch opens (the call the cell's continuations chain
+   * back to) or closes (null), in record order.
+   */
+  cells: Array<{ cellId: string; position: number | null }>;
+  /** The user message still awaiting its client intent event when the batch ends. */
+  carry: ParserCarry;
 }
+
+/** A client intent id addressed to the user message at `position`. */
+export type ClientIntent = { position: number; clientId: string };
+/** Bounded parser state that earlier records leave in effect for the records appended after them. */
+export type ParserCarry = {
+  /** The Codex user message still awaiting its `user_message` event. */
+  awaitingIntent: number | null;
+  /** The model the first Codex turn_context named. */
+  model: string | null;
+};
 
 export interface TranscriptOpening {
   /** Line 1 of the message, classified by the lineage marker grammar. */
@@ -322,25 +345,42 @@ export function firstUserMessageOpening(
   return first ? { line: readOpeningLine(first.content), creator: null, atStart } : null;
 }
 
-export type ToolCallPresentationContext = { id:string; name:string; kind:string };
+/**
+ * Earlier blocks an incremental parse links its records to. A parsed block is
+ * a function of its own record and of earlier records; the parser never writes
+ * onto an earlier block, it only reads one through this resolver.
+ */
+export interface PriorBlockResolver {
+  /** The earlier call block with this native tool id. */
+  toolCall(toolId: string): Promise<Omit<ConversationBlock, "id" | "conversation_id"> | undefined>;
+  /** The earlier call that opened this still-open Codex exec cell. */
+  cell(cellId: string): Promise<Omit<ConversationBlock, "id" | "conversation_id"> | undefined>;
+  /** The bounded state the earlier records left in effect. */
+  carry?: ParserCarry;
+}
 
 export interface IncrementalParseInput {
   filePath: string;
   raw: string;
   /** Verified native session identity when parsing an isolated durable record. */
   nativeSessionId?: string;
-  /** Exact verified parent calls for presentation admission while reading isolated result records. */
-  displayToolCalls?: readonly ToolCallPresentationContext[];
+  /** Earlier blocks the parsed records refer to. Without it, references to earlier records stay unlinked. */
+  resolver?: PriorBlockResolver;
   baseBlockCount: number;
   baseRecordCount?: number;
   sourceHash: string;
   sourceMtime: number;
 }
 
+export interface ParseOptions {
+  /** Called periodically while the source is read, so the caller's queued priority work can run. */
+  cooperate?: () => Promise<void>;
+}
+
 export interface ConversationParser {
   source: ConversationSource;
   canParse(filePath: string): boolean;
-  parse(filePath: string): Promise<ParseResult | null>;
+  parse(filePath: string, options?: ParseOptions): Promise<ParseResult | null>;
   parseIncremental?(input: IncrementalParseInput): Promise<ParseResult | null>;
 }
 

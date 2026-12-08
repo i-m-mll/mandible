@@ -32,7 +32,7 @@ import SqliteDatabase from "../src/sqlite.ts";
 import { readLastInteraction, recordInteraction } from "../src/preview-interaction.ts";
 import { effectsForInstance } from "../src/security/effect-policy.ts";
 import { conversationStructureCachePath, CONVERSATION_STRUCTURE_CACHE_VERSION } from "../src/conversations/structure-cache-path.ts";
-import { projectConversationCache } from "../src/conversations/structure-cache.ts";
+import { projectConversationCache, retainConversationCacheVersions } from "../src/conversations/structure-cache.ts";
 
 const DEFAULT_DB_PATH = liveDbPath();
 const HEALTH_TIMEOUT_MS = 30_000;
@@ -1246,23 +1246,8 @@ export async function seedProjectedConversationStructureCache({ sourceCache, tar
       for (const suffix of ['', '-wal', '-shm', '-journal']) fs.rmSync(`${stage}${suffix}`, { force: true });
     }
   }
-  const target = new SqliteDatabase(targetCache);
-  try {
-    target.pragma('foreign_keys = ON');
-    target.prepare('ATTACH DATABASE ? AS projected').run(projectedDb);
-    target.prepare(`DELETE FROM cache_conversations WHERE NOT EXISTS (
-      SELECT 1 FROM projected.conversation_sources source JOIN projected.conversations conversation
-      ON conversation.id = source.conversation_id WHERE source.conversation_id = cache_conversations.conversation_id
-      AND source.current_version_id = cache_conversations.source_version_id
-      AND source.parser_format = cache_conversations.parser_format AND source.parser_version = cache_conversations.parser_version
-      AND source.normalization_version = cache_conversations.normalization_version
-      AND source.redaction_epoch = cache_conversations.redaction_epoch AND conversation.block_count = cache_conversations.block_count
-    )`).run();
-    target.prepare('DETACH DATABASE projected').run();
-    return { status: preserveTarget ? 'preserved' : 'seeded', source: sourceCache, target: targetCache,
-      conversations: Number(target.prepare('SELECT count(*) AS count FROM cache_conversations WHERE ready = 1').get().count),
-      blocks: Number(target.prepare('SELECT count(*) AS count FROM cache_blocks').get().count) };
-  } finally { target.close(); }
+  const retained = retainConversationCacheVersions(targetCache, manifests);
+  return { status: preserveTarget ? 'preserved' : 'seeded', source: sourceCache, target: targetCache, ...retained };
 }
 
 /**
@@ -1349,7 +1334,7 @@ function previewIsolationEnv(previewRoot, sourceDb) {
     // paths were missed, so a preview opened the live conversations index
     // read-write and rotated the live daemon's log file.
     MANDIBLE_CONVERSATION_STRUCTURE_DB: path.join(conversationsDir, "structure.db"),
-    MANDIBLE_CONVERSATION_CACHE_DB: path.join(conversationsDir, "search-cache.db"),
+    MANDIBLE_CONVERSATION_CACHE_DIR: conversationsDir,
     MANDIBLE_STDERR_LOG_PATH: path.join(previewRoot, "stderr.log"),
     MANDIBLE_STDOUT_LOG_PATH: path.join(previewRoot, "stdout.log"),
     // Found by watching a real preview's own log: it materialized 38 CLI files

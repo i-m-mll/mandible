@@ -108,6 +108,10 @@ export function renderNotice(report: OutcomeReport, responsibleAgent: AmbientPro
     const more = members.length > MAX_MEMBERS ? ` +${members.length - MAX_MEMBERS} more` : "";
     lines.push(`${label} (${members.length}): ${shown}${more}`);
   }
+  for (const step of report.steps) {
+    if (step.kind !== "hook" || step.state !== "failed" || !step.detail) continue;
+    lines.push(`${step.hook_id} output:`, ...step.detail.split("\n").map((line) => `  ${line}`));
+  }
   if (report.left_open.length) {
     const shown = report.left_open.slice(0, MAX_MEMBERS).map((issue) => `${issue.issue} (${brief(issue.remains)})`).join("; ");
     const more = report.left_open.length > MAX_MEMBERS ? ` +${report.left_open.length - MAX_MEMBERS} more` : "";

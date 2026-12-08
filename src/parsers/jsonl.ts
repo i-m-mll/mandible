@@ -2,7 +2,9 @@ import * as crypto from "node:crypto";
 import { openLogicalSource } from "../conversations/logical-source.js";
 import * as readline from "node:readline";
 import { ConversationSourceChangedError } from "../conversations/source-observer.js";
-import type { ParserSourceSnapshot } from "./types.js";
+import type { ParseOptions, ParserSourceSnapshot } from "./types.js";
+
+const COOPERATE_INTERVAL_MS = 16;
 
 export interface JsonlFileRecords<T> {
   records: T[];
@@ -25,7 +27,13 @@ function parseJsonlLine<T>(line: string, records: T[]): void {
  * multiple ordered passes over them, but raw source bytes are released by the
  * stream as soon as each line is decoded.
  */
-export async function readJsonlFileRecords<T>(filePath: string): Promise<JsonlFileRecords<T>> {
+export function countNewlines(bytes: Buffer): number {
+  let count = 0;
+  for (let index = bytes.indexOf(0x0a); index >= 0; index = bytes.indexOf(0x0a, index + 1)) count += 1;
+  return count;
+}
+
+export async function readJsonlFileRecords<T>(filePath: string, options: ParseOptions = {}): Promise<JsonlFileRecords<T>> {
   const records: T[] = [];
   const handle = await openLogicalSource(filePath);
   try {
@@ -43,7 +51,7 @@ export async function readJsonlFileRecords<T>(filePath: string): Promise<JsonlFi
     let bytesRead = 0;
     let completeByteLength = 0;
     let completeLineCount = 0;
-    let pending: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+    let pending: Buffer[] = [];
     let completeTail: Buffer<ArrayBufferLike> = Buffer.alloc(0);
     const updateTail = (tail: Buffer, bytes: Buffer): Buffer => {
       if (bytes.length >= 4096) return Buffer.from(bytes.subarray(bytes.length - 4096));
@@ -59,21 +67,30 @@ export async function readJsonlFileRecords<T>(filePath: string): Promise<JsonlFi
         const chunk = rawChunk as Buffer;
         sourceHash.update(chunk);
         bytesRead += chunk.length;
-        const data = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
-        const newline = data.lastIndexOf(0x0a);
-        if (newline >= 0) {
-          const complete = data.subarray(0, newline + 1);
-          completeHash.update(complete);
-          completeByteLength += complete.length;
-          for (const byte of complete) if (byte === 0x0a) completeLineCount += 1;
-          completeTail = updateTail(completeTail, complete);
-          pending = Buffer.from(data.subarray(newline + 1));
-        } else {
-          pending = Buffer.from(data);
+        // Only the new chunk is searched: a line spanning many chunks is neither rescanned nor recopied.
+        const newline = chunk.lastIndexOf(0x0a);
+        if (newline < 0) {
+          pending.push(Buffer.from(chunk));
+          return;
         }
+        const complete = chunk.subarray(0, newline + 1);
+        for (const piece of [...pending, complete]) {
+          completeHash.update(piece);
+          completeByteLength += piece.length;
+          completeTail = updateTail(completeTail, piece);
+        }
+        completeLineCount += countNewlines(complete);
+        pending = newline + 1 < chunk.length ? [Buffer.from(chunk.subarray(newline + 1))] : [];
       });
       const lines = readline.createInterface({ input, crlfDelay: Infinity });
-      for await (const line of lines) parseJsonlLine<T>(line, records);
+      let turn = performance.now();
+      for await (const line of lines) {
+        parseJsonlLine<T>(line, records);
+        if (options.cooperate && performance.now() - turn >= COOPERATE_INTERVAL_MS) {
+          await options.cooperate();
+          turn = performance.now();
+        }
+      }
     }
 
     const after = await handle.stat({ bigint: true });
@@ -86,13 +103,14 @@ export async function readJsonlFileRecords<T>(filePath: string): Promise<JsonlFi
       throw new ConversationSourceChangedError("conversation source changed while being parsed");
     }
 
-    const trailingLine = pending.toString("utf8");
+    const trailing = Buffer.concat(pending);
+    const trailingLine = trailing.toString("utf8");
     if (trailingLine.trim()) {
       try {
         JSON.parse(trailingLine);
-        completeHash.update(pending);
-        completeByteLength += pending.length;
-        completeTail = updateTail(completeTail, pending);
+        completeHash.update(trailing);
+        completeByteLength += trailing.length;
+        completeTail = updateTail(completeTail, trailing);
       } catch {
         // The parser ignores an interrupted final row; do not seal its bytes.
       }

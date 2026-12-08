@@ -189,7 +189,7 @@ run_merge_preflight() {
   mandible_request_merge_preflight "$cwd" "$head_branch" "$base_branch"
 }
 
-tracked_worktree_is_clean() {
+checkout_has_no_blocking_state() {
   local readiness="${MANDIBLE_CLI_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}/checkout-readiness.sh"
   local report
   CHECKOUT_READINESS_FAILURE=""
@@ -383,7 +383,7 @@ cas_update_and_sync_target() {
     err "${RED}Protected checkout branch or HEAD changed before ref update; compare-and-swap refused.${RESET}"
     return 1
   fi
-  if ! tracked_worktree_is_clean; then
+  if ! checkout_has_no_blocking_state; then
     err "${CHECKOUT_READINESS_FAILURE} No ref or worktree was changed."
     return 1
   fi
@@ -392,7 +392,7 @@ cas_update_and_sync_target() {
     return 1
   fi
   local sync_blockers
-  if ! sync_blockers=$(checkout_sync_check "$expected_sha" "$merge_sha"); then
+  if ! sync_blockers=$(checkout_sync check "$expected_sha" "$merge_sha" 2>/dev/null); then
     err "$sync_blockers"
     err "${RED}Merge not applied: the protected checkout could not be synced to it. Nothing was changed; clear the paths above and retry the request.${RESET}"
     return 1
@@ -425,10 +425,15 @@ cas_update_and_sync_target() {
     err "${RED}Reviewed refs moved during ref update; compare-and-swap refused. No worktree was changed.${RESET}"
     return 1
   fi
-  local sync_error
-  if ! sync_error=$(git read-tree -m -u "$(tree_of "$expected_sha")" "$merge_sha" 2>&1); then
+  local sync_error sync_status=0
+  sync_error=$(checkout_sync apply "$expected_sha" "$merge_sha") || sync_status=$?
+  if (( sync_status == 1 )); then
     restore_unsynced_target "$target" "$expected_sha" "$merge_sha" "$sync_error"
     return $?
+  elif (( sync_status != 0 )); then
+    err "$sync_error"
+    err "${RED}Target ${target} advanced to ${merge_sha}, but the protected checkout did not finish following it; recovery is required.${RESET}"
+    return 75
   fi
   if ! submodule_blockers=$(submodule_sync update "$expected_sha" "$merge_sha" "$source"); then
     err "$submodule_blockers"
@@ -438,7 +443,10 @@ cas_update_and_sync_target() {
   local merge_tree index_tree
   merge_tree=$(git rev-parse --verify "${merge_sha}^{tree}") || return 75
   index_tree=$(git write-tree) || return 75
-  if [[ "$index_tree" != "$merge_tree" ]] || ! tracked_worktree_is_clean || [[ "$(git rev-parse --verify HEAD)" != "$merge_sha" ]]; then
+  local verify_report
+  if [[ "$index_tree" != "$merge_tree" ]] || ! checkout_has_no_blocking_state || [[ "$(git rev-parse --verify HEAD)" != "$merge_sha" ]] ||
+     ! verify_report=$(checkout_sync verify "$expected_sha" "$merge_sha" 2>/dev/null); then
+    err "${verify_report:-}"
     err "${RED}Protected worktree did not synchronize cleanly to ${merge_sha}.${RESET}"
     return 75
   fi
@@ -458,8 +466,8 @@ submodule_sync() {
   bash "${MANDIBLE_CLI_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}/submodule-sync.sh" "$1" "$(git rev-parse --show-toplevel)" "$2" "$3" "$4"
 }
 
-checkout_sync_check() {
-  bash "${MANDIBLE_CLI_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}/checkout-sync-check.sh" "$(git rev-parse --show-toplevel)" "$1" "$2"
+checkout_sync() {
+  bash "${MANDIBLE_CLI_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}/checkout-sync.sh" "$1" "$(git rev-parse --show-toplevel)" "$2" "$3"
 }
 
 # The checkout changed between the dry run and the ref advance, so the sync
@@ -467,7 +475,7 @@ checkout_sync_check() {
 # request is either merged and synced or not merged at all.
 restore_unsynced_target() {
   local target=$1 expected_sha=$2 merge_sha=$3 sync_error=$4 blockers
-  blockers=$(checkout_sync_check "$expected_sha" "$merge_sha") || true
+  blockers=$(checkout_sync check "$expected_sha" "$merge_sha" 2>/dev/null) || true
   if [[ "$(git write-tree 2>/dev/null)" != "$(tree_of "$expected_sha")" ]] || \
      ! git update-ref -m "mandible request land ${MANDIBLE_REQUEST_ID:-unknown} not synced" \
        "refs/heads/${target}" "$expected_sha" "$merge_sha"; then
@@ -613,7 +621,7 @@ main() {
   if [[ "$current_branch" != "$target" ]]; then
     die "Atomic merge must run in the worktree already tracking target branch '$target'; current branch is '${current_branch:-detached HEAD}'." 1
   fi
-  if ! tracked_worktree_is_clean; then
+  if ! checkout_has_no_blocking_state; then
     die "${CHECKOUT_READINESS_FAILURE} No ref or worktree was changed." 1
   fi
 

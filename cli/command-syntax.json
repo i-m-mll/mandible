@@ -324,8 +324,6 @@
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}},
           {"kind": "optional","item": {"kind": "option","names": ["--diff-summary"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--handoff"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
-          {"kind": "optional","item": {"kind": "option","names": ["--dirty-policy"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
-          {"kind": "optional","item": {"kind": "option","names": ["--dirty-branch-prefix"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--repo"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--cwd"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--target"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
@@ -431,8 +429,7 @@
           {"kind": "option","names": ["--verification"],"values": [{"kind": "argument","name": "text","value": {"type": "string"}}]},
           {"kind": "optional","item": {"kind": "option","names": ["--caveats"],"values": [{"kind": "argument","name": "text","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--issue"],"values": [{"kind": "argument","name": "id","value": {"type": "string"}}]}},
-          {"kind": "optional","item": {"kind": "option","names": ["--kind"],"values": [{"kind": "argument","name": "kind","value": {"type": "enum","values": ["bug","feature","umbrella","experiment","tracker"]}}]}},
-          {"kind": "optional","item": {"kind": "option","names": ["--dirty-policy"],"values": [{"kind": "argument","name": "policy","value": {"type": "enum","values": ["block","allow-untracked","stash","branch-off"]}}]}}
+          {"kind": "optional","item": {"kind": "option","names": ["--kind"],"values": [{"kind": "argument","name": "kind","value": {"type": "enum","values": ["bug","feature","umbrella","experiment","tracker"]}}]}}
         ]
       }
     },
@@ -3397,6 +3394,7 @@
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--since"],"values": [{"kind": "argument","name": "time","value": {"type": "string"}}]}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--limit"],"values": [{"kind": "argument","name": "n","value": {"type": "integer","min": 1}}]}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--title"],"values": []}]}},
+          {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--exact"],"values": []}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}}
         ]
       }

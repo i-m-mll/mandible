@@ -8,7 +8,9 @@
  * it acts on the menu and never reaches Agentation as a click on the page.
  * The toolbar and the menu stay above whatever the host page opens over itself:
  * a modal dialog, a fixed overlay at the highest z-index, a later popover.
- * Keys typed into the embed never reach the host's own key handling.
+ * Nothing done in the toolbar, its note editor or the Send menu reaches the
+ * page as a press, a key or a loss of focus, so the page's open menus, dialogs
+ * and focus traps stay open while the owner annotates them.
  * The host can remove the embed and show it again.
  */
 import { createServer, type Server } from 'node:http';
@@ -49,6 +51,12 @@ addEventListener('message', (event) => {
     created.push(note);
     parent.postMessage({ kind: 'test-created', note }, '*');
     return reply({ type: 'result', id: data.id, ok: true, value: note });
+  }
+  if (data.operation === 'file') {
+    const filed = data.args[0].note_ids;
+    created.splice(0, created.length, ...created.filter((note) => !filed.includes(note.id)));
+    parent.postMessage({ kind: 'test-filed', filed }, '*');
+    return reply({ type: 'result', id: data.id, ok: true, value: { issue_id: 'iss_1', issue_short_id: 'i1', comment_id: 'c1', comment_ordinal: 1, filed } });
   }
   const value = data.operation === 'listUnfiled' ? created : data.operation === 'destinations' ? { project: 'studio', issues: [] } : null;
   reply({ type: 'result', id: data.id, ok: true, value });
@@ -253,5 +261,152 @@ it.each(['a document Escape listener', 'its native cancel'] as const)('keeps Esc
   await tab.locator('#cover-title').click();
   await tab.keyboard.press('Escape');
   await expect.poll(open).toBe(false);
+  await tab.close();
+});
+
+/**
+ * A page that watches for everything a dismissal reacts to. `#trap`, the element being annotated, holds the focused
+ * `#page-input` and is the
+ * container of a focus trap that refocuses it on outside `focusin` and cancels outside clicks; overlays close on a
+ * press outside (document capture `pointerdown`, `mousedown`, `click`), on `#page-input` losing focus to something
+ * outside `#trap`, and on a document capture Escape. `window.testClosed` names what closed; `window.testSeen`
+ * records every shielded event the page's document (capture and bubble) and window (bubble) receive.
+ */
+function watchPage(): void {
+  const page = window as unknown as { testClosed: string[]; testSeen: Array<{ type: string; at: string; target: string; related: string; layer: boolean }> };
+  page.testClosed = [];
+  page.testSeen = [];
+  const trap = document.createElement('div');
+  trap.id = 'trap';
+  trap.innerHTML = '<h3 id="trap-title">Run settings</h3><p id="trap-text">Learning rate</p><input id="page-input" aria-label="Page input">';
+  const other = document.createElement('input');
+  other.id = 'other-input';
+  other.setAttribute('aria-label', 'Other input');
+  document.body.prepend(trap, other);
+  const close = (name: string) => { if (!page.testClosed.includes(name)) page.testClosed.push(name); };
+  for (const type of ['pointerdown', 'mousedown', 'click']) {
+    document.addEventListener(type, (event) => { if (!trap.contains(event.target as Node)) close(type); }, true);
+  }
+  document.getElementById('page-input')!.addEventListener('focusout', (event) => {
+    if (!trap.contains(event.relatedTarget as Node | null)) close('focusout');
+  });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') close('escape'); }, true);
+  document.addEventListener('focusin', (event) => {
+    if (trap.contains(event.target as Node)) return;
+    close('trap-focusin');
+    document.getElementById('page-input')!.focus();
+  }, true);
+  document.addEventListener('click', (event) => {
+    if (trap.contains(event.target as Node)) return;
+    close('trap-click');
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  const layers = 'agentation-toolbar, mandible-interface-notes, [data-agentation-portal]';
+  const name = (node: EventTarget | null) => node instanceof Element ? node.id || node.localName : node === null ? 'null' : String(node);
+  const inLayer = (node: EventTarget | null) => node instanceof Element && node.closest(layers) !== null;
+  const types = ['pointerdown', 'mousedown', 'click', 'focusin', 'focusout', 'focus', 'blur', 'keydown', 'keyup', 'keypress'];
+  for (const [target, at, capture] of [[document, 'document capture', true], [document, 'document', false], [window, 'window', false]] as const) {
+    for (const type of types) {
+      target.addEventListener(type, (event) => {
+        const related = (event as FocusEvent).relatedTarget ?? null;
+        page.testSeen.push({ type, at, target: name(event.target), related: name(related), layer: inLayer(event.target) || inLayer(related) });
+      }, capture);
+    }
+  }
+  document.getElementById('page-input')!.focus();
+}
+
+const seen = (tab: Page) => tab.evaluate(() => (window as unknown as { testSeen: Array<{ type: string; at: string; target: string; related: string; layer: boolean }> }).testSeen);
+const closed = (tab: Page) => tab.evaluate(() => (window as unknown as { testClosed: string[] }).testClosed);
+
+it('keeps everything done in the notes toolbar from the page, whose menus and focus trap stay open until the page itself dismisses them', async () => {
+  const { tab, created } = await openHost();
+  await tab.evaluate(watchPage);
+
+  await tab.locator(LAUNCHER).click();
+  await tab.locator('#trap-title').click();
+  await tab.getByPlaceholder('What should change?').fill('Make this bolder');
+  await tab.keyboard.press('Enter');
+  await expect.poll(() => created.length).toBe(1);
+  await tab.locator('#trap-text').click();
+  await tab.getByPlaceholder('What should change?').fill('Draft');
+  await tab.getByPlaceholder('What should change?').press('Escape');
+  await expect.poll(() => tab.getByPlaceholder('What should change?').count()).toBe(0);
+
+  // A settings checkbox changes state once per click.
+  await tab.locator('[aria-label="Settings"]').click();
+  const reactComponents = tab.getByLabel('React Components');
+  const before = await reactComponents.isChecked();
+  await reactComponents.click();
+  await expect.poll(() => reactComponents.isChecked()).toBe(!before);
+  await reactComponents.click();
+  await expect.poll(() => reactComponents.isChecked()).toBe(before);
+  await tab.locator('[aria-label="Settings"]').click();
+
+  await tab.locator('[aria-label="Send Annotations"]').click();
+  await tab.getByRole('menuitem', { name: 'New issue' }).click();
+  await tab.getByLabel('New issue title').fill('Bolder');
+  await tab.getByLabel('New issue title').press('Escape');
+  await expect.poll(() => tab.getByRole('menuitem', { name: 'New issue' }).isVisible()).toBe(true);
+  await tab.keyboard.press('Escape');
+  await expect.poll(() => tab.getByRole('menu').count()).toBe(0);
+
+  expect((await seen(tab)).filter((event) => event.layer)).toEqual([]);
+  expect((await seen(tab)).filter((event) => event.target === 'page-input' && /blur|focusout/.test(event.type))).toEqual([]);
+  expect(await closed(tab)).toEqual([]);
+
+  // The page's own press, focus move and Escape still dismiss.
+  await tab.locator('[aria-label="Exit"]').click();
+  await tab.getByText('Training curves').click();
+  expect(await closed(tab)).toEqual(['pointerdown', 'mousedown', 'click', 'trap-click']);
+  await tab.locator('#other-input').focus();
+  // The trap then takes focus back, so only the first loss of focus is the one withheld from the flow.
+  const left = (await seen(tab)).filter((event) => event.target === 'page-input' && /blur|focusout/.test(event.type) && event.at === 'document capture');
+  expect(left.slice(0, 2)).toEqual([
+    { type: 'blur', at: 'document capture', target: 'page-input', related: 'other-input', layer: false },
+    { type: 'focusout', at: 'document capture', target: 'page-input', related: 'other-input', layer: false },
+  ]);
+  expect(await closed(tab)).toEqual(expect.arrayContaining(['focusout', 'trap-focusin']));
+  await tab.keyboard.press('Escape');
+  expect(await closed(tab)).toContain('escape');
+  expect((await seen(tab)).filter((event) => event.layer)).toEqual([]);
+  await tab.close();
+});
+
+it('still drags, copies, sends, and closes the Send menu on a press in the toolbar', async () => {
+  const { tab, created } = await openHost();
+  await tab.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(hostUrl).origin });
+
+  // A drag from the launcher ends on release.
+  const toolbar = tab.locator('[data-agentation-toolbar]');
+  const start = (await tab.locator(LAUNCHER).boundingBox())!;
+  await tab.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await tab.mouse.down();
+  await tab.mouse.move(start.x - 200, start.y - 200, { steps: 5 });
+  await tab.mouse.up();
+  const dropped = (await toolbar.boundingBox())!;
+  expect(dropped.x).toBeLessThan(start.x - 100);
+  await tab.mouse.move(start.x - 300, start.y - 300, { steps: 5 });
+  expect((await toolbar.boundingBox())!.x).toBe(dropped.x);
+
+  // A press on the toolbar closes the Send menu; that press, on Copy, copies the notes.
+  await noteAndSend(tab, created, '#panel-title', 'Make this bolder');
+  await tab.getByLabel('New issue title').press('Escape');
+  await tab.locator('[aria-label="Copy feedback"]').click();
+  await expect.poll(() => tab.getByRole('menu').count()).toBe(0);
+  await expect.poll(() => tab.evaluate(() => navigator.clipboard.readText())).toContain('Make this bolder');
+
+  // Enter in the title field files the notes.
+  const filed: string[][] = [];
+  await tab.exposeFunction('testFiled', (ids: string[]) => { filed.push(ids); });
+  await tab.evaluate(() => addEventListener('message', (event) => {
+    if (event.data?.kind === 'test-filed') (window as unknown as { testFiled(ids: string[]): void }).testFiled(event.data.filed);
+  }));
+  await tab.locator('[aria-label="Send Annotations"]').click();
+  await tab.getByRole('menuitem', { name: 'New issue' }).click();
+  await tab.getByLabel('New issue title').press('Enter');
+  await expect.poll(() => filed.length).toBe(1);
+  await expect.poll(() => tab.getByRole('menu').count()).toBe(0);
   await tab.close();
 });

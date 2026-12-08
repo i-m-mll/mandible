@@ -36,7 +36,7 @@ function createMigratedDbWithAgent() {
 
 describe("request queue", () => {
 
-  it("blocks post-submission checkout edits before operator proof and exposes the preserved paths while reviewing", async () => {
+  it("blocks a staged post-submission edit before operator proof, leaving an unstaged edit the merge does not touch", async () => {
     const repo = createRequestCheckRepo();
     const db = createMigratedDb();
     let queue: RequestQueue | undefined;
@@ -59,10 +59,10 @@ describe("request queue", () => {
       const blocker = await queue.publicationBlockerForRequest(request);
       expect(blocker).toMatchObject({ code: "checkout_not_ready" });
       expect(blocker!.message).toContain(fs.realpathSync(repo));
-      expect(blocker!.message).toContain("unstaged [ M]: shared.txt");
+      expect(blocker!.message).not.toContain("shared.txt");
       expect(blocker!.message).toContain("staged [M ]: notes.txt");
       await expect(approveAsFixtureOperator(queue, request.id, signing.operatorId)).rejects.toMatchObject({
-        code: "merge_check_failed", message: expect.stringContaining("shared.txt"),
+        code: "merge_check_failed", message: expect.stringContaining("notes.txt"),
       });
       expect(signer.touches).toEqual([]);
       expect(await queue.getRequest(request.id)).toMatchObject({ status: "pending", approved_by_user_id: null,

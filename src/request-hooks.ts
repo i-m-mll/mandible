@@ -119,6 +119,9 @@ export { MANDIBLE_REBUILD_HOOK_ID } from "./runtime-build-scope.js";
  */
 export const REQUEST_HOOK_MAX_ATTEMPTS = 3;
 
+/** A hook as planned for one request, with the attempts it is allowed. */
+export type PlannedRequestHook = RequestHook & { max_attempts: number };
+
 /** `unsettled` limits reconciliation to rows still in flight and the row the handoff lock names. */
 export type RuntimeHandoffReconcileScope = "all" | "unsettled";
 
@@ -779,11 +782,15 @@ export class RequestHookManager {
    * Snapshot the matching hooks for this request into durable rows. Idempotent:
    * an existing row for (request, hook) wins, so replanning after a crash
    * adopts the in-progress record and its attempt count rather than resetting
-   * the attempt budget.
+   * the attempt budget. A configured hook gets `REQUEST_HOOK_MAX_ATTEMPTS`;
+   * an additional hook carries its own budget.
    */
-  planRuns(request: MandibleRequest, additionalHooks: RequestHook[] = []): RequestHookRun[] {
+  planRuns(request: MandibleRequest, additionalHooks: PlannedRequestHook[] = []): RequestHookRun[] {
     if (!this.hasDurableTables()) return [];
-    const hooks = [...additionalHooks, ...this.matchingHooksForRequest(request)];
+    const hooks: PlannedRequestHook[] = [
+      ...additionalHooks,
+      ...this.matchingHooksForRequest(request).map(hook => ({ ...hook, max_attempts: REQUEST_HOOK_MAX_ATTEMPTS })),
+    ];
     const now = Date.now();
     const insert = this.db.prepare(
       `INSERT OR IGNORE INTO request_hook_executions (
@@ -792,7 +799,7 @@ export class RequestHookManager {
          attempt_history, started_at, finished_at, created_at, updated_at
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, NULL, '', '[]', NULL, NULL, ?, ?)`,
     );
-    const plan = this.db.transaction((entries: RequestHook[]) => {
+    const plan = this.db.transaction((entries: PlannedRequestHook[]) => {
       for (const hook of entries) {
         insert.run(
           randomUUID(),
@@ -803,7 +810,7 @@ export class RequestHookManager {
           requestHookCommandDigest(hook.command),
           hook.position,
           hook.required ? 1 : 0,
-          REQUEST_HOOK_MAX_ATTEMPTS,
+          hook.max_attempts,
           now,
           now,
         );

@@ -1,4 +1,5 @@
 import { useAppShell } from '../app-shell';
+import type { LayerEvents } from '../annotation/notesShield';
 import { type RefObject, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 
 /** Below or above the anchor; `right-start` beside it, as a submenu opens, flipping left when the right has no room. */
@@ -20,6 +21,8 @@ type UseAnchoredMenuOptions = {
   /** Caps the menu's height below the space the viewport leaves it. */
   maxHeight?: number;
   anchorPoint?: { x: number; y: number };
+  /** For a menu in a notes layer: the layer events the window and document never see, which press and Escape still dismiss it by. */
+  layerEvents?: LayerEvents;
 };
 
 const HIDDEN_STYLE: CSSProperties = {
@@ -50,6 +53,7 @@ export function useAnchoredMenu({
   matchAnchorWidth = false,
   maxHeight: maxHeightCap = Infinity,
   anchorPoint,
+  layerEvents,
 }: UseAnchoredMenuOptions): CSSProperties | undefined {
   const { active } = useAppShell();
   const [style, setStyle] = useState<CSSProperties>(HIDDEN_STYLE);
@@ -186,8 +190,13 @@ export function useAnchoredMenu({
     document.addEventListener('pointerdown', handlePointerDown, true);
     document.addEventListener('mousedown', handlePointerDown, true);
     window.addEventListener('keydown', handleKeyDown, true);
+    const stopLayerEvents = layerEvents?.((event) => {
+      if (event.type === 'pointerdown' || event.type === 'mousedown') handlePointerDown(event as MouseEvent);
+      else if (event.type === 'keydown') handleKeyDown(event as KeyboardEvent);
+    });
 
     return () => {
+      stopLayerEvents?.();
       try {
         topLayerMenu.hidePopover?.();
       } catch {
@@ -200,7 +209,7 @@ export function useAnchoredMenu({
       document.removeEventListener('mousedown', handlePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [active, anchorInset, anchorRef, anchorPoint?.x, anchorPoint?.y, focusRef, gap, gutter, matchAnchorWidth, maxHeightCap, menuRef, open, placement]);
+  }, [active, anchorInset, anchorRef, anchorPoint?.x, anchorPoint?.y, focusRef, gap, gutter, layerEvents, matchAnchorWidth, maxHeightCap, menuRef, open, placement]);
 
   return open && active ? style : undefined;
 }

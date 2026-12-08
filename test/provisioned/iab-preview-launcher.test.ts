@@ -612,7 +612,7 @@ function previewContractEnv(details: {
     ),
     MANDIBLE_PREVIEW_ROOT: details.previewRoot,
     MANDIBLE_CONVERSATION_STRUCTURE_DB: path.join(conversations, "structure.db"),
-    MANDIBLE_CONVERSATION_CACHE_DB: path.join(conversations, "search-cache.db"),
+    MANDIBLE_CONVERSATION_CACHE_DIR: conversations,
     MANDIBLE_STDERR_LOG_PATH: path.join(details.previewRoot, "stderr.log"),
     MANDIBLE_STDOUT_LOG_PATH: path.join(details.previewRoot, "stdout.log"),
     MANDIBLE_CLI_CACHE_DIR: path.join(details.previewRoot, "cli"),
@@ -682,11 +682,11 @@ describe("iab-preview launcher", () => {
       });
       const source = new ConversationStructureCache(undefined, { cachePath: sourceCache });
       try {
-        source.replaceRows(manifest('kept', current.version, current.rows.length), current.rows, new Map(), undefined, current.display);
-        source.replaceRows(manifest('kept', 'version-old', current.rows.length), current.rows, new Map(), undefined, current.display);
+        source.replaceRows(manifest('kept', current.version, current.rows.length), current.rows, new Map(), current.display);
+        source.replaceRows(manifest('kept', 'version-old', current.rows.length), current.rows, new Map(), current.display);
         source.replaceRows({ ...manifest('kept', current.version, current.rows.length), normalization_version: 'outdated' },
-          current.rows, new Map(), undefined, current.display);
-        source.replaceRows(manifest('unrelated', 'version-unrelated', current.rows.length), current.rows, new Map(), undefined, current.display);
+          current.rows, new Map(), current.display);
+        source.replaceRows(manifest('unrelated', 'version-unrelated', current.rows.length), current.rows, new Map(), current.display);
       } finally { source.close(); }
       const physicalSource = source.cachePath;
 
@@ -704,7 +704,7 @@ describe("iab-preview launcher", () => {
         blocks: 1,
       });
       const seeded = new SqliteDatabase(physicalTarget, { readonly: true });
-      expect(seeded.prepare("SELECT conversation_id, source_version_id FROM cache_conversations").all())
+      expect(seeded.prepare("SELECT c.conversation_id, v.source_version_id FROM cache_conversations c JOIN cache_versions v ON v.cache_conversation_id = c.cache_id").all())
         .toEqual([{ conversation_id: "kept", source_version_id: current.version }]);
       expect(seeded.prepare("SELECT position FROM cache_blocks").all())
         .toEqual([{ position: 0 }]);
@@ -727,7 +727,7 @@ describe("iab-preview launcher", () => {
       expect(refreshed.status, refreshed.stderr).toBe(0);
       expect(JSON.parse(refreshed.stdout)).toMatchObject({ status: "preserved", conversations: 1, blocks: 2 });
       const retained = new SqliteDatabase(physicalTarget, { readonly: true });
-      expect(retained.prepare("SELECT conversation_id, source_version_id FROM cache_conversations").all())
+      expect(retained.prepare("SELECT c.conversation_id, v.source_version_id FROM cache_conversations c JOIN cache_versions v ON v.cache_conversation_id = c.cache_id").all())
         .toEqual([{ conversation_id: "kept", source_version_id: advanced.version }]);
       expect(retained.prepare("SELECT position FROM cache_blocks ORDER BY position").all()).toEqual([{ position: 0 }, { position: 1 }]);
       retained.close();
@@ -1128,7 +1128,7 @@ describe("iab-preview launcher", () => {
       MANDIBLE_FILE_RPC_DIR: path.join(previewRoot, "agent-rpc"),
       MANDIBLE_CONFIG_DIR: path.join(previewRoot, "config"),
       MANDIBLE_CONVERSATION_STRUCTURE_DB: path.join(previewConversations, "structure.db"),
-      MANDIBLE_CONVERSATION_CACHE_DB: path.join(previewConversations, "search-cache.db"),
+      MANDIBLE_CONVERSATION_CACHE_DIR: previewConversations,
       MANDIBLE_STDERR_LOG_PATH: path.join(previewRoot, "stderr.log"),
       MANDIBLE_CLI_CACHE_DIR: path.join(previewRoot, "cli"),
     });
@@ -1140,15 +1140,15 @@ describe("iab-preview launcher", () => {
     const sharedCache = path.join(os.homedir(), ".cache", "mandible");
     expect(payload.instanceEnv.MANDIBLE_CONVERSATION_STRUCTURE_DB)
       .not.toBe(path.join(sharedCache, "conversations", "structure.db"));
-    expect(payload.instanceEnv.MANDIBLE_CONVERSATION_CACHE_DB)
-      .not.toBe(path.join(sharedCache, "conversations", "search-cache.db"));
+    expect(payload.instanceEnv.MANDIBLE_CONVERSATION_CACHE_DIR)
+      .not.toBe(path.join(sharedCache, "conversations"));
     expect(payload.instanceEnv.MANDIBLE_STDERR_LOG_PATH)
       .not.toBe(path.join(sharedCache, "launchd-stderr.log"));
     expect(payload.instanceEnv.MANDIBLE_CLI_CACHE_DIR)
       .not.toBe(path.join(sharedCache, "cli"));
     for (const key of [
       "MANDIBLE_CONVERSATION_STRUCTURE_DB",
-      "MANDIBLE_CONVERSATION_CACHE_DB",
+      "MANDIBLE_CONVERSATION_CACHE_DIR",
       "MANDIBLE_STDERR_LOG_PATH",
       "MANDIBLE_CLI_CACHE_DIR",
       "MANDIBLE_ARTIFACT_DIR",

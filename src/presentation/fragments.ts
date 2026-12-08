@@ -1,4 +1,4 @@
-import { buildStreamState, expandInlineActivities } from './model.js';
+import { buildStreamState, expandInlineActivities, type FoldResume, type FoldSeed } from './model.js';
 import { chatItemIdentityKey } from '../conversation-control/provider-live.js';
 import type { CanonicalChatItemEvent, ContentBlock, PersistedBlockSource, RenderNode, StreamEvent } from './types.js';
 
@@ -13,6 +13,12 @@ export type DisplayFragment = {
 
 /** Exact semantic pairing/expansion followed by source-boundary splitting for measured members. */
 export function projectDisplayFragments(events: readonly StreamEvent[], standaloneItems = false): DisplayFragment[] {
+  return projectResumableDisplayFragments(events, standaloneItems).fragments;
+}
+
+/** Projects fragments from a fold started with `seed`, and reports where a fold over a longer stream must restart. */
+export function projectResumableDisplayFragments(events: readonly StreamEvent[], standaloneItems: boolean, seed: FoldSeed = {}):
+  { fragments: DisplayFragment[]; resume: FoldResume; recurringTurns: string[] } {
   const sources = new Map<string, PersistedBlockSource>();
   for (const event of events) {
     if (event.type !== 'chat:item') continue;
@@ -24,7 +30,8 @@ export function projectDisplayFragments(events: readonly StreamEvent[], standalo
       sources.set(canonical.source.blockId, canonical.source);
     }
   }
-  const nodes = expandInlineActivities(buildStreamState([...events], standaloneItems).nodes);
+  const state = buildStreamState([...events], standaloneItems, seed);
+  const nodes = expandInlineActivities(state.nodes);
   const fragments: DisplayFragment[] = [];
   const ordinals = new Map<string, number>();
   const emit = (node: RenderNode, source: PersistedBlockSource | undefined, kind: string, paired: number[] = [], memberKey = node.key): void => {
@@ -55,5 +62,5 @@ export function projectDisplayFragments(events: readonly StreamEvent[], standalo
     else if (node.kind === 'semantic_event') emit(node, node.event.source, 'content');
     else emit(node, node.result.source, 'content');
   }
-  return fragments;
+  return { fragments, resume: state.resume, recurringTurns: state.recurringTurns };
 }

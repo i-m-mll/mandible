@@ -9,6 +9,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { getMandibleCacheDir } from '../src/platform-paths.ts';
 
 const USAGE = `Usage: bun scripts/daemon-stall-probe.mjs [options]
 
@@ -64,7 +65,7 @@ function fail(message) {
 
 const socketPath = opts.socket
   ?? process.env.MANDIBLE_SOCKET
-  ?? path.join(os.homedir(), ".cache", "mandible", "local-api", "production.sock");
+  ?? path.join(getMandibleCacheDir(), "local-api", "production.sock");
 const intervalMs = positive("interval-ms");
 const thresholdMs = positive("threshold-ms");
 const durationMs = opts.duration === undefined ? Infinity : positive("duration") * 1000;

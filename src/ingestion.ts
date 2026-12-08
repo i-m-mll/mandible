@@ -21,6 +21,7 @@ import { createRelocationCandidateFinder, sourcePathRespelling } from "./convers
 import { loadClaudeTranscriptIdentity } from "./parsers/claude.js";
 import { broadcast } from "./sse.js";
 import { getParserForFile } from "./parsers/index.js";
+import { countNewlines } from "./parsers/jsonl.js";
 import {
   getCodexSessionIndexPath,
   locateCodexRollout,
@@ -51,6 +52,7 @@ import type {
 } from "./parsers/types.js";
 import { canUseDefaultIngestionWorker, IngestionActor } from "./ingestion-actor.js";
 import { ConversationSourceChangedError, ConversationSourceStore } from "./conversations/source-store.js";
+import type { ProseIndexPublication, ProseIndexWriter } from "./conversations/prose-index.js";
 import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from "./conversations/source-types.js";
 import { readConversationSourceReadiness, type ConversationSourceReadiness } from "./conversations/source-readiness.js";
 import { backfillConversationLineageOnce } from "./conversations/lineage-backfill.js";
@@ -58,7 +60,7 @@ import { backfillSubagentSpawnTasksOnce } from "./conversations/spawn-task-backf
 import { backfillClaudeSubagentSpawnersOnce } from "./conversations/subagent-spawner-backfill.js";
 import { backfillConversationEffortOnce } from "./conversations/effort-backfill.js";
 import { backfillConversationForkOriginOnce } from "./conversations/fork-origin-backfill.js";
-import { sparseConversationBlockId, getConversationStructureCache } from "./conversations/structure-cache.js";
+import { sparseConversationBlockId } from "./conversations/structure-cache.js";
 
 // --- Watch configuration ---
 
@@ -1000,15 +1002,18 @@ export function selectedConversationSourceEpochIsCurrent(db: Db, sourceId: strin
   return readiness.status === "ready" && readiness.sourceId === sourceId;
 }
 
-/** Repair native metadata through the serialized writer, never on the request thread. */
+/**
+ * Repair native metadata through the serialized writer, never on the request thread.
+ * Inside the ingestion worker `actor` is the worker's own request service.
+ */
 export async function repairConversationSourceReadiness(
   db: Db,
   conversationId: string,
-  options: { priority?: boolean } = {},
+  options: { priority?: boolean; actor?: Pick<IngestionActor, "ingest"> } = {},
 ): Promise<ConversationSourceReadiness> {
   const readiness = readConversationSourceReadiness(db, conversationId);
   if (readiness.status !== "repair_needed") return readiness;
-  const actor = ingestionActor;
+  const actor = options.actor ?? ingestionActor;
   if (!ingestionActive || !actor || !readiness.sourcePath || !getParserForFile(readiness.sourcePath)) {
     return { ...readiness, status: "unavailable", reason: "repair_unavailable" };
   }
@@ -1293,7 +1298,7 @@ export async function ingestBatchForWorker(
   const failures: unknown[] = [];
   for (const filePath of paths) {
     try {
-      await ingestFile(filePath, { forceFull, bypassSameMtimeUnchanged, strictParseErrors, withinPass });
+      await ingestFile(filePath, { forceFull, bypassSameMtimeUnchanged, strictParseErrors, withinPass, cooperate });
     } catch (error) {
       failures.push(error);
     }
@@ -1426,6 +1431,22 @@ export async function convergeProjectedConversationTitlesForWorker(
     });
   }
   return result;
+}
+
+let proseIndexWriter: ProseIndexWriter | null = null;
+
+/** Only the ingestion worker configures the writer, so the index has a single writer. */
+export function configureProseIndexWriter(writer: ProseIndexWriter | null): void {
+  proseIndexWriter = writer;
+}
+
+/** The index is disposable: a failed write leaves the conversation for the backfill to reindex. */
+function recordProsePublication(publication: ProseIndexPublication, filePath: string): void {
+  if (!proseIndexWriter) return;
+  try { proseIndexWriter.recordPublication(publication); }
+  catch (error) {
+    logger("warn", "prose_index_publication_failed", { file: filePath, conversation_id: publication.conversationId, error: String(error) });
+  }
 }
 
 export function configureIngestionWorker(
@@ -1592,9 +1613,7 @@ export async function countCompleteLines(filePath: string): Promise<number> {
   const logical = await openLogicalSource(filePath);
   try {
     for await (const chunk of logical.createReadStream({ autoClose: false })) {
-      for (const byte of chunk as Buffer) {
-        if (byte === 0x0a) count += 1;
-      }
+      count += countNewlines(chunk as Buffer);
     }
     return count;
   } finally {
@@ -2171,6 +2190,9 @@ function mergeAppendConversationMetadata(
     createdByAgent: result.createdByAgent,
     spawnTasks: result.spawnTasks,
     blocks: result.blocks,
+    intents: result.intents,
+    cells: result.cells,
+    carry: result.carry,
     ...(result.providerTitle ? { providerTitle: result.providerTitle } : {}),
     ...(result.providerTitleSource ? { providerTitleSource: result.providerTitleSource } : {}),
   };
@@ -2195,24 +2217,6 @@ function incrementalParseAnomaly(
     }
   }
   return null;
-}
-
-function resolveIncrementalToolParents(
-  db: ReturnType<typeof getDb>,
-  conversationId: string,
-  result: ParseResult,
-): void {
-  const structureCache = getConversationStructureCache(db);
-  const source = new ConversationSourceStore(db).resolveConversation(conversationId);
-  for (const block of result.blocks) {
-    const toolId = block.metadata.tool_id;
-    if (block.type !== "tool_result" || block.parent_id != null || !toolId?.trim()) continue;
-    const cachedPosition = structureCache.findToolPosition(conversationId, toolId, source?.currentVersionId ?? undefined, source ?? undefined);
-    if (cachedPosition !== null) {
-      block.parent_id = String(cachedPosition);
-      continue;
-    }
-  }
 }
 
 function insertedBlockPayload(
@@ -2321,6 +2325,8 @@ export function persistExactCodexTitle(
 
   db.prepare("UPDATE conversations SET title = ?, updated_at = datetime('now') WHERE id = ?")
     .run(title, input.conversationId);
+  // The index retitles on its next full pass.
+  proseIndexWriter?.wake();
   eventPublisher(DOMAIN_EVENTS.CONVERSATION_UPDATED, {
     id: input.conversationId,
     source: "codex",
@@ -2389,13 +2395,18 @@ type IngestFileOptions = {
   strictParseErrors?: boolean;
   /** Part of a pass that logs its own summary; per-file completion logs at debug. */
   withinPass?: boolean;
+  /** Called between preparation steps, where no transaction is open, so queued priority ingests can run. */
+  cooperate?: () => Promise<void>;
 };
 
 async function ingestFile(filePath: string, options: IngestFileOptions = {}): Promise<void> {
   filePath = canonicalSourcePath(filePath);
   let passOptions = options;
   while (await ingestFilePass(filePath, passOptions)) {
-    passOptions = { bypassSameMtimeUnchanged: true, strictParseErrors: options.strictParseErrors, withinPass: options.withinPass };
+    passOptions = {
+      bypassSameMtimeUnchanged: true, strictParseErrors: options.strictParseErrors,
+      withinPass: options.withinPass, cooperate: options.cooperate,
+    };
   }
 }
 
@@ -2604,6 +2615,7 @@ async function ingestFilePass(
         result = await parser.parseIncremental({
           filePath,
           raw: append.raw,
+          resolver: await new ConversationSourceStore(db).priorBlocks(existing.id),
           baseBlockCount: alreadyIngestedCount,
           baseRecordCount: appendState?.line_count ?? 0,
           sourceHash: append.sourceHash,
@@ -2618,7 +2630,7 @@ async function ingestFilePass(
           result?.providerTitleSource === "ai-title"
           && result.providerTitle !== existing.title
         ) {
-          const fullTitleResult = await parser.parse(filePath);
+          const fullTitleResult = await parser.parse(filePath, { cooperate: options.cooperate });
           if (!fullTitleResult?.providerTitle) {
             logger("warn", "ingestion_append_fallback", {
               file: filePath,
@@ -2641,9 +2653,8 @@ async function ingestFilePass(
         }
         if (!result) {
           forceFullReingest = true;
-          result = await parser.parse(filePath);
+          result = await parser.parse(filePath, { cooperate: options.cooperate });
         } else {
-          resolveIncrementalToolParents(db, existing.id, result);
           const anomaly = incrementalParseAnomaly(result, alreadyIngestedCount, result.blocks.length);
           if (anomaly) {
             logger("warn", "ingestion_append_fallback", {
@@ -2652,7 +2663,7 @@ async function ingestFilePass(
               appended_bytes: append.appendedBytes,
             });
             forceFullReingest = true;
-            result = await parser.parse(filePath);
+            result = await parser.parse(filePath, { cooperate: options.cooperate });
           } else if (!forceFullReingest) {
             const sourceSnapshot = append.sourceSnapshot;
             result = {
@@ -2687,7 +2698,7 @@ async function ingestFilePass(
             file: filePath,
             reason: "stale_metadata_at_indexed_extent",
           });
-          result = await parser.parse(filePath);
+          result = await parser.parse(filePath, { cooperate: options.cooperate });
         } else {
           await refreshAppendState(
             db,
@@ -2716,10 +2727,10 @@ async function ingestFilePass(
           reason: append.reason,
         });
         forceFullReingest = true;
-        result = await parser.parse(filePath);
+        result = await parser.parse(filePath, { cooperate: options.cooperate });
       }
     } else {
-      result = await parser.parse(filePath);
+      result = await parser.parse(filePath, { cooperate: options.cooperate });
     }
   } catch (error) {
     logger("warn", "ingestion_parse_error", {
@@ -2730,6 +2741,7 @@ async function ingestFilePass(
     if (options.strictParseErrors) throw error;
     return;
   }
+  await options.cooperate?.();
 
   if (
     result
@@ -2973,9 +2985,15 @@ async function ingestFilePass(
       structuralMode: isDeltaAppend ? "append" : "replace",
       blockCount: result.conversation.block_count,
       blocks: newBlocks,
+      links: { intents: result.intents, cells: result.cells, carry: result.carry },
       ...CURRENT_CONVERSATION_SOURCE_EPOCHS,
-    });
+    }, options.cooperate);
+    if (prepared.recurringTurns.length) {
+      logger("warn", "conversation_fold_turn_recurred", { file: filePath, conversation_id: conversationId, turns: prepared.recurringTurns.slice(0, 20), count: prepared.recurringTurns.length });
+    }
+    let previousVersionId: string | null = null;
     const publish = db.transaction(() => {
+      previousVersionId = new ConversationSourceStore(db).resolveConversation(conversationId)?.currentVersionId ?? null;
       const metadata = preservedConversationMetadata(db, conversationId);
       detachPathFromOtherConversations(db, filePath, conversationId);
       // Insert conversation
@@ -3033,7 +3051,13 @@ async function ingestFilePass(
       prepared.publish();
       writeAppendState(db, nextAppendState);
     });
-    try { publish.immediate(); }
+    try {
+      publish.immediate();
+      recordProsePublication({
+        conversationId, previousVersionId, versionId: prepared.versionId,
+        mode: isDeltaAppend ? "append" : "replace", title: result.conversation.title, blocks: newBlocks,
+      }, filePath);
+    }
     finally {
       try { await prepared.dispose(); }
       catch (error) {

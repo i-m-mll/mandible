@@ -89,7 +89,7 @@ describe("request queue", () => {
       expect(dirty.status).toBe("error");
       if (dirty.status !== "error") throw new Error("Expected dirty checkout refusal");
       expect(dirty.message).toContain("staged [R ]: $'renamed\\nnotes.txt'");
-      expect(dirty.message).toContain("unstaged [ M]: later.txt");
+      expect(dirty.message).not.toContain("later.txt");
       const mergeHead = git(linked, ["rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"]);
       fs.symlinkSync(path.join(linked, "missing-merge-object"), mergeHead);
       const interrupted = await checkCheckoutReadiness(nested);
@@ -267,24 +267,20 @@ describe("request queue", () => {
     expect(check.reason).toContain("ENOENT");
   });
 
-  it("reports tracked dirty worktree state as a merge preflight error", async () => {
+  it("passes an edit of a file the merge does not change and names an overlapping edit as a merge preflight error", async () => {
     const repo = createRequestCheckRepo();
     const queue = createQueue();
     try {
       commitOnBranch(repo, "feature/demo", { "feature.txt": "feature\n" });
+      commitOnBranch(repo, "feature/shared", { "shared.txt": "merged\n" });
       writeFile(repo, "shared.txt", "dirty\n");
+      const check = (head: string) => queue.checkMergeIndependence({ repo: path.basename(repo), base_branch: "main", head_branch: head, cwd: repo });
 
-      const check = (await queue.checkMergeIndependence({
-        repo: path.basename(repo),
-        base_branch: "main",
-        head_branch: "feature/demo",
-        cwd: repo,
-      }));
-
-      expect(check.status).toBe("error");
-      expect(check.reason).toContain("tracked worktree changes are present");
-      expect(check.reason).toContain("shared.txt");
-      expect(check.conflicts).toEqual([]);
+      expect((await check("feature/demo")).status).toBe("clean");
+      const overlapping = await check("feature/shared");
+      expect(overlapping.status).toBe("error");
+      expect(overlapping.reason).toContain("shared.txt: has uncommitted changes, and the merge changes it");
+      expect(overlapping.conflicts).toEqual([]);
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
     }
@@ -319,6 +315,7 @@ describe("request queue", () => {
     try {
       commitOnBranch(repo, "feature/demo", { "feature.txt": "feature\n" });
       writeFile(repo, "shared.txt", "dirty\n");
+      git(repo, ["add", "shared.txt"]);
 
       await expect((async () => (await queue.submit({ ...REQUEST_MERGE_REVIEW,
         type: "merge",
