@@ -542,6 +542,48 @@ describe("v290 protected branch anchors", () => {
     }
   });
 
+  // Issue 60e5e03 (review 41f0e626 T2, T3) — the upgrade decides per checkout.
+  it("lists a checkout Git cannot name beside a sibling that gave a row, and gives a stale root inside another repository none", () => {
+    const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    const repository = (name: string) => {
+      const dir = path.join(tempDir, name);
+      fs.mkdirSync(dir);
+      run(dir, "init", "-q", "-b", "main");
+      run(dir, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", name);
+      return dir;
+    };
+    const named = repository("named");
+    const unnamed = repository("unnamed");
+    const config = path.join(unnamed, ".git/config");
+    const goodConfig = fs.readFileSync(config, "utf8");
+    fs.writeFileSync(config, `${goodConfig}[broken\n`);
+    const outer = repository("outer");
+    const stale = path.join(outer, "stale-worktree");
+    fs.mkdirSync(stale);
+    const db = migrateFixtureThrough(289);
+    try {
+      const gamma = addProject(db, { project_key: "gamma" }, 1);
+      for (const root of [named, unnamed]) addOrUpdateCheckout(db, "gamma", { root }, 2);
+      const delta = addProject(db, { project_key: "delta" }, 1);
+      addOrUpdateCheckout(db, "delta", { root: stale }, 2);
+      const insert = db.prepare("INSERT INTO project_protected_branches (project_id, branch, created_at) VALUES (?, 'main', 7)");
+      insert.run(gamma.id);
+      insert.run(delta.id);
+      migrate(db);
+      expect(db.prepare("SELECT repository, anchor_sha FROM project_protected_branches WHERE project_id = ? ORDER BY repository").all(gamma.id)).toEqual([
+        { repository: fs.realpathSync.native(path.join(named, ".git")), anchor_sha: run(named, "rev-list", "--max-parents=0", "main") },
+        { repository: fs.realpathSync.native(path.join(unnamed, ".git")), anchor_sha: null },
+      ]);
+      expect(db.prepare("SELECT repository, anchor_sha FROM project_protected_branches WHERE project_id = ?").all(delta.id)).toEqual([{ repository: null, anchor_sha: null }]);
+      expect([named, unnamed].map((root) => branchCoverage(db, root, "main").kind)).toEqual(["protected", "not_confirmed"]);
+      fs.writeFileSync(config, goodConfig);
+      expect(branchCoverage(db, unnamed, "main")).toEqual({ kind: "not_confirmed", reason: "listed" });
+      expect(branchCoverage(db, outer, "main").kind).toBe("unprotected");
+    } finally {
+      db.close();
+    }
+  });
+
   // Issue 60e5e03 — a checkout the upgrade cannot read leaves its rule without an anchor, and the branch there stays gated.
   it("starts with a shallow, an unreadable and an absent checkout, and leaves their branch not confirmed", () => {
     const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();

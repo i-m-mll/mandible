@@ -110,9 +110,10 @@ it("signs the anchor and tip of each newly protected branch from the one reposit
   const anchor = { anchor: run(repo, "rev-list", "--max-parents=0", "main"), tip: run(repo, "rev-parse", "main") };
   expect(rules()).toEqual([{ branch: "main", anchor_sha: anchor.anchor, protected_tip_sha: anchor.tip }]);
   const change = listTrustChanges(db).find((entry) => entry.kind === "protected_branches")!;
-  expect(JSON.parse(change.statement).content).toMatchObject({ change: "protected_branches", repository: repo, added: { main: anchor } });
+  const identity = fs.realpathSync.native(path.join(repo, ".git"));
+  expect(JSON.parse(change.statement).content).toMatchObject({ change: "protected_branches", repository: identity, added: { main: anchor } });
   expect(signer.touches.at(-1)!.reason).toContain(anchor.tip.slice(0, 10));
-  expect(signer.touches.at(-1)!.reason).toContain(repo);
+  expect(signer.touches.at(-1)!.reason).toContain(identity);
 
   // A branch that stays protected in the repository named keeps its rule; one added later is read from the repository named then.
   expect((await put({ branches: ["develop", "main"], repository: other })).status).toBe(422);
@@ -184,18 +185,48 @@ it("refuses a change that both protects and unprotects, and a repository path wi
   expect(signer.touches).toHaveLength(touches);
 });
 
-// Issue 60e5e03 (review d7ea0d10 F9) — the sheet shows the path, so no character can reorder or break its line.
-it("refuses a repository path with a bidi override or a line separator, signing nothing", async () => {
+// Issue 60e5e03 (reviews d7ea0d10 F9, 41f0e626 T8) — the sheet shows the path, so no character can reorder or break its line.
+it("refuses a repository path with a bidi override or a line separator, signing nothing, and accepts a zero-width joiner", async () => {
   expect((await enroll()).status).toBe(201);
   expect((await setBranches(["main"])).status).toBe(200);
   const before = rules();
   const touches = signer.touches.length;
   for (const mark of ["\u202E", "\u2028"]) {
-    expect(await asOperator("PUT", "/api/projects/demo/protected-branches", { branches: ["develop", "main"], repository: `${repo}${mark}` }))
-      .toMatchObject({ status: 400, body: { code: "invalid_request" } });
+    const response = await asOperator("PUT", "/api/projects/demo/protected-branches", { branches: ["develop", "main"], repository: `${repo}${mark}` });
+    expect(response).toMatchObject({ status: 400, body: { code: "repository_path_refused" } });
+    expect((response.body as { error: string }).error).toContain(`${repo}\\u{${mark.codePointAt(0)!.toString(16).toUpperCase()}}`);
   }
   expect(rules()).toEqual(before);
   expect(signer.touches).toHaveLength(touches);
+  const joined = repository("family-\u{1F468}\u200D\u{1F469}", 1);
+  addOrUpdateCheckout(db, "demo", { root: joined });
+  expect((await asOperator("PUT", "/api/projects/demo/protected-branches", { branches: ["main"], repository: joined })).status).toBe(200);
+});
+
+// Issue 60e5e03 (review 41f0e626 T4) — what is signed and shown is what is stored.
+it("signs, shows and stores the repository's resolved path when the request names it through a symlink", async () => {
+  expect((await enroll()).status).toBe(201);
+  const link = path.join(root, "link");
+  fs.symlinkSync(repo, link);
+  expect((await asOperator("PUT", "/api/projects/demo/protected-branches", { branches: ["main"], repository: link })).status).toBe(200);
+  const canonical = fs.realpathSync.native(path.join(repo, ".git"));
+  const signed = JSON.parse(listTrustChanges(db).find((entry) => entry.kind === "protected_branches")!.statement);
+  expect(signed.content.repository).toBe(canonical);
+  expect(signer.touches.at(-1)!.reason).toContain(`read from ${canonical}`);
+  expect(db.prepare("SELECT repository FROM project_protected_branches WHERE project_id = ?").all(projectId)).toEqual([{ repository: canonical }]);
+});
+
+// Issue 60e5e03 (review 41f0e626 T5) — a signature covers the set it saw.
+it("refuses a change whose project's protected branches changed while it was signed, keeping the new name", async () => {
+  expect((await enroll()).status).toBe(201);
+  expect((await setBranches(["main"])).status).toBe(200);
+  const sign = signer.sign.bind(signer);
+  signer.sign = async (request, signal) => {
+    db.prepare("INSERT INTO project_protected_branches (project_id, branch, created_at) VALUES (?, 'release', 0)").run(projectId);
+    return sign(request, signal);
+  };
+  expect(await setBranches(["develop", "main"])).toMatchObject({ status: 409, body: { code: "protection_changed" } });
+  expect(branches()).toEqual(["main", "release"]);
 });
 
 // Issue 60e5e03 (review H2) — the owner signs the root the commits record, whatever the repository's grafts or shallow file say.
@@ -207,7 +238,8 @@ it("signs the true root of a repository with grafts or a shallow file", async ()
     fs.writeFileSync(path.join(copy, ".git", file), `${run(copy, "rev-parse", "main~1")}\n`);
     db.prepare("DELETE FROM project_protected_branches WHERE project_id = ?").run(projectId);
     expect((await asOperator("PUT", "/api/projects/demo/protected-branches", { branches: ["main"], repository: copy })).status).toBe(200);
-    const signed = listTrustChanges(db).map((entry) => JSON.parse(entry.statement).content).find((content) => content.repository === copy);
+    const signed = listTrustChanges(db).map((entry) => JSON.parse(entry.statement).content)
+      .find((content) => content.repository === fs.realpathSync.native(path.join(copy, ".git")));
     expect(signed.added.main.anchor).toBe(trueRoot);
     expect(rules()).toMatchObject([{ branch: "main", anchor_sha: trueRoot }]);
     expect(db.prepare("SELECT repository FROM project_protected_branches WHERE project_id = ?").all(projectId))

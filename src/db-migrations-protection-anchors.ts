@@ -1,7 +1,10 @@
 import { getDaemonLogger } from "./daemon-log.js";
 import type { Db } from "./db.js";
 import type { Migration } from "./db-migrations.js";
-import { readBranchAnchors, repositoryIdentity } from "./protection-anchors.js";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
+
+import { readBranchAnchors, runGit } from "./protection-anchors.js";
 
 const SHA = (column: string) => `(length(${column}) IN (40, 64) AND ${column} NOT GLOB '*[^0-9a-f]*')`;
 
@@ -18,13 +21,46 @@ export const PROTECTED_BRANCHES_TABLE = (name: string) => `CREATE TABLE ${name} 
 export const PROTECTED_BRANCHES_RULE_INDEX = `CREATE UNIQUE INDEX idx_project_protected_branches_rule
   ON project_protected_branches(project_id, branch, ifnull(repository, ''), ifnull(anchor_sha, ''))`;
 
+function realpathOrNull(file: string): string | null {
+  try {
+    return realpathSync.native(file);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The row a registered checkout gives a rule for `branch`, or null.
+ *
+ * - Git names the checkout and the root is its toplevel: the repository's
+ *   common directory, and the branch's first-parent root there or no anchor.
+ * - Git names a repository whose toplevel is elsewhere (a stale root inside
+ *   another repository): no row, since that repository was never listed.
+ * - Git cannot name it but the root holds a `.git` directory (a
+ *   `safe.directory` refusal, a timeout): that directory, with no anchor.
+ * - The root does not exist: no row, since it cannot be told from a removed
+ *   worktree.
+ */
+function checkoutRow(root: string, branch: string): { repository: string; anchor: string | null } | null {
+  if (!existsSync(root)) return null;
+  const named = runGit(root, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"]);
+  if (named.kind === "exit" && named.code === 0) {
+    const [toplevel, common] = named.stdout.split("\n");
+    const repository = common ? realpathOrNull(common) : null;
+    if (!toplevel || repository === null || realpathOrNull(toplevel) !== realpathOrNull(root)) return null;
+    const read = readBranchAnchors(root, [branch]);
+    return { repository, anchor: read.ok ? read.value[branch]!.anchor : null };
+  }
+  const dotGit = path.join(root, ".git");
+  const repository = statSync(dotGit, { throwIfNoEntry: false })?.isDirectory() ? realpathOrNull(dotGit) : null;
+  return repository === null ? null : { repository, anchor: null };
+}
+
 /**
  * Issues 2ee4a7a, 60e5e03 — a protection rule becomes (project, branch,
  * repository, anchor). Each existing rule gets one row per registered checkout
- * of its project as they are now, which is what it covers today: the
- * checkout's Git common directory and the first-parent root of its branch
- * there, or no anchor when the branch cannot be read. A checkout Git cannot
- * name gives no row. A rule with no row keeps one with neither. Tips are never
+ * of its project as they are now, which is what it covers today
+ * (`checkoutRow`). A rule with no row keeps one with neither. Tips are never
  * backfilled: only a signed change records what history the owner accepted.
  */
 function anchorExistingRules(db: Db): void {
@@ -39,13 +75,11 @@ function anchorExistingRules(db: Db): void {
     const rows: Array<{ root: string; repository: string | null; anchor: string | null }> = [];
     const written = new Set<string>();
     for (const { root } of roots.all(rule.project_id) as Array<{ root: string }>) {
-      const repository = repositoryIdentity(root);
-      const read = repository === null ? null : readBranchAnchors(root, [rule.branch]);
-      const anchor = read?.ok ? read.value[rule.branch]!.anchor : null;
-      rows.push({ root, repository, anchor });
-      if (repository === null || written.has(`${repository}\n${anchor}`)) continue;
-      written.add(`${repository}\n${anchor}`);
-      insert.run(rule.project_id, rule.branch, anchor, repository, rule.created_at);
+      const row = checkoutRow(root, rule.branch);
+      rows.push({ root, repository: row?.repository ?? null, anchor: row?.anchor ?? null });
+      if (row === null || written.has(`${row.repository}\n${row.anchor}`)) continue;
+      written.add(`${row.repository}\n${row.anchor}`);
+      insert.run(rule.project_id, rule.branch, row.anchor, row.repository, rule.created_at);
     }
     if (written.size === 0) insert.run(rule.project_id, rule.branch, null, null, rule.created_at);
     outcome.push({ project_id: rule.project_id, branch: rule.branch, rows });

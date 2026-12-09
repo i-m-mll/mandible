@@ -20,16 +20,25 @@ import type { LedgerNamespacePolicy } from "../ledger/types.js";
 import type { ResponseLike, RouteRegistrar } from "../server.js";
 import { bodyRecord, sendJson } from "./http.js";
 import { ClientAuthzError, requireOperator } from "../client-auth/authz.js";
-import { isProtectableBranchName, protectedBranchNames, replaceProtectedBranches } from "../protected-branches.js";
+import { isProtectableBranchName, ProtectionChanged, protectedBranchNames, replaceProtectedBranches } from "../protected-branches.js";
 import { branchCoverage, describeAnchorRefusal, readBranchAnchors, readBranchValues, repositoryIdentity, type BranchAnchor } from "../protection-anchors.js";
 import * as z from "zod";
 import { backfillHistoricalProjectRoot, HistoricalRootRequestSchema } from '../ledger/historical-roots.js';
 
 const ProtectedBranchesSchema = z.object({
   branches: z.array(z.string().refine(isProtectableBranchName)),
-  // Issue 60e5e03 — the path is shown on the signing sheet: no control, format, line or paragraph separator characters.
-  repository: z.string().refine((value) => path.isAbsolute(value) && !/[\p{C}\p{Zl}\p{Zp}]/u.test(value)).optional(),
+  repository: z.string().refine((value) => path.isAbsolute(value)).optional(),
 }).strict();
+
+/**
+ * Issue 60e5e03 — characters that would hide or reorder what a path shown on the signing sheet says: controls, line
+ * and paragraph separators, and the bidirectional controls.
+ */
+const MISLEADING_PATH_CHARACTER = /[\p{Cc}\p{Zl}\p{Zp}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
+
+function shownPath(value: string): string {
+  return value.replace(MISLEADING_PATH_CHARACTER, (character) => `\\u{${character.codePointAt(0)!.toString(16).toUpperCase()}}`);
+}
 
 /** Issue 60e5e03 — the listed branches that no registered checkout of the project holds a commit at. */
 function unheldBranches(db: Db, projectId: string, branches: readonly string[]): string[] {
@@ -58,6 +67,10 @@ function parseNamespacePolicy(value: unknown): LedgerNamespacePolicy | undefined
 }
 
 function handleError(res: ResponseLike, error: unknown): void {
+  if (error instanceof ProtectionChanged) {
+    sendJson(res, 409, { code: "protection_changed", error: error.message });
+    return;
+  }
   if (error instanceof SignedActionRefused) {
     sendSigningRefusal(res, error.refusal);
     return;
@@ -268,6 +281,11 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
       const from = [...protectedBranchNames(db, project.id)];
       const to = [...new Set(parsed.data.branches)].sort();
       const repository = parsed.data.repository ?? null;
+      if (repository !== null && new RegExp(MISLEADING_PATH_CHARACTER.source, "u").test(repository)) {
+        sendJson(res, 400, { code: "repository_path_refused",
+          error: `The repository path ${shownPath(repository)} contains a control, line separator or bidirectional control character.` });
+        return;
+      }
       const listed = to.filter((branch) => !from.includes(branch));
       const removed = from.filter((branch) => !to.includes(branch));
       if (listed.length && !repository) {
@@ -287,13 +305,18 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
       }
       if (!operatorSigning) throw new SignedActionRefused({ code: "signing_failed", detail: "This instance has no approval signer." });
       let anchors: Record<string, BranchAnchor> = {};
+      // The repository is signed, shown and stored as its identity, the value every later read compares with.
       let identity: string | null = null;
       if (added.length) {
-        const read = readBranchAnchors(repository!, added);
-        identity = read.ok ? repositoryIdentity(repository!) : null;
-        const refusal = read.ok ? { code: "not_a_repository" as const, repository: repository! } : read.error;
-        if (!read.ok || identity === null) {
+        identity = repositoryIdentity(repository!);
+        if (identity === null) {
+          const refusal = { code: "not_a_repository" as const, repository: repository! };
           sendJson(res, 422, { ...refusal, error: describeAnchorRefusal(refusal) });
+          return;
+        }
+        const read = readBranchAnchors(identity, added);
+        if (!read.ok) {
+          sendJson(res, 422, { ...read.error, error: describeAnchorRefusal(read.error) });
           return;
         }
         anchors = read.value;
@@ -301,11 +324,11 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
       const tipOf = (branch: string) => anchors[branch]!.tip.slice(0, 10);
       const where = ` in ${project.project_key || project.display_name}`;
       const reason = added.length
-        ? `protect ${added.map((branch) => `${branch} at ${tipOf(branch)}`).join(", ")}${where}, read from ${repository}`
+        ? `protect ${added.map((branch) => `${branch} at ${tipOf(branch)}`).join(", ")}${where}, read from ${identity}`
         : `stop protecting ${removed.join(", ")}${where}`;
       const { value } = signedOrThrow(await operatorSigning.authorizeTrustChange("protected_branches",
-        { project_id: project.id, project_key: project.project_key, from, to, repository: added.length ? repository : null, added: anchors }, reason, req.signal,
-        () => replaceProtectedBranches(db, project.id, to, anchors, identity)));
+        { project_id: project.id, project_key: project.project_key, from, to, repository: identity, added: anchors }, reason, req.signal,
+        () => replaceProtectedBranches(db, project.id, from, to, anchors, identity)));
       sendJson(res, 200, { branches: value, changed: true });
     } catch (error) {
       handleError(res, error);
