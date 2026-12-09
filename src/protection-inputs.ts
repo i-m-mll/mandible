@@ -1,7 +1,7 @@
 /**
- * Change signal for the inputs that decide who may move a protected branch:
- * each project's protected branches, which project each checkout belongs to,
- * the operator identity, and the operator's signing credentials.
+ * Change signal for the inputs of the guard projection: the protection rules,
+ * each checkout's root and default branch, the operator identity, and the
+ * operator's signing credentials.
  *
  * Writers call `notifyProtectionInputsChanged` after a change. Listeners are
  * registered only by the production daemon, so library callers such as the

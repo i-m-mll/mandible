@@ -83,7 +83,7 @@ describe("the user acting on an agent-held approval request", () => {
   });
   afterEach(async () => { await queue.dispose(); });
 
-  const submit = () => queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "command", command: "printf reviewed", title: "Held request", repo,
+  const submit = () => queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "config-change", command: "printf reviewed", title: "Held request", repo,
     session_id: HOLDER_REF, requester_evidence_method: "session_claim" }, operator.id);
   const preconditions = (id: string) => ({ expected_revision: queue.lifecycleRevision(id),
     expected_custody_generation: queue.requestResponsibility(queue.getRequestExact(id)!).custody_generation });

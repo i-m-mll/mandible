@@ -6,14 +6,8 @@ export type Repo = RepoInfo;
 /** One local branch of a repository, as `/api/repos/:id/branches` lists it. */
 export type RepoBranch = BranchData;
 
-const PROTECTED_BRANCHES: ReadonlySet<string> = new Set(['main', 'develop']);
-
 export function repoTitle(repo: Repo): string {
   return repo.name || repo.root.split(/[\\/]/).filter(Boolean).pop() || repo.id;
-}
-
-export function isProtectedBranch(branch: RepoBranch): boolean {
-  return PROTECTED_BRANCHES.has(branch.branch);
 }
 
 export function isDefaultBranch(repo: Repo, branch: RepoBranch): boolean {

@@ -1,7 +1,7 @@
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { type ReactNode, useId, useMemo, useState } from 'react';
 
-import type { InstanceInfo, RepoAuditEntry } from '../../api';
+import { getProtectedBranches, setProtectedBranches, type BranchProtection, type InstanceInfo, type RepoAuditEntry } from '../../api';
 import { Icon } from '../../components/icons/Icon';
 import { appTip } from '../../components/shared/AppHoverTips';
 import { ContextualAction } from '../../components/shared/ContextualAction';
@@ -19,16 +19,20 @@ import { ProtectedBranchesDialog } from './ProtectedBranchesDialog';
 import type { ProjectDialogKind } from './projects-commands';
 import type { BranchLinks } from './projects-links';
 import {
-  BRANCH_STATUSES, branchActivity, branchStatus, isProtectedBranch, repoTitle, unpushedCount,
+  BRANCH_STATUSES, branchActivity, branchStatus, repoTitle, unpushedCount,
   type ProjectsActionResult, type Repo, type RepoBranch, type RepoPushState,
 } from './projects-model';
 import type { ProjectsActions } from './projects-state';
+import { NotInEffectNotice } from './NotInEffectNotice';
+import type { RepoProtection } from './useRepoProtection';
 
 export type ProjectOverviewProps = {
   repo: Repo;
   branches: readonly RepoBranch[];
   /** The repository's links, by branch name; a branch without work units is absent. */
   links: ReadonlyMap<string, BranchLinks>;
+  /** Each shown repository's branch protection. */
+  protection: RepoProtection;
   push: RepoPushState;
   actions: ProjectsActions;
   instance: InstanceInfo | null;
@@ -76,7 +80,7 @@ export function ProjectOverview(props: ProjectOverviewProps): JSX.Element {
       overlays={(
         <>
           {dialog === 'protect' ? (
-            <ProtectedBranchesDialog repo={repo} branches={props.branches} onClose={() => onDialog(null)} />
+            <ProtectedBranchesDialog repo={repo} branches={props.branches} onClose={() => onDialog(null)} onSaved={() => props.protection.refresh(repo.id)} />
           ) : dialog ? (
             <ProjectDialogModal
               key={dialog}
@@ -251,16 +255,15 @@ function ProjectDialogModal({ kind, title, onClose, onRename, onRemove }: {
  * The project's branches, grouped by the sidebar's Status field, protected first, then the most recently active;
  * branches the audit marks safe to remove leave their status group for a last one, followed by detached worktrees.
  */
-function ProjectBranches({ repo, branches, links, actions, audit, onTrashAll }: ProjectOverviewProps & {
+function ProjectBranches({ repo, branches, links, protection, actions, audit, onTrashAll }: ProjectOverviewProps & {
   audit: BranchAuditState;
   onTrashAll(entries: readonly RepoAuditEntry[]): void;
 }): JSX.Element {
   const groups = useMemo(() => {
     const entries = audit.audit?.entries ?? [];
     const byBranch = new Map(entries.filter((entry) => entry.kind === 'branch' && entry.branch).map((entry) => [entry.branch!, entry]));
-    const ordered = [...branches].sort((left, right) => (
-      Number(isProtectedBranch(right)) - Number(isProtectedBranch(left)) || branchActivity(right) - branchActivity(left)
-    ));
+    const gated = (branch: RepoBranch) => Number(protection.of(repo.id, branch.branch) !== undefined);
+    const ordered = [...branches].sort((left, right) => gated(right) - gated(left) || branchActivity(right) - branchActivity(left));
     const removable = (branch: RepoBranch) => byBranch.get(branch.branch)?.classification === 'safe_candidate';
     const row = (branch: RepoBranch) => {
       const entry = byBranch.get(branch.branch);
@@ -270,6 +273,8 @@ function ProjectBranches({ repo, branches, links, actions, audit, onTrashAll }: 
           repo={repo}
           branch={branch}
           links={links.get(branch.branch) ?? null}
+          protection={protection.of(repo.id, branch.branch)}
+          onProtected={() => protection.refresh(repo.id)}
           action={entry ? <TrashAction entry={entry} audit={audit} /> : undefined}
           onSelect={() => actions.selectBranch(repo.id, branch.branch)}
         />
@@ -332,13 +337,28 @@ function TrashAction({ entry, audit }: { entry: RepoAuditEntry; audit: BranchAud
   );
 }
 
-function BranchReference({ repo, branch, links, action, onSelect }: {
+function BranchReference({ repo, branch, links, protection, onProtected, action, onSelect }: {
   repo: Repo;
   branch: RepoBranch;
   links: BranchLinks | null;
+  protection: BranchProtection | undefined;
+  onProtected(): void;
   action?: ReactNode;
   onSelect(): void;
 }): JSX.Element {
+  const [protecting, setProtecting] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  // Protect Branch: one signed change of the project's listed set with this branch, read from this repository.
+  const protect = async () => {
+    setProtecting({ busy: true, error: null });
+    try {
+      const { branches: listed } = await getProtectedBranches(repo.id, repo.root);
+      await setProtectedBranches(repo.id, [...new Set([...listed, branch.branch])].sort(), repo.root);
+      setProtecting({ busy: false, error: null });
+      onProtected();
+    } catch (cause) {
+      setProtecting({ busy: false, error: cause instanceof Error ? cause.message : String(cause) });
+    }
+  };
   const issue = links?.issues[0];
   const pending = links?.requests.filter((request) => request.status === 'pending') ?? [];
   const unpushed = unpushedCount(branch);
@@ -355,6 +375,14 @@ function BranchReference({ repo, branch, links, action, onSelect }: {
           {branch.branch}
         </button>
       )}
+      detail={protection === 'not_confirmed' || protecting.error ? (
+        <div onClick={(event) => event.stopPropagation()}>
+          {protection === 'not_confirmed' ? (
+            <NotInEffectNotice branch={branch.branch} disabled={protecting.busy} onProtect={() => void protect()} />
+          ) : null}
+          {protecting.error ? <DetailPaneNotice severity="error" density="compact" placement="inline">{protecting.error}</DetailPaneNotice> : null}
+        </div>
+      ) : undefined}
       summary={issue ? (
         <span className="projects-overview__issue" {...appTip(`${issue.display_id} ${issue.title} (${issueState(issue).label})`)}>
           {issue.title}
@@ -362,6 +390,11 @@ function BranchReference({ repo, branch, links, action, onSelect }: {
       ) : undefined}
       trailing={(
         <>
+          {protection === 'protected' ? (
+            <span className="projects-overview__badge" aria-label="Protected" {...appTip('Protected')}>
+              <Icon name="identitySeal" size={12} />
+            </span>
+          ) : null}
           {pending.map((request) => (
             <span key={request.id} {...appTip(`${request.title} (${requestState(request.status, request.type).label})`)}>
               <StatusIndicator entry={requestState(request.status, request.type)} display="icon" />

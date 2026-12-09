@@ -337,6 +337,22 @@ describe("request CLI change message composition", () => {
     }
   });
 
+  it("takes a flag value that begins with a dash, separate or after '='", async () => {
+    const server = await submitServer();
+    const list = "- focused suites pass\n- typecheck passes";
+    try {
+      const base = ["request", "merge", "feature/canonical", "--title", "x", "--issue", "7d64d8f",
+        "--message", "outcome\n\nWhy:\nBecause."];
+      for (const flags of [["--verification", list, "--caveats", list], [`--verification=${list}`, `--caveats=${list}`]]) {
+        const result = await submitAndCapture([...base, ...flags], server.port);
+        expect(result.status, result.stderr).toBe(0);
+      }
+      expect(server.bodies.map((body) => [body.verification, body.caveats])).toEqual([[list, list], [list, list]]);
+    } finally {
+      await server.close();
+    }
+  });
+
   it("refuses a merge request without a change message or verification, naming the flag", async () => {
     const server = await submitServer();
     try {

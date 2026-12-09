@@ -414,6 +414,8 @@ export function registerRequestRoutes(
       publication_blocker: await requestQueue.publicationBlockerForRequest(request),
       // Issue 117ba80 — protected-base commits that are neither Mandible merges nor operator-signed.
       base_audit: requestQueue.baseAuditForRequest(request),
+      // Issue 60e5e03 — whether a pending merge's target branch is protected in its repository.
+      base_coverage: requestQueue.baseCoverageForRequest(request),
       ...requestAttributionReadFields(new AttributionReadResolver(db), request),
       action_count: requestQueue.countActions(request.id),
       actions: requestQueue.listActions(request.id),
@@ -945,6 +947,7 @@ export function registerRequestRoutes(
     const attributionResolver = new AttributionReadResolver(db);
     const approvalProjects = createApprovalProjectResolver(db);
     const publicationBlockers = await requestQueue.publicationBlockersForRequests(requests);
+    const coverage = requestQueue.coverageReader();
     const enriched = requests.map(({ narrative: _narrative, ...r }) => {
       return {
         ...r,
@@ -955,7 +958,7 @@ export function registerRequestRoutes(
         convergence: requestQueue.convergenceForRequest(r.id),
         candidate_acceptance: requestQueue.candidateAcceptanceForRequest(r),
         publication_blocker: publicationBlockers.get(r.id) ?? null,
-        base_audit: requestQueue.baseAuditForRequest(r),
+        base_audit: requestQueue.baseAuditForRequest(r, coverage),
         execution_attempts: listRequestExecutionAttempts(db, r.id),
         return_cause: latestRequestReturnCause(db, r.id),
         ...requestAttributionReadFields(attributionResolver, r),

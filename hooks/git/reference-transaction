@@ -1,41 +1,154 @@
 #!/bin/sh
 # Mandible protected-branch guard for Git's reference-transaction hook
-# (issue 5886596; contract in docs/protected-branch-guard.md).
+# (issues 5886596, 60e5e03; contract in docs/protected-branch-guard.md).
 #
 # Git runs this for every ref transaction, so the common case must cost almost
 # nothing and this script never calls the Mandible daemon. It reads two files
 # the daemon keeps current under ${MANDIBLE_HOME:-~/.mandible}/git-guard/:
 #   protected-refs   a header line, a "names<TAB>ref<TAB>ref..." line listing every
-#                    protected ref name, then "<git common dir><TAB>refs/heads/<name>"
-#                    per protected branch of each repository, then
+#                    protected ref name, a "folded<TAB><pattern> <ref><TAB>..." line
+#                    giving each name an ASCII case-insensitive pattern, then
+#                    "<anchor sha><TAB>refs/heads/<name>" per protection rule, then
 #                    "default<TAB><git common dir><TAB>refs/heads/<name>" per
 #                    repository with a default branch
 #   allowed_signers  the operator's signing keys (ssh-keygen allowed-signers format)
 #
+# A branch named <name>, in any repository, is protected when the history of
+# its current value (its new value when it does not exist yet) contains the
+# anchor of a rule for <name>. Every git call here ignores replace objects,
+# grafts and a shallow file, and never fetches a missing object, so a history
+# is the parents its commits record. A walk that meets a missing commit, or a
+# repository that cannot be read, refuses the update. When the repository
+# holds no anchor at all the branch is not protected here, shallow or not. The
+# repository's own object store is always read: a caller's
+# GIT_OBJECT_DIRECTORY is read as an alternate.
+#
+# A ref the filesystem stores in the same file as a protected ref (MAIN or
+# refs/HEADS/main for main, maſter for master on a case-insensitive volume)
+# is checked as the protected ref. In the `prepared` state Git holds
+# <ref>.lock for every ref in the transaction, so the two lock paths name the
+# same file exactly then. Only a ref that matches a protected name's ASCII
+# case-insensitive pattern, or has a byte outside printable ASCII, is probed.
+#
 # In the `prepared` state, an update of a protected branch is allowed when:
 #   1. it leaves the branch where it is (new value equals the current value);
 #   2. it is the loose-ref prune of `git pack-refs` (the same value is already packed);
-#   3. the new tip is a commit signed by an operator key; or
-#   4. it fast-forwards the branch to a commit already contained in the
+#   3. it creates the branch at a commit that a remote-tracking ref already
+#      contains (clone, checkout of a remote branch);
+#   4. the new tip is a commit signed by an operator key; or
+#   5. it fast-forwards the branch to a commit already contained in the
 #      branch's remote-tracking upstream (syncing from the remote).
 # Deleting an existing protected branch is always refused.
 #
-# A branch is protected exactly when its Mandible project lists it (issue
-# c98cd80). Without a projection Mandible is not set up and nothing is
-# protected. An error while checking a protected ref refuses that update.
-# Refs and repositories that are not protected exit before any check runs.
+# Without a projection Mandible is not set up and nothing is protected. An
+# error while checking a protected ref refuses that update. Refs whose name no
+# rule uses exit before any check runs.
 #
-# `mandible git-guard check <branch>` answers from the same projection whether
+# `mandible git-guard check <branch>` answers with the same test whether
 # <branch> is protected in the repository of the current directory: exit 0
-# protected, 1 not protected, 2 cannot tell. `mandible request target <branch>`
+# protected, 1 not protected, 2 cannot tell (also when the repository is
+# shallow and holds no anchor). `mandible request target <branch>`
 # answers whether it is a landing target, protected or the repository's
-# default branch (projection lines `default<TAB><git common dir><TAB>ref`),
-# with the same exit codes.
+# default branch, with the same exit codes.
 
 tab='	'
+nl='
+'
 guard_dir=${MANDIBLE_HOME:-$HOME/.mandible}/git-guard
 refs_file=$guard_dir/protected-refs
 signers_file=$guard_dir/allowed_signers
+export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null GIT_SHALLOW_FILE= GIT_NO_LAZY_FETCH=1
+if [ -n "${GIT_OBJECT_DIRECTORY-}" ]; then
+  GIT_ALTERNATE_OBJECT_DIRECTORIES=${GIT_ALTERNATE_OBJECT_DIRECTORIES:+$GIT_ALTERNATE_OBJECT_DIRECTORIES:}$GIT_OBJECT_DIRECTORY
+  export GIT_ALTERNATE_OBJECT_DIRECTORIES
+  unset GIT_OBJECT_DIRECTORY
+fi
+LC_ALL=C
+export LC_ALL
+h='[0-9a-f]'
+h8=$h$h$h$h$h$h$h$h
+h40=$h8$h8$h8$h8$h8
+h64=$h40$h8$h8$h8
+heads_prefix='[rR][eE][fF][sS]/[hH][eE][aA][dD][sS]/'
+
+# Reads the projection's header, names line and rules. Fails when the file is
+# missing; sets projection_error when it is not one this guard reads.
+read_projection() {
+  header= names_line= rules=$nl projection_error=
+  { read -r header && read -r names_line; } <"$refs_file" 2>/dev/null || return 1
+  case $header in
+    *" projection v4."*) ;;
+    *) projection_error="protected-branch projection $refs_file predates anchored protection (restart Mandible to rewrite it)" ;;
+  esac
+  case $names_line in
+    names | "names$tab"*) ;;
+    *) projection_error="protected-branch projection $refs_file is malformed (restart Mandible to rewrite it)" ;;
+  esac
+  while IFS= read -r line; do
+    case $line in
+      $h40"${tab}refs/heads/"* | $h64"${tab}refs/heads/"*) rules=$rules$line$nl ;;
+    esac
+  done <"$refs_file"
+  return 0
+}
+
+# Succeeds when a rule's anchor is in the history of <ref>'s current value, or
+# of <new value> when the ref does not exist. One git start reads which anchors
+# this repository has, so a same-named branch in an unrelated repository costs
+# only that start. The current value is read from exactly <ref>. Sets current
+# and anchors_present; sets check_error and returns 2 when the repository
+# cannot be read or the walk meets a missing commit.
+anchored() {
+  ref=$1 new_value=$2
+  current= anchors= anchors_present=
+  IFS=$nl
+  for rule in $rules; do
+    case $rule in
+      *"$tab$ref") anchors=$anchors${rule%%"$tab"*}$nl ;;
+    esac
+  done
+  unset IFS
+  [ -n "$anchors" ] || return 1
+  answers=$(printf '%s' "$anchors" | git cat-file --batch-check='%(objecttype) %(objectname)' 2>/dev/null) || {
+    check_error='cannot read this repository'
+    return 2
+  }
+  IFS=$nl
+  for answer in $answers; do
+    case $answer in "commit "*) anchors_present=$anchors_present${answer#commit }$nl ;; esac
+  done
+  unset IFS
+  [ -n "$anchors_present" ] || return 1
+  values=$(git for-each-ref --format='%(objecttype) %(objectname) %(refname)' "$ref" </dev/null 2>/dev/null) || {
+    check_error='cannot read this repository'
+    return 2
+  }
+  IFS=$nl
+  for value in $values; do
+    case $value in "commit "*" $ref") current=${value#commit }; current=${current%" $ref"} ;; esac
+  done
+  unset IFS
+  value=${current:-$new_value}
+  [ -n "$value" ] || return 1
+  for anchor in $anchors_present; do
+    git merge-base --is-ancestor "$anchor" "$value" </dev/null 2>/dev/null
+    answer=$?
+    # A "no" is believed only when the commits say so without the commit-graph.
+    if [ "$answer" -eq 1 ]; then
+      git -c core.commitGraph=false merge-base --is-ancestor "$anchor" "$value" </dev/null 2>/dev/null
+      answer=$?
+    fi
+    case $answer in
+      0) return 0 ;;
+      1) ;;
+      *)
+        check_error='the history of this branch is incomplete in this repository'
+        return 2
+        ;;
+    esac
+  done
+  return 1
+}
 
 case ${1-} in
   check | target)
@@ -46,33 +159,30 @@ case ${1-} in
       esac
       exit 2
     fi
-    header= names_line=
-    { read -r header && read -r names_line; } <"$refs_file" 2>/dev/null || {
+    read_projection || {
       printf 'mandible: no protected-branch projection at %s (start Mandible to write it)\n' "$refs_file" >&2
       exit 2
     }
-    case $names_line in
-      names | "names$tab"*) ;;
-      *)
-        printf 'mandible: protected-branch projection %s is malformed (restart Mandible to rewrite it)\n' "$refs_file" >&2
-        exit 2
-        ;;
-    esac
-    case $1:$header in
-      target:*" projection v1."*)
-        printf 'mandible: protected-branch projection %s predates default branches (restart Mandible to rewrite it)\n' "$refs_file" >&2
-        exit 2
-        ;;
-    esac
+    if [ -n "$projection_error" ]; then
+      printf 'mandible: %s\n' "$projection_error" >&2
+      exit 2
+    fi
     common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null </dev/null) || {
       echo 'mandible: not in a Git repository' >&2
       exit 2
     }
-    key="$common${tab}refs/heads/${2#refs/heads/}"
-    case $1 in
-      check) grep -qxF "$key" "$refs_file" && exit 0 ;;
-      target) grep -qxF -e "$key" -e "default$tab$key" "$refs_file" && exit 0 ;;
+    ref=refs/heads/${2#refs/heads/}
+    check_error=
+    anchored "$ref" ''
+    case $? in
+      0) exit 0 ;;
+      2) printf 'mandible: %s\n' "$check_error" >&2; exit 2 ;;
     esac
+    if [ -n "$anchors" ] && [ -z "$anchors_present" ] && [ -s "$common/shallow" ]; then
+      echo 'mandible: this shallow repository does not hold the history that would show whether the branch is protected' >&2
+      exit 2
+    fi
+    [ "$1" = target ] && grep -qxF "default$tab$common$tab$ref" "$refs_file" && exit 0
     exit 1
     ;;
 esac
@@ -83,8 +193,6 @@ esac
 # small transaction is read with shell builtins and costs no fork. `read`
 # consumes a pipe one byte at a time, so a large transaction (an atomic fetch
 # or a clone) hands the remainder to a single `cat`.
-nl='
-'
 input=
 count=0
 while [ "$count" -lt 32 ] && IFS= read -r line; do
@@ -92,8 +200,11 @@ while [ "$count" -lt 32 ] && IFS= read -r line; do
   count=$((count + 1))
 done
 [ "$count" -lt 32 ] || input=$input$(cat)$nl
+# A branch ref starts with refs/heads/ in some ASCII case, or has a byte
+# outside printable ASCII (refſ/heads/main is refs/heads/main on a
+# case-insensitive volume); the second kind is decided by the lock probe.
 case $input in
-  *" refs/heads/"*) ;;
+  *" "$heads_prefix* | *[![:print:]$nl]*) ;;
   *) exit 0 ;;
 esac
 set -f
@@ -101,7 +212,7 @@ heads=
 IFS=$nl
 for line in $input; do
   case $line in
-    *" refs/heads/"*) heads=$heads$line$nl ;;
+    *" "$heads_prefix* | *[![:print:]]*) heads=$heads$line$nl ;;
   esac
 done
 unset IFS
@@ -110,11 +221,11 @@ ssh_keygen=/usr/bin/ssh-keygen
 
 [ -f "$refs_file" ] || exit 0
 
-# Stage 1: keep only updates whose ref name is protected in some repository.
-# Line 2 of the projection lists every protected ref name, so this costs two
-# builtin reads.
-names_line=
-{ read -r _ && read -r names_line; } <"$refs_file"
+# Stage 1: keep only updates whose ref name some rule uses. Line 2 of the
+# projection lists every protected ref name and line 3 a case-insensitive
+# pattern for each, so this costs three builtin reads.
+names_line= folded_line=
+{ read -r _ && read -r names_line && read -r folded_line; } <"$refs_file"
 case $names_line in
   "names$tab"*) ;;
   names) exit 0 ;;
@@ -123,35 +234,61 @@ case $names_line in
     exit 0
     ;;
 esac
-candidates=
+candidates= probe=
 IFS=$nl
 for line in $heads; do
+  name=${line##* }
   case "$names_line$tab" in
-    *"$tab${line##* }$tab"*) candidates=$candidates$line$nl ;;
+    *"$tab$name$tab"*) candidates=$candidates$line$nl; continue ;;
   esac
+  case $name in
+    *[![:print:]]*) probe=$probe$line$nl; continue ;;
+  esac
+  IFS=$tab
+  for entry in ${folded_line#folded}; do
+    case $name in
+      ${entry%% *}) probe=$probe$line$nl; break ;;
+    esac
+  done
+  IFS=$nl
 done
 unset IFS
-[ -n "$candidates" ] || exit 0
-
-protected_keys=$nl
-while IFS= read -r line; do
-  case $line in
-    /*) protected_keys=$protected_keys$line$nl ;;
-  esac
-done <"$refs_file"
+# A ref whose lock is the lock of a protected ref is that ref.
+if [ -n "$probe" ]; then
+  if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null </dev/null); then
+    IFS=$nl
+    for line in $probe; do
+      name=${line##* }
+      IFS=$tab
+      for protected in ${names_line#names}; do
+        [ "$common/$name.lock" -ef "$common/$protected.lock" ] && candidates=$candidates${line%" $name"}" $protected"$nl
+      done
+      IFS=$nl
+    done
+    unset IFS
+  else
+    probe_error=1
+  fi
+fi
+[ -n "$candidates" ] || [ -n "${probe_error-}" ] || exit 0
 
 hints=
 
-# refuse <message> <branch> <current tip, empty when the branch has no commits>
+# refuse <message> <branch>
 refuse() {
   printf 'mandible: refusing to %s\n' "$1" >&2
-  if [ -n "$3" ]; then
-    hint="'$2' is protected in this project. Merge into it with a merge request ('mandible request merge'; see 'mandible help request merge'); the operator can commit staged changes with 'mandible commit -m <message>' or lift its protection in the project's menu."
-  else
-    hint="'$2' is protected in this project and has no commits yet. The operator can lift its protection in the project's menu to make the first commit, then protect it again."
-  fi
-  hints=$hints$hint$nl
+  hints=$hints"'$2' is protected. Merge into it with a merge request ('mandible request merge'; see 'mandible help request merge'); the operator can commit staged changes with 'mandible commit -m <message>' or lift its protection in the project's menu."$nl
 }
+
+read_projection
+if [ -n "$projection_error" ]; then
+  printf 'mandible: refusing to update a branch Mandible may protect: %s\n' "$projection_error" >&2
+  exit 1
+fi
+if [ -n "${probe_error-}" ]; then
+  echo 'mandible: refusing to update a branch that may be a protected one: cannot read this repository' >&2
+  exit 1
+fi
 
 is_zero() {
   case $1 in
@@ -159,14 +296,6 @@ is_zero() {
   esac
   return 0
 }
-
-# Git prints the common directory with symlinks resolved, matching the
-# realpath keys Mandible writes.
-common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null </dev/null)
-if [ -z "$common" ]; then
-  printf 'mandible: refusing to update a branch Mandible may protect: cannot resolve this repository to check it.\n' >&2
-  exit 1
-fi
 
 # Succeeds when the commit is signed by an operator key. Sets check_error when
 # the check cannot run at all.
@@ -209,22 +338,28 @@ upstream_ref() {
   esac
 }
 
+# The values this transaction sets for <ref>, or for refs under <prefix>/.
+pending_values() {
+  IFS=$nl
+  for pending in $input; do
+    case $pending in
+      *" $1" | *" $1/"*)
+        pending=${pending#* }
+        printf '%s\n' "${pending%% *}"
+        ;;
+    esac
+  done
+  unset IFS
+}
+
 # Fast-forward to a commit the upstream already contains. The upstream's tip
 # is its current value or the value this same transaction sets for it.
 synced_from_upstream() {
   branch=$1 current=$2 new=$3
   tracking=$(upstream_ref "$branch") || return 1
-  if [ -n "$current" ]; then
-    git merge-base --is-ancestor "$current" "$new" </dev/null 2>/dev/null || return 1
-  fi
+  git merge-base --is-ancestor "$current" "$new" </dev/null 2>/dev/null || return 1
   tips=$(git rev-parse -q --verify "$tracking" </dev/null 2>/dev/null)
-  case $input in
-    *" $tracking$nl"*)
-      pending=${input%%" $tracking$nl"*}
-      pending=${pending##*"$nl"}
-      tips=$tips$nl${pending#* }
-      ;;
-  esac
+  tips=$tips$nl$(pending_values "$tracking")
   for tip in $tips; do
     is_zero "$tip" && continue
     git merge-base --is-ancestor "$new" "$tip" </dev/null 2>/dev/null && return 0
@@ -232,31 +367,63 @@ synced_from_upstream() {
   return 1
 }
 
+# Creation at a commit that a remote-tracking ref of a remote with a URL
+# already contains, now or as this transaction sets it.
+created_from_remote() {
+  new=$1
+  remotes=$(git config --get-regexp '^remote\..*\.url$' </dev/null 2>/dev/null) || return 1
+  IFS=$nl
+  for remote in $remotes; do
+    unset IFS
+    remote=${remote#remote.}
+    remote=${remote%%.url *}
+    [ -n "$(git for-each-ref --count=1 --contains "$new" --format=x "refs/remotes/$remote/" </dev/null 2>/dev/null)" ] && return 0
+    for tip in $(pending_values "refs/remotes/$remote"); do
+      is_zero "$tip" && continue
+      git merge-base --is-ancestor "$new" "$tip" </dev/null 2>/dev/null && return 0
+    done
+  done
+  unset IFS
+  return 1
+}
+
 check_update() {
   old=$1 new=$2 ref=$3
   branch=${ref#refs/heads/}
-  case $protected_keys in
-    *"$nl$common$tab$ref$nl"*) ;;
-    *) return 0 ;;
+  check_error=
+  new_value=$new
+  is_zero "$new_value" && new_value=
+  anchored "$ref" "$new_value"
+  case $? in
+    0) ;;
+    1) return 0 ;;
+    *)
+      refuse "update branch '$branch' that may be protected: $check_error." "$branch"
+      return
+      ;;
   esac
-  current=$(git rev-parse -q --verify "$ref" </dev/null 2>/dev/null) || current=
 
   if is_zero "$new"; then
     [ -n "$current" ] || return 0
-    if ! is_zero "$old" && [ -f "$common/packed-refs" ] &&
+    common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null </dev/null)
+    if ! is_zero "$old" && [ -n "$common" ] && [ -f "$common/packed-refs" ] &&
       grep -qxF "$old $ref" "$common/packed-refs"; then
       return 0
     fi
-    refuse "delete protected branch '$branch'." "$branch" "$current"
+    refuse "delete protected branch '$branch'." "$branch"
     return
   fi
 
   [ "$new" = "$current" ] && return 0
   short=$(printf '%.12s' "$new")
-  check_error=
-  operator_signed "$new" && return 0
-  synced_from_upstream "$branch" "$current" "$new" && return 0
-  refuse "move protected branch '$branch' to $short: ${check_error:-the commit is not signed by an operator key}." "$branch" "$current"
+  if [ -z "$current" ]; then
+    created_from_remote "$new" && return 0
+    operator_signed "$new" && return 0
+  else
+    operator_signed "$new" && return 0
+    synced_from_upstream "$branch" "$current" "$new" && return 0
+  fi
+  refuse "move protected branch '$branch' to $short: ${check_error:-the commit is not signed by an operator key}." "$branch"
 }
 
 IFS=$nl

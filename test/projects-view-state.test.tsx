@@ -305,7 +305,7 @@ it('saves protected branches through a signed request, keeping the dialog open o
       puts.push(JSON.parse(String(init.body)));
       return new Promise<Response>((resolve) => signatures.push(resolve));
     }
-    if (url === '/api/projects/r1/protected-branches') return json({ branches: ['main', 'release'] });
+    if (url === '/api/projects/r1/protected-branches?repository=%2Frepo%2Fr1') return json({ branches: ['main', 'release'], not_in_effect: ['main'], unheld: ['release'] });
     if (/\/compare\?|\/commits/.test(url)) return json({}, 404);
     return json(url === '/api/repos' ? repos : []);
   }));
@@ -317,23 +317,73 @@ it('saves protected branches through a signed request, keeping the dialog open o
   fireEvent.click(screen.getByRole('menuitem', { name: /Protected branches/ }));
   const dialog = await screen.findByRole('dialog');
   const release = await within(dialog).findByRole('checkbox', { name: 'release' });
-  fireEvent.click(release);
+  // A listed branch not protected in this repository is protected again with one signed change of the unchanged set.
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Protect main' }));
+  await waitFor(() => expect(signatures).toHaveLength(1));
+  expect(puts[0]).toEqual({ branches: ['main', 'release'], repository: '/repo/r1' });
+  await act(async () => signatures[0](json({ error: 'The operator declined.', code: 'operator_signature_declined' }, 409)));
+  await waitFor(() => expect(dialog.textContent).toContain('The operator declined.'));
+  // A listed branch no checkout holds shows the notice with nothing to act on.
+  expect(within(release.closest('.reference-row') as HTMLElement).queryByRole('button', { name: 'Protect release' })).toBeNull();
+  expect(release.closest('.reference-row')!.textContent).toContain('Not in effect');
   fireEvent.change(within(dialog).getByRole('combobox', { name: 'Branch to protect' }), { target: { value: 'develop' } });
   fireEvent.keyDown(within(dialog).getByRole('combobox', { name: 'Branch to protect' }), { key: 'Enter' });
   const save = within(dialog).getByRole('button', { name: /Save/ });
   fireEvent.click(save);
 
-  await waitFor(() => expect(signatures).toHaveLength(1));
-  expect(puts[0]).toEqual({ branches: ['develop', 'main'] });
+  await waitFor(() => expect(signatures).toHaveLength(2));
+  expect(puts[1]).toEqual({ branches: ['develop', 'main', 'release'], repository: '/repo/r1' });
   expect((within(dialog).getByRole('checkbox', { name: 'main' }) as HTMLInputElement).disabled).toBe(true);
   expect((within(dialog).getAllByRole('button').find((button) => button.getAttribute('type') === 'submit') as HTMLButtonElement).disabled).toBe(true);
-  await act(async () => signatures[0](json({ error: 'The operator declined.', code: 'operator_signature_declined' }, 409)));
+  await act(async () => signatures[1](json({ error: 'The operator declined.', code: 'operator_signature_declined' }, 409)));
   await waitFor(() => expect(dialog.textContent).toContain('The operator declined.'));
   expect(screen.getByRole('dialog')).toBe(dialog);
 
   fireEvent.click(within(dialog).getByRole('button', { name: /Save/ }));
-  await waitFor(() => expect(signatures).toHaveLength(2));
-  expect(puts[1]).toEqual({ branches: ['develop', 'main'] });
-  await act(async () => signatures[1](json({ branches: ['develop', 'main'] })));
+  await waitFor(() => expect(signatures).toHaveLength(3));
+  expect(puts[2]).toEqual({ branches: ['develop', 'main', 'release'], repository: '/repo/r1' });
+  await act(async () => signatures[2](json({ branches: ['develop', 'main', 'release'] })));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+// Issue 60e5e03 — the branch row shows the branch's protection in its repository, read from the daemon.
+it('shows Not in effect with Protect Branch on the row of a listed branch not protected here, and no mark on an unprotected main', async () => {
+  const catalog = operationCatalogFixture(mainInstance) as { routes: Array<{ method: string; path: string; effects: string[] | null }> };
+  const routes = [
+    { method: 'PUT', path: '/api/projects/:ref/protected-branches', effects: ['ledger:write'] },
+    { method: 'GET', path: '/api/repos/:id/protection', effects: ['ledger:read'] },
+  ].filter((route) => !catalog.routes.some((entry) => entry.method === route.method && entry.path === route.path));
+  if (routes.length) expect(bindOperationCatalog(mainInstance, { ...catalog, routes: [...catalog.routes, ...routes] })).toBe(true);
+  const repos = [repoFixture('r1', 'Repo One')];
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const protection: Array<Record<string, string>> = [{ develop: 'not_confirmed', release: 'protected' }, { develop: 'protected', release: 'protected' }];
+  let reads = 0;
+  const puts: unknown[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === '/api/repos/r1/protection') return json({ branches: protection[Math.min(reads++, 1)] });
+    if (url === '/api/projects/r1/protected-branches' && init?.method === 'PUT') {
+      puts.push(JSON.parse(String(init.body)));
+      return json({ branches: ['develop', 'release'], changed: true });
+    }
+    if (url === '/api/projects/r1/protected-branches?repository=%2Frepo%2Fr1') return json({ branches: ['develop', 'release'], not_in_effect: ['develop'], unheld: [] });
+    if (/\/compare\?|\/commits/.test(url)) return json({}, 404);
+    return json(url === '/api/repos' ? repos : []);
+  }));
+  window.history.replaceState(null, '', '/projects?repo=r1');
+  render(createElement(RoutedProjectsView, {
+    repos, branchesByRepo: { r1: [branchFixture('main'), branchFixture('develop'), branchFixture('release')] }, instance: mainInstance, onRescan: () => undefined,
+  }));
+  const row = (branch: string) => screen.getByRole('button', { name: `Select branch ${branch}` }).closest('.reference-row') as HTMLElement;
+  const protect = await within(row('develop')).findByRole('button', { name: 'Protect develop' });
+  expect(row('develop').textContent).toContain('Not in effect');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(within(row('release')).getByLabelText('Protected')).toBeTruthy();
+  expect(within(row('main')).queryByLabelText('Protected')).toBeNull();
+  expect(row('main').textContent).not.toContain('Not in effect');
+
+  fireEvent.click(protect);
+  await waitFor(() => expect(puts).toEqual([{ branches: ['develop', 'release'], repository: '/repo/r1' }]));
+  await waitFor(() => expect(within(row('develop')).queryByRole('button', { name: 'Protect develop' })).toBeNull());
+  expect(within(row('develop')).getByLabelText('Protected')).toBeTruthy();
 });

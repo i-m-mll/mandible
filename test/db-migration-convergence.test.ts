@@ -23,9 +23,10 @@
  *   3. Delete every test, here or elsewhere, that starts from a version below
  *      the new floor.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import SqliteDatabase from "../src/sqlite.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -43,6 +44,8 @@ import { checkHealth } from "../src/lifecycle.js";
 import { readLedgerChangeFeed } from "../src/ledger/change-feed.js";
 import { planMaintenanceIssueRepair } from "../src/ledger/maintenance-issue-repair.js";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
+import { branchCoverage } from "../src/protection-anchors.js";
+import { buildProtectedBranchGuardProjection, writeProtectedBranchGuardProjection } from "../src/protected-branch-guard.js";
 import { searchLedgerIssues } from "../src/ledger/issue-search.js";
 import { loadProjectIssueSet } from "../src/ledger/issue-predicate-context.js";
 import { signedCommitObject } from "../src/commit-object.js";
@@ -63,6 +66,7 @@ import {
   tableInfo,
 } from "./helpers/schema-snapshot.js";
 
+const GUARD_SCRIPT = fileURLToPath(new URL("../hooks/git/reference-transaction", import.meta.url));
 let tempDir = "";
 
 beforeEach(() => {
@@ -524,6 +528,159 @@ describe("supported version range", () => {
     try {
       expect(() => migrate(db)).toThrow(UnsupportedSchemaVersionError);
       expect(() => migrate(db)).toThrow(new RegExp(`newer than the v${CURRENT_SCHEMA_VERSION} this build serves`));
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("v290 protected branch anchors", () => {
+  // Issue 60e5e03 — each row carries the repository it was read from, so the listing never passes through the registry again.
+  it("gives each rule one row per registered checkout: the checkout's repository, and its branch's first commit there or no anchor", () => {
+    const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    const repository = (name: string) => {
+      const dir = path.join(tempDir, name);
+      fs.mkdirSync(dir);
+      run(dir, "init", "-q", "-b", "main");
+      for (const message of ["first", "second"]) {
+        run(dir, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", `${name} ${message}`);
+      }
+      return dir;
+    };
+    const one = repository("one");
+    const two = repository("two");
+    const db = migrateFixtureThrough(289);
+    try {
+      const alpha = addProject(db, { project_key: "alpha" }, 1);
+      for (const root of [one, two, path.join(tempDir, "gone")]) addOrUpdateCheckout(db, "alpha", { root }, 2);
+      const insert = db.prepare("INSERT INTO project_protected_branches (project_id, branch, created_at) VALUES (?, ?, 7)");
+      insert.run(alpha.id, "main");
+      insert.run(alpha.id, "release");
+      migrate(db);
+      const root = (dir: string) => run(dir, "rev-list", "--max-parents=0", "main");
+      const common = (dir: string) => fs.realpathSync.native(path.join(dir, ".git"));
+      const byRepository = (a: { repository: string }, b: { repository: string }) => a.repository.localeCompare(b.repository);
+      expect(db.prepare("SELECT branch, repository, anchor_sha, protected_tip_sha, created_at FROM project_protected_branches ORDER BY branch, repository").all()).toEqual([
+        ...[one, two].map((dir) => ({ branch: "main", repository: common(dir), anchor_sha: root(dir), protected_tip_sha: null, created_at: 7 })).sort(byRepository),
+        ...[one, two].map((dir) => ({ branch: "release", repository: common(dir), anchor_sha: null, protected_tip_sha: null, created_at: 7 })).sort(byRepository),
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  // Issue 60e5e03 (review 41f0e626 T2; d58db8cd U4) — the upgrade decides per checkout.
+  it("lists a checkout Git cannot name beside a sibling that gave a row, and lists a stale root's enclosing repository without an anchor", () => {
+    const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    const repository = (name: string) => {
+      const dir = path.join(tempDir, name);
+      fs.mkdirSync(dir);
+      run(dir, "init", "-q", "-b", "main");
+      run(dir, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", name);
+      return dir;
+    };
+    const named = repository("named");
+    const unnamed = repository("unnamed");
+    const config = path.join(unnamed, ".git/config");
+    const goodConfig = fs.readFileSync(config, "utf8");
+    fs.writeFileSync(config, `${goodConfig}[broken\n`);
+    const outer = repository("outer");
+    const stale = path.join(outer, "stale-worktree");
+    fs.mkdirSync(stale);
+    const db = migrateFixtureThrough(289);
+    try {
+      const gamma = addProject(db, { project_key: "gamma" }, 1);
+      for (const root of [named, unnamed]) addOrUpdateCheckout(db, "gamma", { root }, 2);
+      const delta = addProject(db, { project_key: "delta" }, 1);
+      addOrUpdateCheckout(db, "delta", { root: stale }, 2);
+      const insert = db.prepare("INSERT INTO project_protected_branches (project_id, branch, created_at) VALUES (?, 'main', 7)");
+      insert.run(gamma.id);
+      insert.run(delta.id);
+      migrate(db);
+      expect(db.prepare("SELECT repository, anchor_sha FROM project_protected_branches WHERE project_id = ? ORDER BY repository").all(gamma.id)).toEqual([
+        { repository: fs.realpathSync.native(path.join(named, ".git")), anchor_sha: run(named, "rev-list", "--max-parents=0", "main") },
+        { repository: fs.realpathSync.native(path.join(unnamed, ".git")), anchor_sha: null },
+      ]);
+      expect(db.prepare("SELECT repository, anchor_sha FROM project_protected_branches WHERE project_id = ?").all(delta.id))
+        .toEqual([{ repository: fs.realpathSync.native(path.join(outer, ".git")), anchor_sha: null }]);
+      expect([named, unnamed].map((root) => branchCoverage(db, root, "main").kind)).toEqual(["protected", "not_confirmed"]);
+      fs.writeFileSync(config, goodConfig);
+      expect(branchCoverage(db, unnamed, "main")).toEqual({ kind: "not_confirmed", reason: "listed" });
+      expect(branchCoverage(db, outer, "main")).toEqual({ kind: "not_confirmed", reason: "listed" });
+      // No unsigned anchor reaches the hook: an unsigned commit lands on the enclosing repository's main, and not on the named one's.
+      const home = path.join(tempDir, "home");
+      writeProtectedBranchGuardProjection(path.join(home, "git-guard"), buildProtectedBranchGuardProjection(db));
+      const hooks = path.join(tempDir, "hooks");
+      fs.mkdirSync(hooks);
+      fs.symlinkSync(GUARD_SCRIPT, path.join(hooks, "reference-transaction"));
+      const commit = (cwd: string) => spawnSync("git", ["-c", `core.hooksPath=${hooks}`, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com",
+        "commit", "-q", "--allow-empty", "-m", "unsigned"], { cwd, encoding: "utf8", env: { ...process.env, MANDIBLE_HOME: home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+      expect(commit(outer)).toMatchObject({ status: 0, stderr: "" });
+      expect(commit(named).stderr).toContain("refusing to move protected branch 'main'");
+    } finally {
+      db.close();
+    }
+  });
+
+  // Issue 60e5e03 (review d58db8cd U4) — a bare repository registered by its Git directory keeps its anchor; a root below its toplevel keeps its gate.
+  it("protects a bare registered root, and lists a root registered below its toplevel without an anchor", () => {
+    const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    const source = path.join(tempDir, "source");
+    fs.mkdirSync(source);
+    run(source, "init", "-q", "-b", "main");
+    run(source, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first");
+    const bare = path.join(tempDir, "bare.git");
+    run(tempDir, "clone", "-q", "--bare", source, bare);
+    const enclosing = path.join(tempDir, "enclosing");
+    fs.mkdirSync(enclosing);
+    run(enclosing, "init", "-q", "-b", "main");
+    run(enclosing, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "other history");
+    const below = path.join(enclosing, "below");
+    fs.mkdirSync(below);
+    const db = migrateFixtureThrough(289);
+    try {
+      const epsilon = addProject(db, { project_key: "epsilon" }, 1);
+      addOrUpdateCheckout(db, "epsilon", { root: bare }, 2);
+      const zeta = addProject(db, { project_key: "zeta" }, 1);
+      addOrUpdateCheckout(db, "zeta", { root: below }, 2);
+      const insert = db.prepare("INSERT INTO project_protected_branches (project_id, branch, created_at) VALUES (?, 'main', 7)");
+      insert.run(epsilon.id);
+      insert.run(zeta.id);
+      migrate(db);
+      const rows = db.prepare("SELECT repository, anchor_sha FROM project_protected_branches WHERE project_id = ?");
+      expect(rows.all(epsilon.id)).toEqual([{ repository: fs.realpathSync.native(bare), anchor_sha: run(source, "rev-list", "--max-parents=0", "main") }]);
+      expect(rows.all(zeta.id)).toEqual([{ repository: fs.realpathSync.native(path.join(enclosing, ".git")), anchor_sha: null }]);
+      expect(branchCoverage(db, bare, "main").kind).toBe("protected");
+      expect(branchCoverage(db, enclosing, "main")).toEqual({ kind: "not_confirmed", reason: "listed" });
+    } finally {
+      db.close();
+    }
+  });
+
+  // Issue 60e5e03 — a checkout the upgrade cannot read leaves its rule without an anchor, and the branch there stays gated.
+  it("starts with a shallow, an unreadable and an absent checkout, and leaves their branch not confirmed", () => {
+    const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    const source = path.join(tempDir, "source");
+    fs.mkdirSync(source);
+    run(source, "init", "-q", "-b", "main");
+    for (const message of ["first", "second"]) {
+      run(source, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", message);
+    }
+    const shallow = path.join(tempDir, "shallow");
+    run(tempDir, "clone", "-q", "--depth", "1", `file://${source}`, shallow);
+    const unreadable = path.join(tempDir, "unreadable");
+    fs.mkdirSync(unreadable);
+    fs.writeFileSync(path.join(unreadable, ".git"), "gitdir: /nonexistent\n");
+    const absent = path.join(tempDir, "absent");
+    const db = migrateFixtureThrough(289);
+    try {
+      const beta = addProject(db, { project_key: "beta" }, 1);
+      for (const root of [shallow, unreadable, absent]) addOrUpdateCheckout(db, "beta", { root }, 2);
+      db.prepare("INSERT INTO project_protected_branches (project_id, branch, created_at) VALUES (?, 'main', 7)").run(beta.id);
+      migrate(db);
+      expect(db.prepare("SELECT repository, anchor_sha FROM project_protected_branches WHERE project_id = ?").all(beta.id))
+        .toEqual([{ repository: fs.realpathSync.native(path.join(shallow, ".git")), anchor_sha: null }]);
+      for (const root of [shallow, unreadable, absent]) expect([root, branchCoverage(db, root, "main").kind]).toEqual([root, "not_confirmed"]);
     } finally {
       db.close();
     }

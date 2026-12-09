@@ -75,7 +75,7 @@ describe("message lifecycle", () => {
     expect(toSubagent).toMatchObject({ sender_agent_ref: "agent:codex:t1", recipient_agent_ref: "agent:claude:s1:a1", delivered_at: null });
     expect(fromShell.sender_agent_ref).toBeNull();
 
-    const rejected = await queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "command", command: "printf reviewed", title: "Reviewed command",
+    const rejected = await queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "config-change", command: "printf reviewed", title: "Reviewed command",
       repo, session_id: "agent:claude:s1:a1", requester_evidence_method: "session_claim" }, user.id);
     await queue.reject(rejected.id, "Not now", { user_id: user.id, evidence_method: "operator" });
 

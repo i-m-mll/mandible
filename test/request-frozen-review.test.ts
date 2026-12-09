@@ -107,7 +107,7 @@ it("freezes and lands the reviewed merge with a single signature and exact revie
     const group = createBriefingGroup(db, { key: "notes-policy", name: "Notes policy",
       currentBundleRef: bundle.id, bundleRefs: [], viewer });
     const projection = buildProtectedBranchGuardProjection(db);
-    expect(projection.protectedRefs).toContainEqual([path.join(realpathSync(repo), ".git"), "refs/heads/main"]);
+    expect(projection.protectedRefs).toContainEqual([git(repo, ["rev-list", "--max-parents=0", "main"]), "refs/heads/main"]);
     writeProtectedBranchGuardProjection(path.join(privateHome, "git-guard"), projection);
     git(repo, ["config", "core.hooksPath", HOOKS]);
     const refused = spawnSync("git", ["update-ref", "refs/heads/main", requester, base], {

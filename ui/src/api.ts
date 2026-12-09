@@ -1174,14 +1174,38 @@ function parseProtectedBranches(payload: unknown): string[] {
   return branches as string[];
 }
 
-/** The branches of a project that only signed merges may move. */
-export async function getProtectedBranches(projectRef: string): Promise<string[]> {
-  return parseProtectedBranches(await parseMaybeJson(await apiGet(protectedBranchesPath(projectRef))));
+/**
+ * The branches a project lists as protected, and, for `repository`, those listed but not in effect there: the branch
+ * has commits in it and is not protected in it.
+ */
+/**
+ * A project's listed branches; those listed and not protected in `repository`; and those none of the project's
+ * checkouts holds.
+ */
+export async function getProtectedBranches(projectRef: string, repository: string): Promise<{ branches: string[]; notInEffect: string[]; unheld: string[] }> {
+  const payload = await parseMaybeJson(await apiGet(`${protectedBranchesPath(projectRef)}?repository=${encodeURIComponent(repository)}`));
+  const { not_in_effect: notInEffect, unheld } = (payload ?? {}) as { not_in_effect?: unknown; unheld?: unknown };
+  if (!Array.isArray(notInEffect) || !Array.isArray(unheld)) throw new Error('Invalid protected branches response.');
+  return { branches: parseProtectedBranches(payload), notInEffect: notInEffect as string[], unheld: unheld as string[] };
 }
 
-/** Replace a project's protected branches; the daemon holds the request open until the operator signs it. */
-export async function setProtectedBranches(projectRef: string, branches: readonly string[]): Promise<string[]> {
-  return parseProtectedBranches(await parseMaybeJson(await apiPut(protectedBranchesPath(projectRef), { branches })));
+/** How a repository's branch is protected there; a branch absent from the result is not. */
+export type BranchProtection = 'protected' | 'not_confirmed';
+
+/** The protection of each of a repository's branches whose name some rule uses (issue 60e5e03). */
+export async function getRepoProtection(repoId: string): Promise<Record<string, BranchProtection>> {
+  const payload = await parseMaybeJson(await apiGet(`/api/repos/${encodeURIComponent(repoId)}/protection`));
+  const branches = (payload as { branches?: unknown } | null)?.branches;
+  if (!branches || typeof branches !== 'object') throw new Error('Invalid repository protection response.');
+  return Object.fromEntries(Object.entries(branches).filter(([, kind]) => kind === 'protected' || kind === 'not_confirmed')) as Record<string, BranchProtection>;
+}
+
+/**
+ * Replace a project's protected branches; the daemon holds the request open until the operator signs it. Each branch
+ * of the set that is not protected in `repository` is protected there.
+ */
+export async function setProtectedBranches(projectRef: string, branches: readonly string[], repository: string): Promise<string[]> {
+  return parseProtectedBranches(await parseMaybeJson(await apiPut(protectedBranchesPath(projectRef), { branches, repository })));
 }
 
 export async function getOperatorSigningKeyStatus(): Promise<OperatorSigningKeyStatus> {
