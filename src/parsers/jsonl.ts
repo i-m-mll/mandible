@@ -44,7 +44,6 @@ export async function readJsonlFileRecords<T>(filePath: string, options: ParseOp
       throw new Error("conversation source extent exceeds safe integer range");
     }
 
-    const filesystemDevice = before.dev.toString(10);
     const filesystemInode = before.ino.toString(10);
     const sourceHash = crypto.createHash("sha256");
     const completeHash = crypto.createHash("sha256");
@@ -131,7 +130,6 @@ export async function readJsonlFileRecords<T>(filePath: string, options: ParseOp
         tailHash: completeByteLength > 0
           ? crypto.createHash("sha256").update(completeTail).digest("hex")
           : "",
-        filesystemDevice,
         filesystemInode,
       },
     };

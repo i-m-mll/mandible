@@ -21,7 +21,7 @@ import { registerConversationRoutes } from "../src/routes/conversations.js";
 import { Router } from "../src/server.js";
 import { ConversationSourceReader } from "../src/conversations/source-reader.js";
 import { ConversationSourceChangedError } from "../src/conversations/source-store.js";
-import { sourceFilesystemIdentity } from "../src/conversations/source-observer.js";
+import { sourceFilesystemIdentity } from "../src/conversations/logical-source.js";
 import { FileRpcTransport } from "../src/file-rpc-transport.js";
 import { resolveInstanceInfo } from "../src/instance-policy.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
@@ -333,11 +333,10 @@ describe("exact conversation freshness", () => {
     expect(ingests).toBe(1);
     const identity = sourceFilesystemIdentity(replaced);
     expect(db.prepare(`
-      SELECT filesystem_device, filesystem_inode, filesystem_ctime_ns
+      SELECT filesystem_inode, filesystem_ctime_ns
         FROM conversation_source_versions
        WHERE id = (SELECT current_version_id FROM conversation_sources WHERE conversation_id = ?)
     `).get(seeded.id)).toEqual({
-      filesystem_device: identity.device,
       filesystem_inode: identity.inode,
       filesystem_ctime_ns: identity.ctimeNs,
     });

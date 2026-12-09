@@ -1,31 +1,13 @@
-import { openLogicalSource, LogicalSourceChangedError, isCodexLogicalSource, type LogicalSourceHandle } from "./logical-source.js";
+import {
+  openLogicalSource, LogicalSourceChangedError, isCodexLogicalSource, sourceFilesystemIdentity, sameSourceFilesystemIdentity,
+  type LogicalSourceHandle, type SourceFilesystemIdentity,
+} from "./logical-source.js";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import path from "node:path";
 import type { ConversationSourceAlias } from "./source-types.js";
 
 const TAIL_HASH_BYTES = 4096;
-
-export interface SourceFilesystemIdentity {
-  device: string;
-  inode: string;
-  ctimeNs: string;
-}
-
-export function sourceFilesystemIdentity(stat: fs.BigIntStats): SourceFilesystemIdentity {
-  return {
-    device: stat.dev.toString(10),
-    inode: stat.ino.toString(10),
-    ctimeNs: stat.ctimeNs.toString(10),
-  };
-}
-
-export function sameSourceFilesystemIdentity(
-  left: SourceFilesystemIdentity,
-  right: SourceFilesystemIdentity,
-): boolean {
-  return left.device === right.device && left.inode === right.inode && left.ctimeNs === right.ctimeNs;
-}
 
 export function numericSourceExtent(stat: fs.BigIntStats): { byteLength: number; fileMtimeMs: number } {
   const byteLength = Number(stat.size);
@@ -158,7 +140,7 @@ export class VerifiedSourceLease {
     const decoded = this.handle.logicalHash === this.expected.contentSha256 && length === this.expected.byteLength;
     if (!exact && !decoded) {
       const authority = this.observed ? sourceFilesystemIdentity(this.observed) : this.expected.filesystemIdentity;
-      const sameFile = identity.device === authority.device && identity.inode === authority.inode;
+      const sameFile = identity.inode === authority.inode;
       if (!sameFile && length !== this.expected.byteLength) {
         throw new SourceObservationError("replacement source does not match indexed extent", "changed");
       }
@@ -406,7 +388,7 @@ export async function observeStableSourceAliasRanges(
     maxTotalBytes?: number;
     instrumentation?: SourceReadInstrumentation;
     /** Stream and verify an indexed prefix while capturing requested ranges from those same bytes. */
-    prefix?: { byteLength: number; contentSha256: string; filesystemIdentity: Pick<SourceFilesystemIdentity, "device" | "inode"> };
+    prefix?: { byteLength: number; contentSha256: string; filesystemIdentity: Pick<SourceFilesystemIdentity, "inode"> };
   } = {},
 ): Promise<StableSourceRangeObservation> {
   if (alias.availability !== "available" && !isCodexLogicalSource(alias.path)) {
@@ -441,7 +423,6 @@ export async function observeStableSourceAliasRanges(
       const buffers = ranges.map((range) => Buffer.alloc(range.length));
       if (prefix) {
         if (beforeExtent.byteLength < prefix.byteLength
-            || beforeIdentity.device !== prefix.filesystemIdentity.device
             || beforeIdentity.inode !== prefix.filesystemIdentity.inode) {
           throw new SourceObservationError("conversation source no longer contains the indexed prefix", "changed");
         }
@@ -486,7 +467,6 @@ export async function observeStableSourceAliasRanges(
         const afterExtent = numericSourceExtent(after);
         const afterIdentity = sourceFilesystemIdentity(after);
         if (afterExtent.byteLength < prefix.byteLength
-            || beforeIdentity.device !== afterIdentity.device
             || beforeIdentity.inode !== afterIdentity.inode) {
           throw new SourceObservationError("conversation source changed while its indexed prefix was verified", "changed");
         }

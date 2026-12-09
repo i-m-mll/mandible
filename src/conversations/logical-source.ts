@@ -131,8 +131,28 @@ async function decodeSlot<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+/** A file's identity at its canonical path; `st_dev` is excluded because macOS reassigns it per mount. */
+export interface SourceFilesystemIdentity {
+  inode: string;
+  ctimeNs: string;
+}
+
+export function sourceFilesystemIdentity(stat: fs.BigIntStats): SourceFilesystemIdentity {
+  return {
+    inode: stat.ino.toString(10),
+    ctimeNs: stat.ctimeNs.toString(10),
+  };
+}
+
+export function sameSourceFilesystemIdentity(
+  left: SourceFilesystemIdentity,
+  right: SourceFilesystemIdentity,
+): boolean {
+  return left.inode === right.inode && left.ctimeNs === right.ctimeNs;
+}
+
 function token(stat: fs.BigIntStats): string {
-  return [stat.dev, stat.ino, stat.size, stat.ctimeNs, stat.mtimeNs].join(":");
+  return [stat.ino, stat.size, stat.ctimeNs, stat.mtimeNs].join(":");
 }
 
 function inside(root: string, candidate: string): boolean {
@@ -385,13 +405,11 @@ async function openOwnBytes(filename: string, options: LogicalSourceOptions): Pr
   }
 }
 
-export async function logicalSourceStat(filename: string): Promise<fs.Stats & { physicalGeneration: { device: string; inode: string; ctimeNs: string } }> {
+export async function logicalSourceStat(filename: string): Promise<fs.Stats & { physicalGeneration: SourceFilesystemIdentity }> {
   const handle = await openLogicalSource(filename);
   try {
     const exact = await handle.stat({ bigint: true });
-    return Object.assign(await handle.stat(), { physicalGeneration: {
-      device: String(exact.dev), inode: String(exact.ino), ctimeNs: String(exact.ctimeNs),
-    } });
+    return Object.assign(await handle.stat(), { physicalGeneration: sourceFilesystemIdentity(exact) });
   }
   finally { await handle.close(); }
 }
@@ -404,13 +422,13 @@ export async function logicalSourceExists(filename: string): Promise<boolean> {
 /** Physical metadata and unsealed prefixes are for discovery only, never content proof. */
 export async function inspectSourceRepresentation(filename: string): Promise<{
   path: string; physicalPath: string; size: number; mtimeMs: number;
-  physicalGeneration: { device: string; inode: string; ctimeNs: string };
+  physicalGeneration: SourceFilesystemIdentity;
 }> {
   const { handle, physicalPath } = await openProvider(filename);
   try {
     const stat = await handle.stat({ bigint: true });
     return { path: canonicalSourcePath(filename), physicalPath, size: Number(stat.size), mtimeMs: Number(stat.mtimeNs) / 1_000_000,
-      physicalGeneration: { device: String(stat.dev), inode: String(stat.ino), ctimeNs: String(stat.ctimeNs) } };
+      physicalGeneration: sourceFilesystemIdentity(stat) };
   } finally { await handle.close(); }
 }
 
