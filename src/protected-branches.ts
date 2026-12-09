@@ -43,8 +43,19 @@ export function isProtectableBranchName(name: string): boolean {
   return name.split("/").every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock"));
 }
 
-/** The project's protected branches are no longer the set a signed change was made against. */
+/** The project's rules are no longer those a signed change was made against. */
 export class ProtectionChanged extends Error {}
+
+/**
+ * The project's rules as a signed change sees them when its sheet opens: each
+ * row's branch, anchor and repository, or null when the project does not
+ * exist. Equal values mean nothing a change could act on has moved.
+ */
+export function protectionState(db: Reader, projectId: string): string | null {
+  if (!db.prepare("SELECT 1 FROM ledger_projects WHERE id = ?").all(projectId).length) return null;
+  return JSON.stringify(db.prepare(`SELECT branch, anchor_sha, repository FROM project_protected_branches WHERE project_id = ?
+    ORDER BY branch, ifnull(repository, ''), ifnull(anchor_sha, '')`).all(projectId));
+}
 
 /**
  * Replace the project's protected set. The caller authorizes the change, and
@@ -53,19 +64,22 @@ export class ProtectionChanged extends Error {}
  * they were read from; `repository` is that repository's identity
  * (`repositoryIdentity`), which each added row carries. Protecting a listed
  * branch keeps its other rows and drops those without an anchor that carry
- * this repository or none, which the new row makes redundant. `from` is the
- * set the signature saw; when the project's names differ from it now, the
- * change is refused in the same transaction (issue 60e5e03).
+ * this repository or none, which the new row makes redundant. `seen` is the
+ * project's `protectionState` when the sheet opened; when the project or its
+ * rows differ from it now, the change is refused in the same transaction
+ * (issue 60e5e03).
  */
-export function replaceProtectedBranches(db: Db, projectId: string, from: readonly string[], branches: readonly string[],
+export function replaceProtectedBranches(db: Db, projectId: string, seen: string | null, branches: readonly string[],
   added: Readonly<Record<string, BranchAnchor>>, repository: string | null, now = Date.now()): string[] {
   const next = [...new Set(branches)].sort();
   db.transaction(() => {
-    const current = protectedBranchNames(db, projectId);
-    const seen = [...new Set(from)].sort();
-    if (seen.length !== current.size || seen.some((branch) => !current.has(branch))) {
-      throw new ProtectionChanged(`The project's protected branches changed to ${[...current].join(", ") || "none"} while this change was signed; review it again.`);
+    const state = protectionState(db, projectId);
+    if (seen === null || state !== seen) {
+      throw new ProtectionChanged(state === null
+        ? "The project was removed or merged while this change was signed; review it again."
+        : "The project's protection rules changed while this change was signed; review it again.");
     }
+    const current = protectedBranchNames(db, projectId);
     const remove = db.prepare("DELETE FROM project_protected_branches WHERE project_id = ? AND branch = ?");
     for (const branch of current) if (!next.includes(branch)) remove.run(projectId, branch);
     const dropUnanchored = db.prepare(`DELETE FROM project_protected_branches

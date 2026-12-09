@@ -32,22 +32,31 @@ function realpathOrNull(file: string): string | null {
 /**
  * The row a registered checkout gives a rule for `branch`, or null.
  *
- * - Git names the checkout and the root is its toplevel: the repository's
- *   common directory, and the branch's first-parent root there or no anchor.
- * - Git names a repository whose toplevel is elsewhere (a stale root inside
- *   another repository): no row, since that repository was never listed.
+ * - Git names it and the root is its toplevel, or the root is a bare
+ *   repository's Git directory: the repository's common directory, and the
+ *   branch's first-parent root there or no anchor.
+ * - Git names a repository whose toplevel is elsewhere (a root registered
+ *   below its toplevel, or a stale root inside another repository): that
+ *   repository with no anchor, so the branch there stays gated and no
+ *   unsigned anchor reaches the hook.
  * - Git cannot name it but the root holds a `.git` directory (a
  *   `safe.directory` refusal, a timeout): that directory, with no anchor.
- * - The root does not exist: no row, since it cannot be told from a removed
- *   worktree.
+ * - Git cannot name it and `.git` is not a directory (a linked worktree or a
+ *   submodule), or the root does not exist: no row, since its repository
+ *   cannot be known without Git.
  */
 function checkoutRow(root: string, branch: string): { repository: string; anchor: string | null } | null {
   if (!existsSync(root)) return null;
-  const named = runGit(root, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"]);
+  const named = runGit(root, ["rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir", "--is-bare-repository"]);
   if (named.kind === "exit" && named.code === 0) {
-    const [toplevel, common] = named.stdout.split("\n");
+    const [common, gitDir, bare] = named.stdout.split("\n");
     const repository = common ? realpathOrNull(common) : null;
-    if (!toplevel || repository === null || realpathOrNull(toplevel) !== realpathOrNull(root)) return null;
+    if (repository === null) return null;
+    const here = realpathOrNull(root);
+    const own = bare === "true"
+      ? realpathOrNull(gitDir ?? "") === here
+      : ((toplevel) => toplevel.kind === "exit" && toplevel.code === 0 && realpathOrNull(toplevel.stdout.trim()) === here)(runGit(root, ["rev-parse", "--show-toplevel"]));
+    if (!own) return { repository, anchor: null };
     const read = readBranchAnchors(root, [branch]);
     return { repository, anchor: read.ok ? read.value[branch]!.anchor : null };
   }
