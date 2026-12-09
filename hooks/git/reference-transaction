@@ -6,8 +6,9 @@
 # nothing and this script never calls the Mandible daemon. It reads two files
 # the daemon keeps current under ${MANDIBLE_HOME:-~/.mandible}/git-guard/:
 #   protected-refs   a header line, a "names<TAB>ref<TAB>ref..." line listing every
-#                    protected ref name, then "<anchor sha><TAB>refs/heads/<name>"
-#                    per protection rule, then
+#                    protected ref name, a "folded<TAB><pattern> <ref><TAB>..." line
+#                    giving each name a case-insensitive pattern, then
+#                    "<anchor sha><TAB>refs/heads/<name>" per protection rule, then
 #                    "default<TAB><git common dir><TAB>refs/heads/<name>" per
 #                    repository with a default branch
 #   allowed_signers  the operator's signing keys (ssh-keygen allowed-signers format)
@@ -19,6 +20,8 @@
 # is the parents its commits record. A walk that meets a missing commit, or a
 # repository that cannot be read, refuses the update. When the repository
 # holds no anchor at all the branch is not protected here, shallow or not.
+# With core.ignorecase, a ref whose name differs from a protected one only by
+# case is checked as the protected ref.
 #
 # In the `prepared` state, an update of a protected branch is allowed when:
 #   1. it leaves the branch where it is (new value equals the current value);
@@ -52,6 +55,7 @@ h='[0-9a-f]'
 h8=$h$h$h$h$h$h$h$h
 h40=$h8$h8$h8$h8$h8
 h64=$h40$h8$h8$h8
+heads_prefix='[rR][eE][fF][sS]/[hH][eE][aA][dD][sS]/'
 
 # Reads the projection's header, names line and rules. Fails when the file is
 # missing; sets projection_error when it is not one this guard reads.
@@ -59,7 +63,7 @@ read_projection() {
   header= names_line= rules=$nl projection_error=
   { read -r header && read -r names_line; } <"$refs_file" 2>/dev/null || return 1
   case $header in
-    *" projection v3."*) ;;
+    *" projection v4."*) ;;
     *) projection_error="protected-branch projection $refs_file predates anchored protection (restart Mandible to rewrite it)" ;;
   esac
   case $names_line in
@@ -183,7 +187,7 @@ while [ "$count" -lt 32 ] && IFS= read -r line; do
 done
 [ "$count" -lt 32 ] || input=$input$(cat)$nl
 case $input in
-  *" refs/heads/"*) ;;
+  *" "$heads_prefix*) ;;
   *) exit 0 ;;
 esac
 set -f
@@ -191,7 +195,7 @@ heads=
 IFS=$nl
 for line in $input; do
   case $line in
-    *" refs/heads/"*) heads=$heads$line$nl ;;
+    *" "$heads_prefix*) heads=$heads$line$nl ;;
   esac
 done
 unset IFS
@@ -201,9 +205,10 @@ ssh_keygen=/usr/bin/ssh-keygen
 [ -f "$refs_file" ] || exit 0
 
 # Stage 1: keep only updates whose ref name some rule uses. Line 2 of the
-# projection lists every protected ref name, so this costs two builtin reads.
-names_line=
-{ read -r _ && read -r names_line; } <"$refs_file"
+# projection lists every protected ref name and line 3 a case-insensitive
+# pattern for each, so this costs three builtin reads.
+names_line= folded_line=
+{ read -r _ && read -r names_line && read -r folded_line; } <"$refs_file"
 case $names_line in
   "names$tab"*) ;;
   names) exit 0 ;;
@@ -212,14 +217,27 @@ case $names_line in
     exit 0
     ;;
 esac
-candidates=
+candidates= folded=
 IFS=$nl
 for line in $heads; do
+  name=${line##* }
   case "$names_line$tab" in
-    *"$tab${line##* }$tab"*) candidates=$candidates$line$nl ;;
+    *"$tab$name$tab"*) candidates=$candidates$line$nl; continue ;;
   esac
+  IFS=$tab
+  for entry in ${folded_line#folded}; do
+    case $name in
+      ${entry%% *}) folded=$folded${line%" $name"}" ${entry#* }"$nl ;;
+    esac
+  done
+  IFS=$nl
 done
 unset IFS
+# A name that differs from a protected one only by case is that ref on a
+# case-insensitive filesystem.
+if [ -n "$folded" ] && [ "$(git config --bool core.ignorecase 2>/dev/null </dev/null)" = true ]; then
+  candidates=$candidates$folded
+fi
 [ -n "$candidates" ] || exit 0
 
 hints=

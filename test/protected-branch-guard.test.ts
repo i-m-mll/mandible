@@ -252,7 +252,7 @@ describe("protected-branch guard hook", () => {
     expect(target(work, "feature")).toBe(1);
     expect(target(tempDir, "release")).toBe(2);
     const refsFile = path.join(guardDir, PROTECTED_REFS_FILE);
-    fs.writeFileSync(refsFile, fs.readFileSync(refsFile, "utf8").replace("projection v3.", "projection v2."));
+    fs.writeFileSync(refsFile, fs.readFileSync(refsFile, "utf8").replace("projection v4.", "projection v3."));
     expect(target(work, "release")).toBe(2);
     startProtectedBranchGuardProjection({ db, logger: () => undefined, dir: guardDir }).stop();
     expect(target(work, "release")).toBe(0);
@@ -405,6 +405,15 @@ describe("protected-branch guard against history files and look-alike names", ()
     expect(hooked(other, ["commit", "-q", "--allow-empty", "-m", "unsigned"]).status).toBe(0);
     expect(check(other, "main")).toBe(1);
   });
+
+  // The temporary directory's volume decides whether Git sets core.ignorecase.
+  it.skipIf(!fs.existsSync(os.tmpdir().toUpperCase()))(
+    "checks a name that differs from main only by case as main on a case-insensitive filesystem", () => {
+      const unsigned = unsignedChild(work, "main");
+      expect(refused(work, ["update-ref", "refs/heads/MAIN", unsigned])).toBe(128);
+      expect(refused(work, ["update-ref", "refs/HEADS/Main", unsigned])).toBe(128);
+      expect(refused(worktree, ["branch", "-f", "MAIN", unsigned])).toBe(128);
+    });
 
   it("reads main only from refs/heads/main, never from a tag of that name", () => {
     const copy = clone("tag-named-main");
