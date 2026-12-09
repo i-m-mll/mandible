@@ -26,14 +26,18 @@ function ledger() {
   return { home, db };
 }
 
-function backup({ home, db }: { home: string; db: string }, label: string) {
-  return spawnSync(process.execPath, ["src/cli/db-read.ts", "backup", label, "--json"], {
+function dbCommand({ home, db }: { home: string; db: string }, ...args: string[]) {
+  return spawnSync(process.execPath, ["src/cli/db-read.ts", ...args], {
     encoding: "utf8", timeout: 30_000, env: { ...process.env, HOME: home, MANDIBLE_HOME: home, MANDIBLE_DB: db },
   });
 }
 
+function backup(setup: { home: string; db: string }, label: string) {
+  return dbCommand(setup, "backup", label, "--json");
+}
+
 describe("mandible db backup", () => {
-  it("copies the WAL into a backup that the storage pass keeps for a week and then removes", async () => {
+  it("copies the WAL into a compressed backup that unpacks to a database, and that the storage pass keeps for a week and then removes", async () => {
     const setup = ledger();
     expect(fs.statSync(`${setup.db}-wal`).size).toBeGreaterThan(0);
     const run = backup(setup, "label-dedup");
@@ -41,7 +45,11 @@ describe("mandible db backup", () => {
     const result = JSON.parse(run.stdout) as { file: string; taken_at: string; removed_after: string };
     expect(path.dirname(result.file)).toBe(path.join(setup.home, "backups"));
 
-    const copy = new SqliteDatabase(result.file, { readonly: true });
+    const unpacked = path.join(setup.home, "unpacked.db");
+    const unpack = dbCommand(setup, "unpack", result.file, unpacked);
+    expect(unpack.status, unpack.stderr).toBe(0);
+    expect(dbCommand(setup, "unpack", result.file, unpacked).status).not.toBe(0);
+    const copy = new SqliteDatabase(unpacked, { readonly: true });
     open.push(copy);
     expect(copy.prepare("select body from note order by rowid").all()).toEqual([{ body: "checkpointed" }, { body: "in-wal" }]);
     copy.close();

@@ -9,7 +9,7 @@ import {
   runReadOnlyQuery,
   type ReadOnlyLedger,
 } from "../db-read.js";
-import { takeLedgerBackup } from "../ledger-backups.js";
+import { takeLedgerBackup, unpackLedgerBackup } from "../ledger-backups.js";
 
 function usage(): void { process.stderr.write(commandHelp(["db"])); }
 
@@ -33,7 +33,7 @@ function cell(value: unknown): string {
   return String(value).replace(/[\t\n\r]/g, " ");
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);
   if (!command || command === "help" || command === "--help" || command === "-h") {
     usage();
@@ -42,6 +42,12 @@ function main(): void {
   }
 
   const args = parseArgs(rest, command);
+  if (command === "unpack") {
+    const [backup, destination] = args.positional as [string, string];
+    await unpackLedgerBackup(backup, destination);
+    process.stdout.write(`${destination}\n`);
+    return;
+  }
   let ledger: ReadOnlyLedger | null = null;
   try {
     ledger = openReadOnlyLedger();
@@ -118,7 +124,7 @@ function main(): void {
 }
 
 try {
-  main();
+  await main();
 } catch (error) {
   process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;

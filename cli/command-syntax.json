@@ -1965,6 +1965,16 @@
         ]
       }
     },
+    "db.unpack": {
+      "route": ["db", "unpack"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "argument","name": "backup","value": {"type": "string"}},
+          {"kind": "argument","name": "destination","value": {"type": "string"}}
+        ]
+      }
+    },
     "db.info": {
       "route": ["db", "info"],
       "grammar": {
