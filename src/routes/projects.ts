@@ -30,6 +30,14 @@ const ProtectedBranchesSchema = z.object({
   repository: z.string().refine((value) => path.isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value)).optional(),
 }).strict();
 
+/** Issue 60e5e03 — the listed branches that no registered checkout of the project holds a commit at. */
+function unheldBranches(db: Db, projectId: string, branches: readonly string[]): string[] {
+  const roots = (db.prepare("SELECT root FROM ledger_project_checkouts WHERE project_id = ?").all(projectId) as Array<{ root: string }>).map((row) => row.root);
+  const held = new Set(roots.flatMap((root) => [...(readBranchValues(root, branches) ?? new Map()).entries()]
+    .flatMap(([branch, value]) => value.type === "commit" ? [branch] : [])));
+  return branches.filter((branch) => !held.has(branch));
+}
+
 /** Issue 60e5e03 — the listed branches that have commits in `repository` and are not protected there. */
 function notInEffect(db: Db, repository: string, branches: readonly string[]): string[] {
   const held = readBranchValues(repository, branches);
@@ -224,14 +232,18 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
     }
   }, { operation: { id: "post:/api/projects/:ref/checkouts", effects: ["ledger:write"], requestSchema: null, reportingCategory: "projects" }, fileRpc: "allow" });
 
-  // Issue 60e5e03 — the project's listed branches, and, for a named repository, those listed but not in effect there.
+  // Issue 60e5e03 — the project's listed branches, those none of its checkouts holds, and, for a named repository,
+  // those listed but not in effect there.
   router.get("/api/projects/:ref/protected-branches", (req, res) => {
     try {
       const project = resolveProject(req.params.ref);
       const db = getDb();
       const branches = [...protectedBranchNames(db, project.id)];
       const repository = typeof req.query?.repository === "string" && path.isAbsolute(req.query.repository) ? req.query.repository : null;
-      sendJson(res, 200, { branches, ...repository ? { not_in_effect: notInEffect(db, repository, branches) } : {} });
+      sendJson(res, 200, {
+        branches, unheld: unheldBranches(db, project.id, branches),
+        ...repository ? { not_in_effect: notInEffect(db, repository, branches) } : {},
+      });
     } catch (error) {
       handleError(res, error);
     }

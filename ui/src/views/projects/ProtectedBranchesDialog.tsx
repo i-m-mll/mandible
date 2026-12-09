@@ -7,9 +7,13 @@ import { DetailPaneIconAction } from '../../components/shared/DetailPaneIconActi
 import { DetailPaneModal } from '../../components/shared/DetailPaneModal';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import { ReferenceRow } from '../../components/shared/GroupedReferenceList';
+import { NotInEffectNotice } from './NotInEffectNotice';
 import { repoTitle, type Repo, type RepoBranch } from './projects-model';
 
-type Saved = { kind: 'loading' } | { kind: 'loaded'; branches: readonly string[]; notInEffect: readonly string[] } | { kind: 'failed'; error: string };
+type Saved =
+  | { kind: 'loading' }
+  | { kind: 'loaded'; branches: readonly string[]; notInEffect: readonly string[]; unheld: readonly string[] }
+  | { kind: 'failed'; error: string };
 
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 const sameSet = (left: ReadonlySet<string>, right: readonly string[]) => left.size === right.length && right.every((name) => left.has(name));
@@ -18,10 +22,12 @@ const sameSet = (left: ReadonlySet<string>, right: readonly string[]) => left.si
  * Chooses which of a project's branches only signed merges may move. Saving is an operator-signed change: the request
  * stays open until Touch ID settles it, and a refusal leaves the dialog open with the daemon's reason.
  */
-export function ProtectedBranchesDialog({ repo, branches, onClose }: {
+export function ProtectedBranchesDialog({ repo, branches, onClose, onSaved }: {
   repo: Repo;
   branches: readonly RepoBranch[];
   onClose(): void;
+  /** The project's protection changed. */
+  onSaved(): void;
 }): JSX.Element {
   const titleId = useId();
   const listId = useId();
@@ -35,9 +41,9 @@ export function ProtectedBranchesDialog({ repo, branches, onClose }: {
   useEffect(() => {
     let live = true;
     getProtectedBranches(repo.id, repo.root).then(
-      ({ branches: names, notInEffect }) => {
+      ({ branches: names, notInEffect, unheld }) => {
         if (!live) return;
-        setSaved({ kind: 'loaded', branches: names, notInEffect });
+        setSaved({ kind: 'loaded', branches: names, notInEffect, unheld });
         setChecked(new Set(names));
       },
       (cause) => { if (live) setSaved({ kind: 'failed', error: message(cause) }); },
@@ -47,6 +53,7 @@ export function ProtectedBranchesDialog({ repo, branches, onClose }: {
 
   const savedNames = saved.kind === 'loaded' ? saved.branches : [];
   const notInEffect = (branch: string) => saved.kind === 'loaded' && saved.notInEffect.includes(branch);
+  const unheld = (branch: string) => saved.kind === 'loaded' && saved.unheld.includes(branch);
   const rows = [...new Set([...savedNames, ...added, ...repo.default_branch ? [repo.default_branch] : []])].sort();
   const suggestions = branches.map((branch) => branch.branch).filter((name) => !rows.includes(name)).sort();
   const name = entry.trim();
@@ -69,6 +76,7 @@ export function ProtectedBranchesDialog({ repo, branches, onClose }: {
     setError(null);
     try {
       await setProtectedBranches(repo.id, [...branches].sort(), repo.root);
+      onSaved();
       onClose();
     } catch (cause) {
       setError(message(cause));
@@ -106,19 +114,8 @@ export function ProtectedBranchesDialog({ repo, branches, onClose }: {
                     </label>
                   )}
                   detail={notInEffect(branch) ? (
-                    <DetailPaneNotice
-                      severity="warning"
-                      density="compact"
-                      placement="inline"
-                      actions={(
-                        <DetailPaneIconAction label={`Protect ${branch}`} tip="Protect branch" disabled={!editable} onClick={() => void save(savedNames)}>
-                          <Icon name="identitySeal" />
-                        </DetailPaneIconAction>
-                      )}
-                    >
-                      Not in effect
-                    </DetailPaneNotice>
-                  ) : undefined}
+                    <NotInEffectNotice branch={branch} disabled={!editable} onProtect={() => void save(savedNames)} />
+                  ) : unheld(branch) ? <NotInEffectNotice branch={branch} /> : undefined}
                 />
               ))}
             </div>
