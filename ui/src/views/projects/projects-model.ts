@@ -1,7 +1,7 @@
 import type { BranchData, RepoInfo } from '../../../../src/repo-scanner';
 
-/** A registered repository, as `/api/repos` lists it. */
-export type Repo = RepoInfo;
+/** A registered repository, as `/api/repos` lists it; `lists_protected_branches` when its project lists any. */
+export type Repo = RepoInfo & { lists_protected_branches?: boolean };
 
 /** One local branch of a repository, as `/api/repos/:id/branches` lists it. */
 export type RepoBranch = BranchData;

@@ -21,7 +21,7 @@ import type { ResponseLike, RouteRegistrar } from "../server.js";
 import { bodyRecord, sendJson } from "./http.js";
 import { ClientAuthzError, requireOperator } from "../client-auth/authz.js";
 import { isProtectableBranchName, ProtectionChanged, protectedBranchNames, protectionState, replaceProtectedBranches } from "../protected-branches.js";
-import { branchCoverage, describeAnchorRefusal, readBranchAnchors, readBranchValues, repositoryIdentity, type BranchAnchor } from "../protection-anchors.js";
+import { branchCoverageAsync, describeAnchorRefusal, readBranchAnchorsAsync, readBranchValuesAsync, repositoryIdentityAsync, type BranchAnchor } from "../protection-anchors.js";
 import * as z from "zod";
 import { backfillHistoricalProjectRoot, HistoricalRootRequestSchema } from '../ledger/historical-roots.js';
 
@@ -49,17 +49,20 @@ function refusedPath(res: ResponseLike, value: string): boolean {
 }
 
 /** Issue 60e5e03 — the listed branches that no registered checkout of the project holds a commit at. */
-function unheldBranches(db: Db, projectId: string, branches: readonly string[]): string[] {
+async function unheldBranches(db: Db, projectId: string, branches: readonly string[]): Promise<string[]> {
   const roots = (db.prepare("SELECT root FROM ledger_project_checkouts WHERE project_id = ?").all(projectId) as Array<{ root: string }>).map((row) => row.root);
-  const held = new Set(roots.flatMap((root) => [...(readBranchValues(root, branches) ?? new Map()).entries()]
+  const values = await Promise.all(roots.map((root) => readBranchValuesAsync(root, branches)));
+  const held = new Set(values.flatMap((read) => [...(read ?? new Map()).entries()]
     .flatMap(([branch, value]) => value.type === "commit" ? [branch] : [])));
   return branches.filter((branch) => !held.has(branch));
 }
 
 /** Issue 60e5e03 — the listed branches that have commits in `repository` and are not protected there. */
-function notInEffect(db: Db, repository: string, branches: readonly string[]): string[] {
-  const held = readBranchValues(repository, branches);
-  return branches.filter((branch) => held?.get(branch)?.type === "commit" && branchCoverage(db, repository, branch).kind !== "protected");
+async function notInEffect(db: Db, repository: string, branches: readonly string[]): Promise<string[]> {
+  const held = await readBranchValuesAsync(repository, branches);
+  const candidates = branches.filter((branch) => held?.get(branch)?.type === "commit");
+  const coverage = await Promise.all(candidates.map((branch) => branchCoverageAsync(db, repository, branch)));
+  return candidates.filter((_, index) => coverage[index]!.kind !== "protected");
 }
 
 function optionalString(body: Record<string, unknown>, key: string): string | undefined {
@@ -256,16 +259,14 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
 
   // Issue 60e5e03 — the project's listed branches, those none of its checkouts holds, and, for a named repository,
   // those listed but not in effect there.
-  router.get("/api/projects/:ref/protected-branches", (req, res) => {
+  router.get("/api/projects/:ref/protected-branches", async (req, res) => {
     try {
       const project = resolveProject(req.params.ref);
       const db = getDb();
       const branches = [...protectedBranchNames(db, project.id)];
       const repository = typeof req.query?.repository === "string" && path.isAbsolute(req.query.repository) ? req.query.repository : null;
-      sendJson(res, 200, {
-        branches, unheld: unheldBranches(db, project.id, branches),
-        ...repository ? { not_in_effect: notInEffect(db, repository, branches) } : {},
-      });
+      const [unheld, notInEffectThere] = await Promise.all([unheldBranches(db, project.id, branches), repository ? notInEffect(db, repository, branches) : null]);
+      sendJson(res, 200, { branches, unheld, ...notInEffectThere ? { not_in_effect: notInEffectThere } : {} });
     } catch (error) {
       handleError(res, error);
     }
@@ -303,7 +304,7 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
         return;
       }
       // A protect also protects, in the named repository, each listed branch not protected there (issue 60e5e03).
-      const added = removed.length ? [] : [...listed, ...repository ? notInEffect(db, repository, to.filter((branch) => from.includes(branch))) : []].sort();
+      const added = removed.length ? [] : [...listed, ...repository ? await notInEffect(db, repository, to.filter((branch) => from.includes(branch))) : []].sort();
       if (!added.length && !removed.length) {
         sendJson(res, 200, { branches: to, changed: false });
         return;
@@ -313,7 +314,7 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
       // The repository is signed, shown and stored as its identity, the value every later read compares with.
       let identity: string | null = null;
       if (added.length) {
-        identity = repositoryIdentity(repository!);
+        identity = await repositoryIdentityAsync(repository!);
         if (identity === null) {
           const refusal = { code: "not_a_repository" as const, repository: repository! };
           sendJson(res, 422, { ...refusal, error: describeAnchorRefusal(refusal) });
@@ -321,7 +322,7 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
         }
         // The resolved path is what the sheet shows, whatever spelling led to it.
         if (refusedPath(res, identity)) return;
-        const read = readBranchAnchors(identity, added);
+        const read = await readBranchAnchorsAsync(identity, added);
         if (!read.ok) {
           sendJson(res, 422, { ...read.error, error: describeAnchorRefusal(read.error) });
           return;

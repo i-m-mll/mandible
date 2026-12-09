@@ -387,3 +387,31 @@ it('shows Not in effect with Protect Branch on the row of a listed branch not pr
   await waitFor(() => expect(within(row('develop')).queryByRole('button', { name: 'Protect develop' })).toBeNull());
   expect(within(row('develop')).getByLabelText('Protected')).toBeTruthy();
 });
+
+// Issue 60e5e03 — the view asks for protection only in repositories whose project lists a protected branch.
+it('reads no protection for a repository whose project lists no protected branch', async () => {
+  const catalog = operationCatalogFixture(mainInstance) as { routes: Array<{ method: string; path: string; effects: string[] | null }> };
+  const route = { method: 'GET', path: '/api/repos/:id/protection', effects: ['ledger:read'] };
+  if (!catalog.routes.some((entry) => entry.method === route.method && entry.path === route.path)) {
+    expect(bindOperationCatalog(mainInstance, { ...catalog, routes: [...catalog.routes, route] })).toBe(true);
+  }
+  const repos = ['r1', 'r2', 'r3', 'r4'].map((id, index) => repoFixture(id, `Repo ${id}`, { lists_protected_branches: index < 1 }));
+  const asked: string[] = [];
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const read = /^\/api\/repos\/(\w+)\/protection$/.exec(url);
+    if (read) {
+      asked.push(read[1]!);
+      return json({ branches: { main: 'protected' } });
+    }
+    if (/\/compare\?|\/commits/.test(url)) return json({}, 404);
+    return json(url === '/api/repos' ? repos : []);
+  }));
+  window.history.replaceState(null, '', '/projects');
+  render(createElement(RoutedProjectsView, {
+    repos, branchesByRepo: Object.fromEntries(repos.map((repo) => [repo.id, [branchFixture('main')]])), instance: mainInstance, onRescan: () => undefined,
+  }));
+  // One effect asks for every shown repository at once.
+  await waitFor(() => expect(asked).toEqual(['r1']));
+});
