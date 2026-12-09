@@ -7,7 +7,7 @@ export const OVERVIEW_ITEM_MIGRATIONS: readonly Migration[] = [
   {
     version: 287,
     name: "session_overview_items",
-    backup: "session-overview-items",
+    backup: true,
     requires_foreign_keys_off: true,
     statements: [
       OVERVIEW_ITEM_SCHEMA.items,

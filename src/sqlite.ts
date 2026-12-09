@@ -222,10 +222,12 @@ export default class SqliteDatabase {
     const exclusive = (...args: Args) => execute("EXCLUSIVE", args);
     return Object.assign(this.readonly ? deferred : immediate, { deferred, immediate, exclusive });
   }
-  #backupCommand(staging: string): string[] {
+  #backupCommand(staging: string, compression?: { file: string; zstdLevel: number }): string[] {
     const runtimeUrl = new URL(import.meta.url.endsWith(".ts") ? "./sqlite-runtime.ts" : "./sqlite-runtime.js", import.meta.url).href;
-    const source = `import {configureSqliteRuntime} from ${JSON.stringify(runtimeUrl)}; import {DatabaseSync,backup} from "node:sqlite"; configureSqliteRuntime(DatabaseSync); const db=new DatabaseSync(process.argv[1],{readOnly:true}); try {await backup(db,process.argv[2]);} finally {db.close();} const snapshot=new DatabaseSync(process.argv[2]); try {snapshot.exec("PRAGMA journal_mode=DELETE");} finally {snapshot.close();}`;
-    return ["--no-install", "--eval", source, this.name, staging];
+    const snapshot = `import {configureSqliteRuntime} from ${JSON.stringify(runtimeUrl)}; import {DatabaseSync,backup} from "node:sqlite"; configureSqliteRuntime(DatabaseSync); const db=new DatabaseSync(process.argv[1],{readOnly:true}); try {await backup(db,process.argv[2]);} finally {db.close();} const snapshot=new DatabaseSync(process.argv[2]); try {snapshot.exec("PRAGMA journal_mode=DELETE");} finally {snapshot.close();}`;
+    if (!compression) return ["--no-install", "--eval", snapshot, this.name, staging];
+    const compress = `const fs=await import("node:fs"); const zlib=await import("node:zlib"); const {pipeline}=await import("node:stream/promises"); await pipeline(fs.createReadStream(process.argv[2],{highWaterMark:1<<20}), zlib.createZstdCompress({params:{[zlib.constants.ZSTD_c_compressionLevel]:Number(process.argv[4])}}), fs.createWriteStream(process.argv[3],{mode:0o600}));`;
+    return ["--no-install", "--eval", `${snapshot} ${compress}`, this.name, staging, compression.file, String(compression.zstdLevel)];
   }
 
   #backupDirectory(destination: string): string {
@@ -236,25 +238,26 @@ export default class SqliteDatabase {
 
   /**
    * Snapshot the committed database, WAL included, from a read-only process,
-   * and publish it at `destination` only once it is complete and synced. A
-   * caller that holds the writer keeps the snapshot equal to what it is about to change.
+   * stream it through zstd at `zstdLevel`, and publish the compressed file at
+   * `destination` only once it is complete and synced. A caller that holds the
+   * writer keeps the snapshot equal to what it is about to change.
    */
-  durableBackup(destination: string): void {
+  durableCompressedBackup(destination: string, zstdLevel: number): void {
     const directory = this.#backupDirectory(destination);
     const staging = path.join(directory, "snapshot.db");
+    const compressed = path.join(directory, "snapshot.db.zst");
     try {
-      const child = spawnSync(process.execPath, this.#backupCommand(staging), {
+      const child = spawnSync(process.execPath, this.#backupCommand(staging, { file: compressed, zstdLevel }), {
         encoding: "utf8", timeout: 120_000, stdio: ["ignore", "ignore", "pipe"],
       });
       if (child.error) throw child.error;
       if (child.status !== 0) throw new Error(`SQLite backup failed (${child.status}): ${child.stderr}`);
-      fs.chmodSync(staging, 0o600);
       const sync = (file: string) => {
         const fd = fs.openSync(file, "r");
         try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       };
-      sync(staging);
-      fs.linkSync(staging, destination);
+      sync(compressed);
+      fs.linkSync(compressed, destination);
       sync(path.dirname(destination));
       sync(path.dirname(path.dirname(destination)));
     } finally {

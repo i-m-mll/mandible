@@ -15,14 +15,10 @@ export interface Migration {
   statements: string[];
   /** SQLite cannot toggle foreign_keys from inside a transaction. */
   requires_foreign_keys_off?: boolean;
-  /** Names the full online backup taken into `backups/` beside the ledger before the migration writes; see `src/ledger-backups.ts`. */
-  backup?: string;
+  /** A run that includes this migration first takes one full online backup into `backups/` beside the ledger; see `src/ledger-backups.ts`. */
+  backup?: true;
   /** Data transformation run after `statements`, in the same transaction. */
   apply?: (db: Db) => void;
-}
-
-function backupBeforeMigration(db: Db, label: string): void {
-  if (db.name !== ":memory:") takeLedgerBackup(db, label);
 }
 
 /**
@@ -62,7 +58,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 280,
     name: "issue_kind_annotation",
-    backup: "issue-kind-annotation",
+    backup: true,
     requires_foreign_keys_off: true,
     statements: [
       // Widening the kind CHECK rebuilds the table; rowids are kept for issue search.
@@ -94,7 +90,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 281,
     name: "one_maintenance_issue_per_project",
-    backup: "maintenance-issue",
+    backup: true,
     statements: [],
     // The schema rule holds only once the existing issues are repaired into it.
     apply: (db) => {
@@ -127,7 +123,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 284,
     name: "conversation_tags_to_tag_store",
-    backup: "conversation-tags-to-tag-store",
+    backup: true,
     apply: moveConversationTagsToStore,
     statements: [],
   },
@@ -143,7 +139,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 286,
     name: "briefing_members_are_briefings",
-    backup: "briefing-members-are-briefings",
+    backup: true,
     requires_foreign_keys_off: true,
     // A member row without a Briefing exists only where a tracked conversion was tried; it is dropped.
     statements: [
@@ -175,7 +171,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 288,
     name: "drop_briefing_request_group_snapshots",
-    backup: "drop-briefing-request-group-snapshots",
+    backup: true,
     statements: ["DROP TABLE briefing_request_group_snapshots"],
   },
   {
@@ -314,6 +310,9 @@ export function checkSchemaCompatibility(db: Db): number | null {
 
 function applySchemaMigrations(db: Db, migrations: readonly Migration[]): void {
   if (migrations.length === 0) return;
+  if (db.name !== ":memory:" && migrations.some((migration) => migration.backup)) {
+    takeLedgerBackup(db, `migration-v${getSchemaVersion(db)}-to-v${migrations.at(-1)!.version}`);
+  }
   const setVersion = db.prepare(
     "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
   );
@@ -323,7 +322,6 @@ function applySchemaMigrations(db: Db, migrations: readonly Migration[]): void {
     const group = normal;
     normal = [];
     db.transaction(() => {
-      for (const migration of group) if (migration.backup) backupBeforeMigration(db, migration.backup);
       for (const migration of group) {
         for (const statement of migration.statements) db.exec(statement);
         migration.apply?.(db);
@@ -337,7 +335,6 @@ function applySchemaMigrations(db: Db, migrations: readonly Migration[]): void {
       continue;
     }
     applyNormal();
-    if (migration.backup) backupBeforeMigration(db, migration.backup);
     const baselineForeignKeyViolations = db.pragma("foreign_key_check") as Array<Record<string, unknown>>;
     const foreignKeysWereEnabled = Number(db.pragma("foreign_keys", { simple: true })) === 1;
     if (foreignKeysWereEnabled) db.pragma("foreign_keys = OFF");
