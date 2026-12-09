@@ -132,7 +132,7 @@ export const ISSUE_TAG_MIGRATIONS: readonly Migration[] = [
   {
     version: 283,
     name: "issue_labels_to_tags",
-    backup: "issue-labels-to-tags",
+    backup: true,
     requires_foreign_keys_off: true,
     statements: [
       "DROP INDEX idx_ledger_events_issue_label",

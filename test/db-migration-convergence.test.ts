@@ -39,6 +39,7 @@ import {
   type Db,
 } from "../src/db.js";
 import { startDaemon } from "../src/index.js";
+import { unpackLedgerBackup } from "../src/ledger-backups.js";
 import { checkHealth } from "../src/lifecycle.js";
 import { readLedgerChangeFeed } from "../src/ledger/change-feed.js";
 import { planMaintenanceIssueRepair } from "../src/ledger/maintenance-issue-repair.js";
@@ -114,6 +115,29 @@ describe("floor to head", () => {
       else process.env.MANDIBLE_SOCKET = priorSocket;
       if (priorSessionAuthorityDir === undefined) delete process.env.MANDIBLE_LOCAL_SESSION_AUTHORITY_DIR;
       else process.env.MANDIBLE_LOCAL_SESSION_AUTHORITY_DIR = priorSessionAuthorityDir;
+    }
+  });
+});
+
+describe("migration run backups", () => {
+  it("a run with flagged migrations, one needing foreign keys off, takes one backup of where it started; a run without takes none", async () => {
+    const ledgerPath = path.join(tempDir, "ledger.db");
+    const backups = path.join(tempDir, "backups");
+    const db = new SqliteDatabase(ledgerPath).exec(FLOOR_FIXTURE);
+    try {
+      migrate(db, 281);
+      const [backup, ...others] = fs.readdirSync(backups);
+      expect(others).toEqual([]);
+      expect(backup).toMatch(new RegExp(`^before-migration-v${MINIMUM_SUPPORTED_SCHEMA_VERSION}-to-v281-.*\\.db\\.zst$`));
+      const unpacked = path.join(tempDir, "unpacked.db");
+      await unpackLedgerBackup(path.join(backups, backup!), unpacked);
+      const copy = new SqliteDatabase(unpacked, { readonly: true });
+      try { expect(schemaVersion(copy)).toBe(String(MINIMUM_SUPPORTED_SCHEMA_VERSION)); } finally { copy.close(); }
+
+      migrate(db, 282);
+      expect(fs.readdirSync(backups)).toEqual([backup]);
+    } finally {
+      db.close();
     }
   });
 });

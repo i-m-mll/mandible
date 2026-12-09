@@ -34,18 +34,18 @@ function backup(directory: string, ageDays: number) {
 }
 
 describe('ledger backups', () => {
-  it('are removed with their sidecars after a week; nothing else in the directory is touched', async () => {
+  it('are removed after a week; nothing else in the directory is touched', async () => {
     const { directory } = backups();
     const kept = backup(directory, 6);
     const expired = backup(directory, 8);
-    const sidecars = ['-wal', '-shm', '-journal'].map(suffix => write(expired + suffix));
     const old = new Date(NOW - 30 * DAY).toISOString().replaceAll(':', '-');
     const foreign = [
       `pre-briefing-cleanup-${old}.db`,
       `pre-briefing-cleanup-${old}.db-wal`,
       'mandible-metadata.sql',
       `before-2bbb1e2b-recovery-${old}.evidence`,
-      `${path.basename(expired, '.db')}.db.bak`,
+      `${path.basename(expired)}.bak`,
+      path.basename(expired, '.zst'),
       `c1ba883-rehearsal-kofBmY/${path.basename(ledgerBackupFile(directory, 'request-row-values', new Date(NOW - 30 * DAY)))}`,
     ].map(name => write(path.join(directory, name), NOW - 30 * DAY));
     const writing = write(path.join(directory, '.mandible-snapshot-AbC123/snapshot.db'), NOW - 30 * DAY);
@@ -55,7 +55,7 @@ describe('ledger backups', () => {
     expect(cursor).toBeNull();
     expect(rows.map(({ file, action }: { file: string; action: string }) => [file, action]).sort())
       .toEqual([[expired, 'disposed'], [kept, 'retain']].sort());
-    for (const file of [expired, ...sidecars]) expect(fs.existsSync(file)).toBe(false);
+    expect(fs.existsSync(expired)).toBe(false);
     for (const file of [kept, ...foreign, writing]) expect(fs.existsSync(file)).toBe(true);
   });
 

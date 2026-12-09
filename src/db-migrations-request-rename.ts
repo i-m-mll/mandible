@@ -325,7 +325,7 @@ export const REQUEST_RENAME_MIGRATIONS: readonly Migration[] = [
   {
     version: 277,
     name: "request_schema_names",
-    backup: "request-schema-names",
+    backup: true,
     statements: [
       ...RETIRED_INDEXES_AND_TRIGGERS.map(([kind, name]) => `DROP ${kind} ${name}`),
       ...RENAMED_TABLES.map(([from, to]) => `ALTER TABLE ${from} RENAME TO ${to}`),
@@ -336,7 +336,7 @@ export const REQUEST_RENAME_MIGRATIONS: readonly Migration[] = [
   {
     version: 278,
     name: "request_row_values",
-    backup: "request-row-values",
+    backup: true,
     requires_foreign_keys_off: true,
     statements: [
       // Each swap renames a copy into the place of a dropped table that other

@@ -103,7 +103,7 @@ export const PROTECTION_ANCHOR_MIGRATIONS: readonly Migration[] = [
   {
     version: 290,
     name: "protected_branch_anchors",
-    backup: "protected-branch-anchors",
+    backup: true,
     statements: [],
     apply: anchorExistingRules,
   },
