@@ -130,7 +130,7 @@ protected_branches_path() {
 }
 
 # The daemon stores the whole set, so each change is a read followed by a PUT
-# of the resulting set. An unchanged set is not sent: every PUT asks the
+# of the resulting set; a protect also names the repository it is run in. An unchanged set is not sent: every PUT asks the
 # operator to sign.
 cmd_protection() {
   local operation="$1"; shift
@@ -142,8 +142,12 @@ cmd_protection() {
   local request_path current next
   request_path=$(protected_branches_path "$ref")
   current=$(api_get "$request_path") || die "${RED}Failed to read protected branches of ${ref}.${RESET}" 1
-  next=$(jq -c --argjson change "$branches" --arg operation "$operation" \
-    '.branches as $current | {branches: (if $operation == "protect" then $current + $change else $current - $change end | unique)}' <<<"$current")
+  # A newly protected branch is read from the repository the operator is in.
+  local repository
+  repository=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
+  next=$(jq -c --argjson change "$branches" --arg operation "$operation" --arg repository "$repository" \
+    '.branches as $current | {branches: (if $operation == "protect" then $current + $change else $current - $change end | unique)}
+      + (if $operation == "protect" then {repository: $repository} else {} end)' <<<"$current")
   if [[ "$(jq -c '.branches | sort' <<<"$current")" == "$(jq -c '.branches' <<<"$next")" ]]; then
     emit "$current" "$json" '"unchanged: \(if (.branches | length) == 0 then "-" else .branches | join(", ") end)"'
     return 0

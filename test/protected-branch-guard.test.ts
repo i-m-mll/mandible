@@ -21,6 +21,9 @@ import {
 import { addCredential, createUser, revokeCredential, setupOperator } from "../src/users/store.js";
 import { replaceProtectedBranches } from "../src/protected-branches.js";
 
+/** Rules for branches the projection tests do not read history of. */
+const rules = (...branches: string[]) => Object.fromEntries(branches.map((branch) => [branch, { anchor: "a".repeat(40), tip: "b".repeat(40) }]));
+
 // Issue 5886596 — the Git reference-transaction guard and the projection the
 // daemon writes for it. The guard runs against real repositories here, with
 // throwaway keys standing in for the operator's two signing keys and an
@@ -151,7 +154,7 @@ beforeEach(() => {
   addOrUpdateCheckout(db, "guarded", { root: work, default_branch: "release" });
   addOrUpdateCheckout(db, "guarded", { root: worktree, default_branch: "" });
   addOrUpdateCheckout(db, "guarded", { root: path.join(tempDir, "missing-checkout"), default_branch: "main" });
-  replaceProtectedBranches(db, projectId, ["main", "trunk"]);
+  replaceProtectedBranches(db, projectId, ["main", "trunk"], rules("main", "trunk"));
 });
 
 afterEach(() => {
@@ -187,7 +190,7 @@ describe("protected-branch guard projection", () => {
     const projector = startProtectedBranchGuardProjection({ db, logger: () => undefined, dir: guardDir });
     try {
       revokeCredential(db, secondCredentialId);
-      replaceProtectedBranches(db, projectId, ["main", "trunk", "release"]);
+      replaceProtectedBranches(db, projectId, ["main", "trunk", "release"], rules("release"));
       await new Promise((resolve) => setImmediate(resolve));
       expect(fs.readFileSync(path.join(guardDir, ALLOWED_SIGNERS_FILE), "utf8")).not.toContain(secondCredentialId);
       expect(fs.readFileSync(path.join(guardDir, PROTECTED_REFS_FILE), "utf8")).toContain(

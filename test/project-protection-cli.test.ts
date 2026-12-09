@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { runCli, startStubDaemon, type StubDaemon } from "./helpers/cli-process.js";
 
@@ -20,9 +24,18 @@ async function protectionDaemon(initial: string[], refusal?: string) {
 
 it("changes only the named branches and leaves the rest of the protected set in place", async () => {
   const stub = await protectionDaemon(["develop", "main"]);
-  const protect = await runCli(["project", "protect", "demo", "release", "main"], { env: stub.daemon.env });
-  expect(protect.status, protect.stderr).toBe(0);
-  expect(stub.branches().toSorted()).toEqual(["develop", "main", "release"]);
+  const repository = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mandible-protect-cli-")));
+  try {
+    execFileSync("git", ["init", "-q", repository]);
+    fs.mkdirSync(path.join(repository, "sub"));
+    const protect = await runCli(["project", "protect", "demo", "release", "main"], { env: stub.daemon.env, cwd: path.join(repository, "sub") });
+    expect(protect.status, protect.stderr).toBe(0);
+    expect(stub.branches().toSorted()).toEqual(["develop", "main", "release"]);
+    // A newly protected branch is read from the repository the command runs in.
+    expect(stub.daemon.requests.find((request) => request.method === "PUT")?.body).toMatchObject({ repository });
+  } finally {
+    fs.rmSync(repository, { recursive: true, force: true });
+  }
   const unprotect = await runCli(["project", "unprotect", "demo", "develop", "absent"], { env: stub.daemon.env });
   expect(unprotect.status, unprotect.stderr).toBe(0);
   expect(stub.branches().toSorted()).toEqual(["main", "release"]);

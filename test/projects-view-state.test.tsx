@@ -324,7 +324,7 @@ it('saves protected branches through a signed request, keeping the dialog open o
   fireEvent.click(save);
 
   await waitFor(() => expect(signatures).toHaveLength(1));
-  expect(puts[0]).toEqual({ branches: ['develop', 'main'] });
+  expect(puts[0]).toEqual({ branches: ['develop', 'main'], repository: '/repo/r1' });
   expect((within(dialog).getByRole('checkbox', { name: 'main' }) as HTMLInputElement).disabled).toBe(true);
   expect((within(dialog).getAllByRole('button').find((button) => button.getAttribute('type') === 'submit') as HTMLButtonElement).disabled).toBe(true);
   await act(async () => signatures[0](json({ error: 'The operator declined.', code: 'operator_signature_declined' }, 409)));
@@ -333,7 +333,7 @@ it('saves protected branches through a signed request, keeping the dialog open o
 
   fireEvent.click(within(dialog).getByRole('button', { name: /Save/ }));
   await waitFor(() => expect(signatures).toHaveLength(2));
-  expect(puts[1]).toEqual({ branches: ['develop', 'main'] });
+  expect(puts[1]).toEqual({ branches: ['develop', 'main'], repository: '/repo/r1' });
   await act(async () => signatures[1](json({ branches: ['develop', 'main'] })));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });

@@ -1179,9 +1179,12 @@ export async function getProtectedBranches(projectRef: string): Promise<string[]
   return parseProtectedBranches(await parseMaybeJson(await apiGet(protectedBranchesPath(projectRef))));
 }
 
-/** Replace a project's protected branches; the daemon holds the request open until the operator signs it. */
-export async function setProtectedBranches(projectRef: string, branches: readonly string[]): Promise<string[]> {
-  return parseProtectedBranches(await parseMaybeJson(await apiPut(protectedBranchesPath(projectRef), { branches })));
+/**
+ * Replace a project's protected branches; the daemon holds the request open until the operator signs it. A newly
+ * protected branch is read from `repository`.
+ */
+export async function setProtectedBranches(projectRef: string, branches: readonly string[], repository: string): Promise<string[]> {
+  return parseProtectedBranches(await parseMaybeJson(await apiPut(protectedBranchesPath(projectRef), { branches, repository })));
 }
 
 export async function getOperatorSigningKeyStatus(): Promise<OperatorSigningKeyStatus> {

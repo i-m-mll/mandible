@@ -505,3 +505,36 @@ describe("supported version range", () => {
     }
   });
 });
+
+describe("v290 protected branch anchors", () => {
+  it("anchors each rule at its branch's first commit in each registered checkout, and leaves a rule with no such branch unanchored", () => {
+    const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    const repository = (name: string) => {
+      const dir = path.join(tempDir, name);
+      fs.mkdirSync(dir);
+      run(dir, "init", "-q", "-b", "main");
+      for (const message of ["first", "second"]) {
+        run(dir, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", `${name} ${message}`);
+      }
+      return dir;
+    };
+    const one = repository("one");
+    const two = repository("two");
+    const db = migrateFixtureThrough(289);
+    try {
+      const alpha = addProject(db, { project_key: "alpha" }, 1);
+      for (const root of [one, two, path.join(tempDir, "gone")]) addOrUpdateCheckout(db, "alpha", { root }, 2);
+      const insert = db.prepare("INSERT INTO project_protected_branches (project_id, branch, created_at) VALUES (?, ?, 7)");
+      insert.run(alpha.id, "main");
+      insert.run(alpha.id, "release");
+      migrate(db);
+      const root = (dir: string) => run(dir, "rev-list", "--max-parents=0", "main");
+      expect(db.prepare("SELECT branch, anchor_sha, protected_tip_sha, created_at FROM project_protected_branches ORDER BY branch, anchor_sha").all()).toEqual([
+        ...[root(one), root(two)].sort().map((anchor) => ({ branch: "main", anchor_sha: anchor, protected_tip_sha: null, created_at: 7 })),
+        { branch: "release", anchor_sha: null, protected_tip_sha: null, created_at: 7 },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+});

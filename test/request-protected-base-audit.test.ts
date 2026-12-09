@@ -60,10 +60,10 @@ function fixture() {
     unprotect() {
       db.prepare("DELETE FROM project_protected_branches WHERE project_id = ?").run(projectId);
     },
-    /** What the signed protect action stores: `main` with these tips. */
-    protect(tips: string[]) {
-      replaceProtectedBranches(db, projectId, []);
-      replaceProtectedBranches(db, projectId, ["main"], { main: tips });
+    /** What the signed protect action stores: `main` anchored at the repository's first commit, with this tip. */
+    protect(tip: string) {
+      replaceProtectedBranches(db, projectId, [], {});
+      replaceProtectedBranches(db, projectId, ["main"], { main: { anchor: git(repo, ["rev-list", "--max-parents=0", "main"]), tip } });
     },
     submit(branch: string, extra: { approval_required?: boolean } = {}) {
       return queue.submit({ ...REQUEST_MERGE_REVIEW,
@@ -208,7 +208,7 @@ describe("protected-base history at or below a signed tip (issue 2ee4a7a)", () =
       ungatedMerge(f.repo, "feature/wt-merged");
       directCommit(f.repo, "stranger.txt", "Commit signed by another key", f.strangerKey);
       const tip = git(f.repo, ["rev-parse", "main"]);
-      f.protect([tip]);
+      f.protect(tip);
 
       const request = await f.submit("feature/topic");
       expect(f.queue.baseAuditForRequest(request)).toMatchObject({
@@ -235,7 +235,7 @@ describe("protected-base history at or below a signed tip (issue 2ee4a7a)", () =
       const request = await f.submit("feature/topic", { approval_required: true });
       directCommit(f.repo, "unsigned.txt", "Unsigned direct commit", "none");
       ungatedMerge(f.repo, "feature/wt-merged");
-      f.protect([git(f.repo, ["rev-parse", "main"])]);
+      f.protect(git(f.repo, ["rev-parse", "main"]));
 
       await approveFixtureRequest(f.queue, request.id);
       await waitUntil(() => f.calls.length === 1, "the merge executor to run");
@@ -250,9 +250,9 @@ describe("protected-base history at or below a signed tip (issue 2ee4a7a)", () =
       commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
       const before = git(f.repo, ["rev-parse", "main"]);
       const readded = directCommit(f.repo, "unsigned.txt", "Unsigned direct commit", "none");
-      f.protect([readded]);
+      f.protect(readded);
       git(f.repo, ["reset", "--hard", before]);
-      f.protect([before]);
+      f.protect(before);
       git(f.repo, ["reset", "--hard", readded]);
 
       const request = await f.submit("feature/topic");
@@ -264,25 +264,14 @@ describe("protected-base history at or below a signed tip (issue 2ee4a7a)", () =
     }
   });
 
-  it("accepts history below any of several tips, and treats a tip the repository lacks as none", async () => {
+  it("treats a tip the repository does not hold as no tip", async () => {
     const f = fixture();
     try {
       commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
-      const first = directCommit(f.repo, "first.txt", "Unsigned commit at one checkout's tip", "none");
-      const second = directCommit(f.repo, "second.txt", "Unsigned commit at another checkout's tip", "none");
-      const absent = "0".repeat(40);
-
-      f.protect([absent, first]);
-      const one = await f.submit("feature/topic");
-      expect(f.queue.baseAuditForRequest(one)).toMatchObject({ status: "unexpected", baseline_sha: first, unexpected: [{ sha: second }] });
-
-      f.protect([absent, first, second]);
-      const both = await f.submit("feature/topic");
-      expect(f.queue.baseAuditForRequest(both)).toMatchObject({ status: "clean", baseline_sha: second, unexpected: [] });
-
-      f.protect([absent]);
-      const none = await f.submit("feature/topic");
-      expect(f.queue.baseAuditForRequest(none)).toMatchObject({ status: "no_baseline", baseline_sha: null });
+      directCommit(f.repo, "unsigned.txt", "Unsigned direct commit", "none");
+      f.protect("0".repeat(40));
+      const request = await f.submit("feature/topic");
+      expect(f.queue.baseAuditForRequest(request)).toMatchObject({ status: "no_baseline", baseline_sha: null });
     } finally {
       await f.cleanup();
     }

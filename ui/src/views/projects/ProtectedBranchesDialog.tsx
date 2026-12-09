@@ -67,7 +67,7 @@ export function ProtectedBranchesDialog({ repo, branches, onClose }: {
     setSigning(true);
     setError(null);
     try {
-      await setProtectedBranches(repo.id, [...checked].sort());
+      await setProtectedBranches(repo.id, [...checked].sort(), repo.root);
       onClose();
     } catch (cause) {
       setError(message(cause));
