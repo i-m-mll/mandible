@@ -192,7 +192,7 @@ hints=
 # refuse <message> <branch>
 refuse() {
   printf 'mandible: refusing to %s\n' "$1" >&2
-  hints=$hints"'$2' is protected: its history holds the first commit of a protected branch. Merge into it with a merge request ('mandible request merge'; see 'mandible help request merge'); the operator can commit staged changes with 'mandible commit -m <message>' or lift its protection in the project's menu."$nl
+  hints=$hints"'$2' is protected. Merge into it with a merge request ('mandible request merge'; see 'mandible help request merge'); the operator can commit staged changes with 'mandible commit -m <message>' or lift its protection in the project's menu."$nl
 }
 
 read_projection

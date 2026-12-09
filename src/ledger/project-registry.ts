@@ -12,8 +12,8 @@ import { protectedBranchNames } from "../protected-branches.js";
 import { tableExists } from "../db-introspection.js";
 import { createLedgerId } from "./ids.js";
 import { deriveProjectKeyBase, dedupeProjectKey, slugifyProjectKey } from "./project-key.js";
-import { canonicalizeCheckoutWorkRepoId, normalizeRemoteIdentity } from "./projects.js";
-import type { LedgerNamespacePolicy, LedgerProject, LedgerProjectCheckout } from "./types.js";
+import { normalizeRemoteIdentity, upsertCheckout } from "./projects.js";
+import type { LedgerNamespacePolicy, LedgerProject } from "./types.js";
 
 export { deriveProjectKeyBase, slugifyProjectKey } from "./project-key.js";
 
@@ -700,67 +700,8 @@ export function addOrUpdateCheckout(
   if (!trimmedRoot) throw new ProjectRegistryError("root is required", "missing_root");
   const root = path.resolve(trimmedRoot);
 
-  const existing = db
-    .prepare("SELECT * FROM ledger_project_checkouts WHERE root = ?")
-    .get(root) as LedgerProjectCheckout | undefined;
-  const workRepoId = canonicalizeCheckoutWorkRepoId(
-    root,
-    project.project_key,
-    input.work_repo_id ?? existing?.work_repo_id,
-  );
-
-  const checkoutId = existing?.id ?? createLedgerId("chk", { now });
-  return mutateLedgerRecord(db, {
-    entity_type: "checkout",
-    entity_id: checkoutId,
-    project_id: project.id,
-    snapshot: () => db.prepare("SELECT id, project_id, work_repo_id, root, name, default_branch, remote_url FROM ledger_project_checkouts WHERE id = ?").get(checkoutId) ?? null,
-  }, () => {
-    if (existing) {
-      db.prepare(
-        `UPDATE ledger_project_checkouts
-         SET project_id = ?, work_repo_id = ?, name = ?, default_branch = ?, remote_url = ?, updated_at = ?
-         WHERE id = ?`,
-      ).run(
-        project.id,
-        workRepoId,
-        input.name?.trim() || existing.name,
-        input.default_branch ?? existing.default_branch,
-        input.remote_url ?? existing.remote_url,
-        now,
-        existing.id,
-      );
-      if (existing.project_id !== project.id) db.afterCommit(() => notifyProtectionInputsChanged("checkout:project"));
-      else if ((input.default_branch ?? existing.default_branch) !== existing.default_branch) {
-        db.afterCommit(() => notifyProtectionInputsChanged("checkout:default_branch"));
-      }
-    } else {
-      const id = checkoutId;
-      db.prepare(
-        `INSERT INTO ledger_project_checkouts (
-           id, project_id, work_repo_id, root, name, default_branch, remote_url, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        id,
-        project.id,
-        workRepoId,
-        root,
-        input.name?.trim() || project.display_name,
-        input.default_branch ?? "",
-        input.remote_url ?? "",
-        now,
-        now,
-      );
-      db.afterCommit(() => notifyProtectionInputsChanged("checkout:add"));
-    }
-    const checkout = db
-      .prepare(
-        `SELECT id, project_id, work_repo_id, root, name, default_branch, remote_url
-         FROM ledger_project_checkouts WHERE root = ?`,
-      )
-      .get(root) as RegistryCheckout;
-    return { project: toRegistryProject(db, getProjectRowById(db, project.id)!), checkout };
-  });
+  const checkout = upsertCheckout(db, project, { ...input, root }, now);
+  return { project: toRegistryProject(db, getProjectRowById(db, project.id)!), checkout };
 }
 
 // ---------------------------------------------------------------------------
@@ -1133,7 +1074,6 @@ function executeMerge(db: Db, plan: MergePlan, repositories: ProjectRepositoryOb
             payload: { source_project_id: sourceId, target_project_id: targetId },
             snapshot: () => db.prepare("SELECT * FROM ledger_project_checkouts WHERE id=?").get(id) ?? null,
           }, () => db.prepare("UPDATE ledger_project_checkouts SET project_id=? WHERE id=?").run(targetId, id));
-          if (checkouts.length) db.afterCommit(() => notifyProtectionInputsChanged("checkout:project-merge"));
           break;
         }
         case "protection": {
