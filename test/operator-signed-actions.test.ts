@@ -203,6 +203,29 @@ it("refuses a repository path with a bidi override or a line separator, signing 
   expect((await asOperator("PUT", "/api/projects/demo/protected-branches", { branches: ["main"], repository: joined })).status).toBe(200);
 });
 
+// Issue 60e5e03 (review d58db8cd U1) — the refusal applies to the path the sheet would show, not only the one sent.
+it("refuses a clean path whose resolved repository holds a bidi override or a line break, signing nothing", async () => {
+  expect((await enroll()).status).toBe(201);
+  const overridden = path.join(root, "over\u202Eride");
+  fs.renameSync(repository("target", 1), overridden);
+  const link = path.join(root, "clean-link");
+  fs.symlinkSync(overridden, link);
+  const main = repository("main", 1);
+  const worktree = path.join(root, "clean-worktree");
+  const gitDir = path.join(root, "git\u202Edir\nnext");
+  run(main, "worktree", "add", "-q", "-b", "side", worktree);
+  fs.renameSync(path.join(main, ".git"), gitDir);
+  fs.writeFileSync(path.join(worktree, ".git"), `gitdir: ${path.join(gitDir, "worktrees", path.basename(worktree))}\n`);
+  fs.writeFileSync(path.join(gitDir, "worktrees", path.basename(worktree), "commondir"), "../..\n");
+  const touches = signer.touches.length;
+  for (const named of [link, worktree]) {
+    const response = await asOperator("PUT", "/api/projects/demo/protected-branches", { branches: ["main"], repository: named });
+    expect([named, response]).toMatchObject([named, { status: 400, body: { code: "repository_path_refused" } }]);
+  }
+  expect(signer.touches).toHaveLength(touches);
+  expect(rules()).toEqual([]);
+});
+
 // Issue 60e5e03 (review 41f0e626 T4) — what is signed and shown is what is stored.
 it("signs, shows and stores the repository's resolved path when the request names it through a symlink", async () => {
   expect((await enroll()).status).toBe(201);

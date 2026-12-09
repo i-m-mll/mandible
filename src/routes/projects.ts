@@ -40,6 +40,14 @@ function shownPath(value: string): string {
   return value.replace(MISLEADING_PATH_CHARACTER, (character) => `\\u{${character.codePointAt(0)!.toString(16).toUpperCase()}}`);
 }
 
+/** Refuses `value` when it holds a misleading character; true when it did. */
+function refusedPath(res: ResponseLike, value: string): boolean {
+  if (!new RegExp(MISLEADING_PATH_CHARACTER.source, "u").test(value)) return false;
+  sendJson(res, 400, { code: "repository_path_refused",
+    error: `The repository path ${shownPath(value)} contains a control, line separator or bidirectional control character.` });
+  return true;
+}
+
 /** Issue 60e5e03 — the listed branches that no registered checkout of the project holds a commit at. */
 function unheldBranches(db: Db, projectId: string, branches: readonly string[]): string[] {
   const roots = (db.prepare("SELECT root FROM ledger_project_checkouts WHERE project_id = ?").all(projectId) as Array<{ root: string }>).map((row) => row.root);
@@ -281,11 +289,7 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
       const from = [...protectedBranchNames(db, project.id)];
       const to = [...new Set(parsed.data.branches)].sort();
       const repository = parsed.data.repository ?? null;
-      if (repository !== null && new RegExp(MISLEADING_PATH_CHARACTER.source, "u").test(repository)) {
-        sendJson(res, 400, { code: "repository_path_refused",
-          error: `The repository path ${shownPath(repository)} contains a control, line separator or bidirectional control character.` });
-        return;
-      }
+      if (repository !== null && refusedPath(res, repository)) return;
       const listed = to.filter((branch) => !from.includes(branch));
       const removed = from.filter((branch) => !to.includes(branch));
       if (listed.length && !repository) {
@@ -314,6 +318,8 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
           sendJson(res, 422, { ...refusal, error: describeAnchorRefusal(refusal) });
           return;
         }
+        // The resolved path is what the sheet shows, whatever spelling led to it.
+        if (refusedPath(res, identity)) return;
         const read = readBranchAnchors(identity, added);
         if (!read.ok) {
           sendJson(res, 422, { ...read.error, error: describeAnchorRefusal(read.error) });
