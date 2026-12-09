@@ -1,5 +1,5 @@
 import type { Db } from "./db.js";
-import type { BranchAnchor } from "./protection-anchors.js";
+import type { BranchAnchor, BranchCoverage } from "./protection-anchors.js";
 import { notifyProtectionInputsChanged } from "./protection-inputs.js";
 
 interface Reader {
@@ -17,20 +17,18 @@ export interface BranchProtection {
   protected_at: number;
 }
 
-/** The project's protected branch names. */
+/** The branch names the project's rules protect. Which repositories a rule covers is `branchCoverage`. */
 export function protectedBranchNames(db: Reader, projectId: string): Set<string> {
   const rows = db.prepare("SELECT DISTINCT branch FROM project_protected_branches WHERE project_id = ? ORDER BY branch").all(projectId) as Array<{ branch: string }>;
   return new Set(rows.map((row) => row.branch));
 }
 
-/** The project's protection of `branch`, or null when the branch is not protected. */
-export function branchProtection(db: Reader, projectId: string, branch: string): BranchProtection | null {
-  const rows = db.prepare("SELECT protected_tip_sha, created_at FROM project_protected_branches WHERE project_id = ? AND branch = ?")
-    .all(projectId, branch) as Array<{ protected_tip_sha: string | null; created_at: number }>;
-  if (rows.length === 0) return null;
+/** What the signatures of the rules covering a branch accepted, or null when no rule covers it. */
+export function coverageProtection(coverage: BranchCoverage): BranchProtection | null {
+  if (coverage.kind !== "protected") return null;
   return {
-    tips: [...new Set(rows.flatMap((row) => row.protected_tip_sha ? [row.protected_tip_sha] : []))].sort(),
-    protected_at: Math.min(...rows.map((row) => row.created_at)),
+    tips: [...new Set(coverage.rules.flatMap((rule) => rule.tip ? [rule.tip] : []))].sort(),
+    protected_at: Math.min(...coverage.rules.map((rule) => rule.created_at)),
   };
 }
 
@@ -47,8 +45,10 @@ export function isProtectableBranchName(name: string): boolean {
 
 /**
  * Replace the project's protected set. The caller authorizes the change, and
- * `added` holds the anchor and tip its signature covers for each newly
- * protected branch. A branch that stays protected keeps its rules.
+ * `added` holds the anchor and tip its signature covers for each branch it
+ * protects, whether newly listed or listed but not in effect in the repository
+ * they were read from. Protecting a listed branch keeps its other anchors and
+ * drops its rows with none, which cover nothing.
  */
 export function replaceProtectedBranches(db: Db, projectId: string, branches: readonly string[], added: Readonly<Record<string, BranchAnchor>>, now = Date.now()): string[] {
   const next = [...new Set(branches)].sort();
@@ -56,12 +56,16 @@ export function replaceProtectedBranches(db: Db, projectId: string, branches: re
     const current = protectedBranchNames(db, projectId);
     const remove = db.prepare("DELETE FROM project_protected_branches WHERE project_id = ? AND branch = ?");
     for (const branch of current) if (!next.includes(branch)) remove.run(projectId, branch);
+    const dropUnanchored = db.prepare("DELETE FROM project_protected_branches WHERE project_id = ? AND branch = ? AND anchor_sha IS NULL");
     const add = db.prepare(`INSERT INTO project_protected_branches (project_id, branch, anchor_sha, protected_tip_sha, created_at)
       VALUES (?, ?, ?, ?, ?)`);
     for (const branch of next) {
-      if (current.has(branch)) continue;
       const rule = added[branch];
-      if (!rule) throw new Error(`Protecting ${branch} needs its anchor and tip`);
+      if (!rule) {
+        if (!current.has(branch)) throw new Error(`Protecting ${branch} needs its anchor and tip`);
+        continue;
+      }
+      dropUnanchored.run(projectId, branch);
       add.run(projectId, branch, rule.anchor, rule.tip, now);
     }
     db.afterCommit(() => notifyProtectionInputsChanged("project:protected_branches"));

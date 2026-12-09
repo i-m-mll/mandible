@@ -9,7 +9,7 @@ import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import { ReferenceRow } from '../../components/shared/GroupedReferenceList';
 import { repoTitle, type Repo, type RepoBranch } from './projects-model';
 
-type Saved = { kind: 'loading' } | { kind: 'loaded'; branches: readonly string[] } | { kind: 'failed'; error: string };
+type Saved = { kind: 'loading' } | { kind: 'loaded'; branches: readonly string[]; notInEffect: readonly string[] } | { kind: 'failed'; error: string };
 
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 const sameSet = (left: ReadonlySet<string>, right: readonly string[]) => left.size === right.length && right.every((name) => left.has(name));
@@ -34,18 +34,19 @@ export function ProtectedBranchesDialog({ repo, branches, onClose }: {
 
   useEffect(() => {
     let live = true;
-    getProtectedBranches(repo.id).then(
-      (names) => {
+    getProtectedBranches(repo.id, repo.root).then(
+      ({ branches: names, notInEffect }) => {
         if (!live) return;
-        setSaved({ kind: 'loaded', branches: names });
+        setSaved({ kind: 'loaded', branches: names, notInEffect });
         setChecked(new Set(names));
       },
       (cause) => { if (live) setSaved({ kind: 'failed', error: message(cause) }); },
     );
     return () => { live = false; };
-  }, [repo.id]);
+  }, [repo.id, repo.root]);
 
   const savedNames = saved.kind === 'loaded' ? saved.branches : [];
+  const notInEffect = (branch: string) => saved.kind === 'loaded' && saved.notInEffect.includes(branch);
   const rows = [...new Set([...savedNames, ...added, ...repo.default_branch ? [repo.default_branch] : []])].sort();
   const suggestions = branches.map((branch) => branch.branch).filter((name) => !rows.includes(name)).sort();
   const name = entry.trim();
@@ -63,11 +64,11 @@ export function ProtectedBranchesDialog({ repo, branches, onClose }: {
     setChecked((current) => new Set(current).add(name));
     setEntry('');
   };
-  const save = async () => {
+  const save = async (branches: readonly string[]) => {
     setSigning(true);
     setError(null);
     try {
-      await setProtectedBranches(repo.id, [...checked].sort(), repo.root);
+      await setProtectedBranches(repo.id, [...branches].sort(), repo.root);
       onClose();
     } catch (cause) {
       setError(message(cause));
@@ -88,7 +89,7 @@ export function ProtectedBranchesDialog({ repo, branches, onClose }: {
         className="projects-overview__dialog-form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (editable && changed) void save();
+          if (editable && changed) void save([...checked]);
         }}
       >
         {saved.kind === 'failed' ? <DetailPaneNotice severity="error" density="compact" placement="inline">{saved.error}</DetailPaneNotice> : null}
@@ -104,6 +105,20 @@ export function ProtectedBranchesDialog({ repo, branches, onClose }: {
                       <span className="projects-overview__branch-name">{branch}</span>
                     </label>
                   )}
+                  detail={notInEffect(branch) ? (
+                    <DetailPaneNotice
+                      severity="warning"
+                      density="compact"
+                      placement="inline"
+                      actions={(
+                        <DetailPaneIconAction label={`Protect ${branch}`} tip="Protect branch" disabled={!editable} onClick={() => void save(savedNames)}>
+                          <Icon name="identitySeal" />
+                        </DetailPaneIconAction>
+                      )}
+                    >
+                      Not in effect
+                    </DetailPaneNotice>
+                  ) : undefined}
                 />
               ))}
             </div>

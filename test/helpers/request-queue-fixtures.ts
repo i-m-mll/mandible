@@ -25,7 +25,7 @@
  */
 import { deflateSync, inflateSync } from "node:zlib";
 import SqliteDatabase from "../../src/sqlite.ts";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -397,7 +397,18 @@ export function registerFixtureCheckout(db: Db, repoRoot: string, defaultBranch 
     if (!resolveProjectRef(db, key).ok) addProject(db, { project_key: key });
     existing = { project_id: addOrUpdateCheckout(db, key, { root, name: path.basename(root), default_branch: defaultBranch }).checkout.project_id };
   }
-  db.prepare("INSERT OR IGNORE INTO project_protected_branches (project_id, branch, created_at) VALUES (?, ?, 0)").run(existing.project_id, defaultBranch);
+  protectFixtureBranch(db, existing.project_id, root, defaultBranch);
+}
+
+/**
+ * Protect `branch` for `projectId`, anchored at the first commit of its history
+ * in `repoRoot` as the signed change records it. A branch with no commits gets
+ * an unanchored rule, which covers nothing, as the migration leaves one.
+ */
+export function protectFixtureBranch(db: Db, projectId: string, repoRoot: string, branch: string): void {
+  const root = spawnSync("git", ["-C", repoRoot, "rev-list", "--first-parent", "--max-parents=0", `refs/heads/${branch}`], { encoding: "utf8" });
+  const anchor = root.status === 0 ? root.stdout.trim() : null;
+  db.prepare("INSERT OR IGNORE INTO project_protected_branches (project_id, branch, anchor_sha, created_at) VALUES (?, ?, ?, 0)").run(projectId, branch, anchor || null);
 }
 
 // --- users, credentials, evidence -----------------------------------------

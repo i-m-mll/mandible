@@ -4,6 +4,7 @@ import path from "node:path";
 
 import type { Db } from "./db.js";
 import { protectedBranchNames } from "./protected-branches.js";
+import { branchCoverage } from "./protection-anchors.js";
 import { resolveProjectRef } from "./ledger/project-registry.js";
 import { collectRequestMergeReview } from "./request-change-report.js";
 import type { RequestChangeReport } from "./contracts.js";
@@ -649,11 +650,12 @@ export function defaultMergeTarget(db: Db, repoRoot: string, headBranch: string 
   return defaultMergeBase(db, repoRoot);
 }
 
+/** A merge lands on a branch protected in this repository (issue 60e5e03), or on its checkout's default branch. */
 function validateProtectedBaseBranch(db: Db, repo: { root: string }, baseBranch: string): void {
-  const bases = mergeBaseBranches(db, repo.root);
-  if (!bases?.protectedBranches.has(baseBranch) && bases?.defaultBranch !== baseBranch) {
+  if (mergeBaseBranches(db, repo.root)?.defaultBranch === baseBranch) return;
+  if (branchCoverage(db, repo.root, baseBranch).kind === "unprotected") {
     throw new RequestExecutionContextError(
-      `Invalid 'base_branch' for merge execution context: ${baseBranch} is neither protected in this project nor the default branch of ${repo.root}.`
+      `Invalid 'base_branch' for merge execution context: ${baseBranch} is neither protected nor the default branch in ${repo.root}.`
     );
   }
 }

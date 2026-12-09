@@ -13,6 +13,7 @@ import { registerProjectRoutes } from "../src/routes/projects.js";
 import { execFileSync } from "node:child_process";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
 import { protectedBranchNames } from "../src/protected-branches.js";
+import { branchCoverage } from "../src/protection-anchors.js";
 import { OPERATOR_STATEMENT_NAMESPACE, OperatorSigningAuthority, listTrustChanges, verifySshSignature } from "../src/operator-signing/authority.js";
 import { addBinding, createUser, listCredentials, setupOperator } from "../src/users/store.js";
 import { SoftwareOperatorSigner } from "./helpers/operator-signing-fixtures.js";
@@ -54,7 +55,7 @@ afterEach(() => { db.close(); fs.rmSync(root, { recursive: true, force: true });
 const asOperator = (method: string, url: string, body: unknown = {}) => router.invoke({ method, url, body, credential: operatorToken, transport: "http" });
 const setBranches = (branches: string[]) => asOperator("PUT", "/api/projects/demo/protected-branches", { branches, repository: repo });
 const branches = () => [...protectedBranchNames(db, projectId)];
-const rules = () => db.prepare("SELECT branch, anchor_sha, protected_tip_sha FROM project_protected_branches WHERE project_id = ? ORDER BY branch").all(projectId);
+const rules = () => db.prepare("SELECT branch, anchor_sha, protected_tip_sha FROM project_protected_branches WHERE project_id = ? ORDER BY branch, anchor_sha").all(projectId);
 const enroll = (confirm_bootstrap?: boolean) => asOperator("POST", "/api/users/operator/approval-key", confirm_bootstrap ? { confirm_bootstrap } : {});
 const enclaveKey = () => listCredentials(db, operatorId).find((credential) => credential.custody === "enclave")!;
 
@@ -93,7 +94,9 @@ it("refuses a signed action without an enrolled key, then bootstraps enrollment 
 
 it("signs the anchor and tip of each newly protected branch from the one repository named, and shows them on the sheet", async () => {
   // Another registered checkout of the project, ahead of the one named, contributes nothing.
-  const other = repository("other", 2);
+  const other = path.join(root, "other");
+  run(root, "clone", "-q", repo, other);
+  commit(other, "ahead");
   addOrUpdateCheckout(db, "demo", { root: other });
   const put = (body: Record<string, unknown>) => asOperator("PUT", "/api/projects/demo/protected-branches", body);
   expect((await enroll()).status).toBe(201);
@@ -111,7 +114,7 @@ it("signs the anchor and tip of each newly protected branch from the one reposit
   expect(signer.touches.at(-1)!.reason).toContain(anchor.tip.slice(0, 10));
   expect(signer.touches.at(-1)!.reason).toContain(repo);
 
-  // A branch that stays protected keeps its rule; one added later is read from the repository named then.
+  // A branch that stays protected in the repository named keeps its rule; one added later is read from the repository named then.
   expect((await put({ branches: ["develop", "main"], repository: other })).status).toBe(422);
   run(other, "branch", "develop");
   expect((await put({ branches: ["develop", "main"], repository: other })).status).toBe(200);
@@ -119,6 +122,47 @@ it("signs the anchor and tip of each newly protected branch from the one reposit
     { branch: "develop", anchor_sha: run(other, "rev-list", "--max-parents=0", "main"), protected_tip_sha: run(other, "rev-parse", "main") },
     { branch: "main", anchor_sha: anchor.anchor, protected_tip_sha: anchor.tip },
   ]);
+});
+
+// Issue 60e5e03 — Protect Branch makes a branch protected in the repository named, whether or not the project lists it.
+it("makes a listed rule with no anchor effective with one signed change and drops its empty row", async () => {
+  expect((await enroll()).status).toBe(201);
+  db.prepare("INSERT INTO project_protected_branches (project_id, branch, anchor_sha, created_at) VALUES (?, 'main', NULL, 0)").run(projectId);
+  const read = () => asOperator("GET", `/api/projects/demo/protected-branches?repository=${encodeURIComponent(repo)}`);
+  expect(await read()).toMatchObject({ body: { branches: ["main"], not_in_effect: ["main"] } });
+  const touches = signer.touches.length;
+  expect(await setBranches(["main"])).toMatchObject({ status: 200, body: { changed: true } });
+  expect(signer.touches).toHaveLength(touches + 1);
+  expect(rules()).toEqual([{ branch: "main", anchor_sha: run(repo, "rev-list", "--max-parents=0", "main"), protected_tip_sha: run(repo, "rev-parse", "main") }]);
+  expect(await read()).toMatchObject({ body: { not_in_effect: [] } });
+});
+
+it("protects a branch rewritten from a new root with a second anchor, keeping the old history protected", async () => {
+  expect((await enroll()).status).toBe(201);
+  expect((await setBranches(["main"])).status).toBe(200);
+  const old = path.join(root, "old-copy");
+  run(root, "clone", "-q", repo, old);
+  run(repo, "checkout", "-q", "--orphan", "rewritten");
+  commit(repo, "new root");
+  run(repo, "branch", "-f", "main", "rewritten");
+  run(repo, "checkout", "-q", "main");
+  const touches = signer.touches.length;
+  expect(await setBranches(["main"])).toMatchObject({ status: 200, body: { changed: true } });
+  expect(signer.touches).toHaveLength(touches + 1);
+  expect(rules()).toHaveLength(2);
+  const covered = (root: string) => branchCoverage(db, root, "main").kind;
+  expect([covered(repo), covered(old)]).toEqual(["protected", "protected"]);
+});
+
+it("signs nothing and keeps the tip when the branch is already protected in the repository named", async () => {
+  expect((await enroll()).status).toBe(201);
+  expect((await setBranches(["main"])).status).toBe(200);
+  const before = rules();
+  commit(repo, "later");
+  const touches = signer.touches.length;
+  expect(await setBranches(["main"])).toMatchObject({ status: 200, body: { branches: ["main"], changed: false } });
+  expect(signer.touches).toHaveLength(touches);
+  expect(rules()).toEqual(before);
 });
 
 it("refuses forged, foreign, cancelled and failed helper output without changing state", async () => {

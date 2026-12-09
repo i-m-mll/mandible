@@ -16,7 +16,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { RequestQueue } from "../src/request-queue.js";
 import type { Db } from "../src/db.js";
-import { advanceMainViaAuthorizedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential, createLedgerProject, createRequestCheckRepo, createMigratedDb, git, registerWorkRepo, writeFile } from "./helpers/request-queue-fixtures.js";
+import { advanceMainViaAuthorizedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential, createLedgerProject, createRequestCheckRepo, createMigratedDb, git, registerWorkRepo, trackTempPath, writeFile } from "./helpers/request-queue-fixtures.js";
 import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { replaceProtectedBranches } from "../src/protected-branches.js";
 
@@ -272,6 +272,34 @@ describe("protected-base history at or below a signed tip (issue 2ee4a7a)", () =
       f.protect("0".repeat(40));
       const request = await f.submit("feature/topic");
       expect(f.queue.baseAuditForRequest(request)).toMatchObject({ status: "no_baseline", baseline_sha: null });
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  // Issue 60e5e03 — the guard cannot tell a forged remote-tracking ref from a fetched one, so a repository with no main
+  // can create it from one; the branch is still protected there, and its base audit shows what the owner never signed.
+  it("lists the rogue commit of a branch created from a forged remote-tracking ref in another repository", async () => {
+    const f = fixture();
+    try {
+      const tip = git(f.repo, ["rev-parse", "main"]);
+      f.protect(tip);
+      const copy = trackTempPath(fs.realpathSync(fs.mkdtempSync(path.join(path.dirname(f.repo), "forged-"))));
+      git(path.dirname(copy), ["clone", "-q", "-b", "main", f.repo, copy]);
+      git(copy, ["checkout", "-q", "--detach"]);
+      git(copy, ["branch", "-D", "main"]);
+      const rogue = directCommit(copy, "rogue.txt", "Rogue commit behind a forged remote-tracking ref", "none");
+      git(copy, ["update-ref", "refs/remotes/origin/main", rogue]);
+      git(copy, ["branch", "main", "origin/main"]);
+      createLedgerProject(f.db, copy);
+      registerWorkRepo(f.db, copy);
+      commitOnBranch(copy, "feature/topic", { "topic.txt": "topic\n" });
+
+      const request = await f.queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", command: "mandible auth merge feature/topic --into main",
+        title: "Merge feature/topic", repo: path.basename(copy), base_branch: "main", head_branch: "feature/topic",
+        merge_head_sha: git(copy, ["rev-parse", "feature/topic"]), cwd: copy });
+      expect(request.approval_required).toBe(true);
+      expect(f.queue.baseAuditForRequest(request)).toMatchObject({ status: "unexpected", baseline_sha: tip, unexpected: [{ sha: rogue, reason: "unsigned" }] });
     } finally {
       await f.cleanup();
     }

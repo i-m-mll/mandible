@@ -16,8 +16,11 @@ async function protectionDaemon(initial: string[], refusal?: string) {
     if (method === "GET") return { body: { branches } };
     if (method !== "PUT") return undefined;
     if (refusal) return { status: 403, body: { error: refusal } };
-    branches = (body as { branches: string[] }).branches;
-    return { body: { branches } };
+    const next = (body as { branches: string[] }).branches;
+    // The stub's repository holds every listed branch protected already.
+    const changed = next.join() !== branches.join();
+    branches = next;
+    return { body: { branches, changed } };
   });
   return { daemon, branches: () => branches, puts: () => daemon!.requests.filter(request => request.method === "PUT").length };
 }
@@ -42,13 +45,14 @@ it("changes only the named branches and leaves the rest of the protected set in 
   expect(stub.puts()).toBe(2);
 });
 
-it("does not ask the operator to sign a change that leaves the set as it is", async () => {
+it("asks the daemon to protect a listed branch in this repository and reports one already protected", async () => {
   const stub = await protectionDaemon(["main"]);
-  for (const args of [["protect", "demo", "main"], ["unprotect", "demo", "develop"]]) {
-    const result = await runCli(["project", ...args], { env: stub.daemon.env });
-    expect(result.status, result.stderr).toBe(0);
-  }
-  expect(stub.puts()).toBe(0);
+  const protect = await runCli(["project", "protect", "demo", "main"], { env: stub.daemon.env });
+  expect(protect.status, protect.stderr).toBe(0);
+  expect(protect.stdout).toMatch(/^already protected in .+: main$/m);
+  const unprotect = await runCli(["project", "unprotect", "demo", "develop"], { env: stub.daemon.env });
+  expect(unprotect.status, unprotect.stderr).toBe(0);
+  expect(stub.puts()).toBe(1);
 });
 
 it("fails with the daemon's reason when the operator does not sign", async () => {

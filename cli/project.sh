@@ -130,8 +130,9 @@ protected_branches_path() {
 }
 
 # The daemon stores the whole set, so each change is a read followed by a PUT
-# of the resulting set; a protect also names the repository it is run in. An unchanged set is not sent: every PUT asks the
-# operator to sign.
+# of the resulting set. A protect names the repository it is run in and is
+# always sent: the daemon protects each named branch not yet protected there,
+# and signs nothing when all are. An unprotect that changes nothing is not sent.
 cmd_protection() {
   local operation="$1"; shift
   local ref="" branches="" json=0 binding
@@ -148,7 +149,7 @@ cmd_protection() {
   next=$(jq -c --argjson change "$branches" --arg operation "$operation" --arg repository "$repository" \
     '.branches as $current | {branches: (if $operation == "protect" then $current + $change else $current - $change end | unique)}
       + (if $operation == "protect" then {repository: $repository} else {} end)' <<<"$current")
-  if [[ "$(jq -c '.branches | sort' <<<"$current")" == "$(jq -c '.branches' <<<"$next")" ]]; then
+  if [[ "$operation" == unprotect && "$(jq -c '.branches | sort' <<<"$current")" == "$(jq -c '.branches' <<<"$next")" ]]; then
     emit "$current" "$json" '"unchanged: \(if (.branches | length) == 0 then "-" else .branches | join(", ") end)"'
     return 0
   fi
@@ -158,7 +159,15 @@ cmd_protection() {
   response=$(cat "$tmp_response")
   rm -f "$tmp_response"
   if [[ "$status_code" =~ ^2 ]]; then
-    emit "$response" "$json" '"protected: \(if (.branches | length) == 0 then "-" else .branches | join(", ") end)"'
+    if [[ "$(jq -r '.changed' <<<"$response")" == false ]]; then
+      if (( json )); then
+        printf '%s\n' "$response" | jq .
+      else
+        printf 'already protected in %s: %s\n' "$repository" "$(jq -r 'join(", ")' <<<"$branches")"
+      fi
+    else
+      emit "$response" "$json" '"protected: \(if (.branches | length) == 0 then "-" else .branches | join(", ") end)"'
+    fi
     return 0
   fi
   if (( json )); then

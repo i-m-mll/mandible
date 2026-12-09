@@ -16,9 +16,9 @@ import { composeMergeMessage } from "../src/request-change-message.js";
 import type { RequestLifecycleActor } from "../src/types.js";
 import {
   REQUEST_COMMAND_REVIEW, REQUEST_MERGE_REVIEW, advanceMainViaAuthorizedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential,
-  createLedgerProject, createMigratedDb, createRequestCheckRepo, git, registerWorkRepo, writeFile,
-} from "./helpers/request-queue-fixtures.js";
+  createLedgerProject, createMigratedDb, createRequestCheckRepo, git, registerWorkRepo, writeFile, protectFixtureBranch } from "./helpers/request-queue-fixtures.js";
 import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
+import { addOrUpdateCheckout } from "../src/ledger/project-registry.js";
 
 /** Project P protects main in the checkout the merges run in; project D, elsewhere, protects nothing. */
 function fixture() {
@@ -43,7 +43,7 @@ function fixture() {
   return {
     repo, db, queue, calls, decoyKey: decoy.project_key,
     setMainProtected(on: boolean) {
-      if (on) db.prepare("INSERT OR IGNORE INTO project_protected_branches (project_id, branch, created_at) VALUES (?, 'main', 0)").run(project.id);
+      if (on) protectFixtureBranch(db, project.id, repo, "main");
       else db.prepare("DELETE FROM project_protected_branches WHERE project_id = ?").run(project.id);
     },
     submit(branch: string, repoRef: string, approvalRequired: boolean) {
@@ -128,6 +128,44 @@ describe("merge target protection", () => {
       await expect(f.queue.executeUngated(request.id, merge, actor, f.queue.lifecycleRevision(request.id)!,
         f.queue.requestResponsibility(request).custody_generation)).rejects.toThrow(/became protected/);
       expect(git(f.repo, ["rev-parse", "main"])).toBe(request.merge_preflight_base_sha);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  // Issue 60e5e03 — protection follows the repository's history; no registry write or request field reaches it.
+  it("keeps a merge into P's main gated and audited when its checkout moves to D, its row is relocated, or the request names D or remote", async () => {
+    const f = fixture();
+    try {
+      commitOnBranch(f.repo, "feature/landed", { "landed.txt": "landed\n" });
+      advanceMainViaAuthorizedMerge(f.db, f.repo, "feature/landed", "merge-landed");
+      const gatedAndAudited = async (branch: string) => {
+        commitOnBranch(f.repo, branch, { [`${branch.replace("/", "-")}.txt`]: `${branch}\n` });
+        const request = await f.submit(branch, f.decoyKey, false);
+        expect(request.approval_required).toBe(true);
+        expect(f.queue.baseAuditForRequest(request)).not.toBeNull();
+      };
+
+      addOrUpdateCheckout(f.db, f.decoyKey, { root: f.repo });
+      await gatedAndAudited("feature/moved");
+
+      f.db.prepare("UPDATE ledger_project_checkouts SET root = ? WHERE root = ?").run(path.join(path.dirname(f.repo), "relocated"), f.repo);
+      addOrUpdateCheckout(f.db, f.decoyKey, { root: f.repo });
+      await gatedAndAudited("feature/relocated");
+
+      expect(f.queue.mergeGated({ repo: f.decoyKey, cwd: f.repo, execution_mode: "remote", base_branch: "main" }, false)).toBe(true);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("refuses a request of a type Mandible does not run", async () => {
+    const f = fixture();
+    try {
+      commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
+      await expect(f.queue.submit({ ...REQUEST_MERGE_REVIEW, type: "command" as never, command: "true", title: "Run a command",
+        repo: path.basename(f.repo), cwd: f.repo, base_branch: "main", head_branch: "feature/topic" })).rejects.toThrow(/Unknown request type: command/);
+      expect(f.db.prepare("SELECT COUNT(*) AS n FROM requests").get()).toEqual({ n: 0 });
     } finally {
       await f.cleanup();
     }

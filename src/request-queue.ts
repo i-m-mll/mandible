@@ -67,7 +67,7 @@ import {
   setRequestActionVeto,
   updateRequestAction,
 } from "./request-actions.js";
-import { requestExecutionStatus, computeRequestOutcome, isRequestDependencyReady } from "./contracts.js";
+import { REQUEST_TYPES, requestExecutionStatus, computeRequestOutcome, isRequestDependencyReady } from "./contracts.js";
 import { assertNever } from "./exhaustive.js";
 import {
   RequestExecutionContextError,
@@ -153,7 +153,8 @@ import {
 } from "./ledger/operational-links.js";
 import { getLedgerIssueContentDigest } from "./ledger/issue-heads.js";
 import { resolveProjectRef } from "./ledger/project-registry.js";
-import { branchProtection, protectedBranchNames, type BranchProtection } from "./protected-branches.js";
+import { coverageProtection } from "./protected-branches.js";
+import { branchCoverage, type BranchCoverage } from "./protection-anchors.js";
 import {
   SUBMISSION_DECISION_SYNTAX, accountLandedIssues, branchTip, currentHolds, describeAccountingRefusals,
   type DecisionSyntax, type IssueAccounting, type IssueAccountingRefusal,
@@ -2299,6 +2300,9 @@ export class RequestQueue {
     const finishObservation = this.beginObservation();
     try {
       if ("depends_on_id" in payload) throw { status: 400, message: "depends_on_id is retired; use depends_on_ids." };
+      if (payload.type !== undefined && !REQUEST_TYPES.includes(payload.type)) {
+        throw new RequestQueueError("invalid_command", `Unknown request type: ${String(payload.type)}.`);
+      }
       if (payload.narrative !== undefined && (
           typeof payload.narrative !== "string" || !payload.narrative.trim()
           || Buffer.byteLength(payload.narrative) > 128 * 1024 || /[\u0000\uD800-\uDFFF]/u.test(payload.narrative))) {
@@ -3000,39 +3004,29 @@ export class RequestQueue {
 
   /**
    * Whether a merge waits for approval: asked for, or its target branch is
-   * protected. Protection belongs to the repository the merge runs in, the
-   * project of its target checkout (issue 45570ad), never to the `repo` name a
-   * submitter gives; a remote merge names no local checkout and keeps its
-   * project reference. A target that resolves to no project is protected.
+   * protected in the repository the merge runs in (issue 60e5e03): a rule's
+   * anchor is in the branch's history. No checkout registration, project or
+   * execution mode enters the decision. A merge with no local repository, or
+   * one whose repository cannot show its branch unprotected, waits.
    */
-  mergeGated(target: MergeTarget, asked: boolean): boolean {
+  mergeGated(target: MergeTarget, asked: boolean, coverage?: BranchCoverage): boolean {
     if (asked || !target.base_branch) return true;
-    const projectId = this.mergeTargetProjectId(target);
-    return !projectId || protectedBranchNames(this.db, projectId).has(target.base_branch);
+    return (coverage ?? this.coverage(target)).kind !== "unprotected";
   }
 
-  /** The signed protection of the merge target's branch, or null when it is not protected. */
-  private branchProtection(target: MergeTarget): BranchProtection | null {
-    const projectId = this.mergeTargetProjectId(target);
-    return projectId && target.base_branch ? branchProtection(this.db, projectId, target.base_branch) : null;
-  }
-
-  private mergeTargetProjectId(target: MergeTarget): string | null {
-    if (target.execution_mode === "remote") {
-      const project = target.repo ? resolveProjectRef(this.db, target.repo) : null;
-      return project?.ok ? project.project.id : null;
-    }
+  private coverage(target: MergeTarget): BranchCoverage {
     const root = target.target_repo_root ?? target.cwd;
-    return root ? mergeBaseBranches(this.db, root)?.projectId ?? null : null;
+    if (!root) return { kind: "undetermined", reason: "not_a_repository" };
+    return target.base_branch ? branchCoverage(this.db, root, target.base_branch) : { kind: "unprotected" };
   }
 
   /**
-   * Refuse a local merge whose `repo` names a project other than its
-   * registered target checkout's (issue 45570ad). A name that resolves to no
+   * Refuse a merge whose `repo` names a project other than its registered
+   * target checkout's (issues 45570ad, 60e5e03). A name that resolves to no
    * project is the submission route's refusal (validateRequestProject).
    */
   assertRepoNamesTarget(target: MergeTarget): void {
-    if (target.execution_mode === "remote" || !target.repo) return;
+    if (!target.repo) return;
     const root = target.target_repo_root ?? target.cwd;
     const checkout = root ? mergeBaseBranches(this.db, root) : null;
     if (!checkout) return;
@@ -5745,7 +5739,7 @@ export class RequestQueue {
         .split("\n").filter(Boolean).map((line) => line.split(" "));
       // Issue 2ee4a7a — chain commits at or below a tip the owner signed when
       // protecting the branch are history the owner protected.
-      const tips = await heldCommits(cwd, this.branchProtection(request)?.tips ?? []);
+      const tips = await heldCommits(cwd, coverageProtection(this.coverage(request))?.tips ?? []);
       aboveTips = new Set(tips.length
         ? (await git(["rev-list", "--first-parent", newBase, "--not", oldBase, ...tips])).split(/\s+/).filter(Boolean)
         : chainParents.map(([sha]) => sha!));
@@ -5887,9 +5881,20 @@ export class RequestQueue {
    * Issue 117ba80 — the request's latest protected-base audit, or null when
    * none has run or the target is not protected now (issue 45570ad).
    */
-  baseAuditForRequest(request: MergeTarget & Pick<MandibleRequest, "id">): ProtectedBaseAudit | null {
-    if (!this.mergeGated(request, false)) return null;
-    return loadProtectedBaseAudit(this.db, request.id);
+  baseAuditForRequest(request: MergeTarget & Pick<MandibleRequest, "id">, coverage = (target: MergeTarget) => this.coverage(target)): ProtectedBaseAudit | null {
+    const audit = loadProtectedBaseAudit(this.db, request.id);
+    return audit && this.mergeGated(request, false, coverage(request)) ? audit : null;
+  }
+
+  /** Coverage for many requests read at once: one read per distinct repository and branch. */
+  coverageReader(): (target: MergeTarget) => BranchCoverage {
+    const read = new Map<string, BranchCoverage>();
+    return (target) => {
+      const key = `${target.target_repo_root ?? target.cwd ?? ""}\0${target.base_branch ?? ""}`;
+      let coverage = read.get(key);
+      if (!coverage) read.set(key, coverage = this.coverage(target));
+      return coverage;
+    };
   }
 
   /**
@@ -5901,8 +5906,9 @@ export class RequestQueue {
    */
   private async refreshBaseAudit(request: MandibleRequest, announce = true): Promise<ProtectedBaseAudit | null> {
     if (!this.allowExternalEffects || request.execution_mode === "remote" || request.type !== "merge" ||
-      !request.cwd || !request.base_branch || !request.merge_preflight_base_sha ||
-      !this.mergeGated(request, false)) return null;
+      !request.cwd || !request.base_branch || !request.merge_preflight_base_sha) return null;
+    const coverage = this.coverage(request);
+    if (!this.mergeGated(request, false, coverage)) return null;
     const observed = this.observationToken(request.id, request);
     const evidence = await this.recordedQueueMerges(request);
     const recordedMerges = new Map(
@@ -5910,7 +5916,7 @@ export class RequestQueue {
     );
     const audit = (await auditProtectedBase(this.db, {
       cwd: request.cwd, baseSha: request.merge_preflight_base_sha, recordedMerges, now: this.now(),
-      protection: this.branchProtection(request),
+      protection: coverageProtection(coverage),
       isApprovedMerge: async (sha) => {
         const record = evidence.recorded.get(sha)!;
         return (await verifyApprovedMerge(this.db, request.cwd, record, sha, record.resolved_at ?? null)).verified;
