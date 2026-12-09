@@ -197,12 +197,31 @@ export const INTERFACE_NOTES_EMBED = {
   control: "mandibleInterfaceNotes",
 } as const;
 
+/**
+ * What a mount did: the toolbar is shown; the grant link is shown, since the operator has not
+ * allowed the page's app; the daemon refused the page's origin, with its error code; or the
+ * bridge did not load or answer.
+ */
+export type EmbedMountOutcome =
+  | { kind: "mounted" }
+  | { kind: "pending" }
+  | { kind: "refused"; code: string }
+  | { kind: "unreachable" };
+
 /** `window[INTERFACE_NOTES_EMBED.control]`. Both calls are idempotent and run in the order made. */
 export interface EmbedControl {
-  /** Shows the toolbar, or the grant link, as loading the script does; resolves once the bridge has answered. */
-  mount(): Promise<void>;
+  /**
+   * Shows the toolbar, or the grant link, as loading the script does; resolves to the outcome once
+   * the bridge has answered, or to the current one when already mounted.
+   */
+  mount(): Promise<EmbedMountOutcome>;
   /** Removes everything the embed added to the page; resolves once its pending note writes have settled. */
   unmount(): Promise<void>;
+  /**
+   * The outcome of the mount the script makes when it loads. A host that loads the script awaits
+   * this rather than calling `mount()`, which would ask the bridge again after a refusal.
+   */
+  readonly loaded: Promise<EmbedMountOutcome>;
 }
 
 /** The app a loopback origin serves: the registered project whose checkout the listening process runs in, or whose source a packaged app's bundle declares. */

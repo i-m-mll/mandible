@@ -1,6 +1,6 @@
 import { onLayerEvent } from './notesShield';
 import { createRoot } from 'react-dom/client';
-import { INTERFACE_NOTES_EMBED, type EmbedControl } from '../../../src/interface-notes/contract';
+import { INTERFACE_NOTES_EMBED, type EmbedControl, type EmbedMountOutcome } from '../../../src/interface-notes/contract';
 import embedStyles from 'mandible-embed-styles';
 import { NoticeBox } from '../components/shared/NoticeBox';
 import { AgentationHost } from './AgentationHost';
@@ -15,7 +15,7 @@ import { keepOnTop } from './topLayer';
  * page's app once the bridge names it, and nothing on a page whose origin serves
  * no registered project. Both stay above everything the host page draws (`topLayer.ts`).
  * The host removes and restores them through `window.mandibleInterfaceNotes`
- * (`INTERFACE_NOTES_EMBED.control`).
+ * (`INTERFACE_NOTES_EMBED.control`), whose `mount()` resolves to what it showed.
  */
 
 const HOST_ELEMENT = 'mandible-interface-notes';
@@ -24,30 +24,35 @@ function Notice({ children }: { children: string }): JSX.Element {
   return <NoticeBox severity="error" density="compact">{children}</NoticeBox>;
 }
 
-/** What one mount added to the page, removed in reverse. */
-type Mounted = { cleanups: Array<() => void | Promise<void>> };
+/** What one mount added to the page, removed in reverse, and what it showed. */
+type Mounted = { cleanups: Array<() => void | Promise<void>>; outcome: EmbedMountOutcome };
 
 let mounted: Mounted | null = null;
-let lifecycle: Promise<void> = Promise.resolve();
+let lifecycle: Promise<unknown> = Promise.resolve();
 
-function queue(step: () => Promise<void>): Promise<void> {
-  lifecycle = lifecycle.then(step).catch((error: unknown) => console.error('Mandible interface notes failed to change state.', error));
-  return lifecycle;
+/** Runs the step after every earlier one; a step that throws rejects its own call and leaves later steps running. */
+function queue<T>(step: () => Promise<T>): Promise<T> {
+  const result = lifecycle.then(step);
+  lifecycle = result.catch((error: unknown) => console.error('Mandible interface notes failed to change state.', error));
+  return result;
 }
 
-async function mount(): Promise<void> {
-  if (mounted || window.top !== window || document.querySelector(HOST_ELEMENT)) return;
-  const current: Mounted = { cleanups: [] };
-  mounted = current;
+async function mount(): Promise<EmbedMountOutcome> {
+  if (mounted) return mounted.outcome;
+  if (window.top !== window) return { kind: 'refused', code: 'not_top_level' };
+  if (document.querySelector(HOST_ELEMENT)) return { kind: 'mounted' };
   const daemonOrigin = new URL(import.meta.url).origin;
   const connection = await connectToBridge(daemonOrigin);
-  if (!connection) {
-    mounted = null;
-    return;
+  if (connection.kind === 'unreachable') return connection;
+  if (connection.kind === 'refused') {
+    console.error(`Mandible refused interface notes for ${window.location.origin}: ${connection.code}`);
+    return connection;
   }
+  const current: Mounted = { cleanups: [], outcome: { kind: connection.kind === 'pending' ? 'pending' : 'mounted' } };
+  mounted = current;
   if (connection.kind === 'pending') {
     showGrantLink(current, daemonOrigin);
-    return;
+    return current.outcome;
   }
   const { identity, transport } = connection;
   // Closing the bridge settles the store's queued writes, which then stay persisted for the next mount.
@@ -66,6 +71,7 @@ async function mount(): Promise<void> {
   mountTree(current, root, <><AgentationHost appName={identity.project.name} /><InterfaceNotesMenu ports={ports} /></>);
   const stop = startInterfaceNotes();
   current.cleanups.push(() => { stop(); });
+  return current.outcome;
 }
 
 async function unmount(): Promise<void> {
@@ -125,8 +131,13 @@ function createHost(current: Mounted): ShadowRoot {
   return root;
 }
 
-const control: EmbedControl = { mount: () => queue(mount), unmount: () => queue(unmount) };
-(window as unknown as Record<string, EmbedControl>)[INTERFACE_NOTES_EMBED.control] = control;
+const mountOnLoad = () => queue(mount);
+const loaded = document.body
+  ? mountOnLoad()
+  : new Promise<EmbedMountOutcome>((resolve, reject) =>
+    document.addEventListener('DOMContentLoaded', () => mountOnLoad().then(resolve, reject), { once: true }));
+// The queue has logged a mount that threw; a host that awaits `loaded` still sees the rejection.
+loaded.catch(() => undefined);
 
-if (document.body) void control.mount();
-else document.addEventListener('DOMContentLoaded', () => void control.mount(), { once: true });
+const control: EmbedControl = { mount: () => queue(mount), unmount: () => queue(unmount), loaded };
+(window as unknown as Record<string, EmbedControl>)[INTERFACE_NOTES_EMBED.control] = control;

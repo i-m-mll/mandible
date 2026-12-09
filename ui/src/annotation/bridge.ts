@@ -8,7 +8,7 @@ import {
 } from '../../../src/interface-notes/contract';
 import { browserSessionFetch } from '../client-auth-token';
 import { SSEClient } from '../sse-client';
-import { BRIDGE_MESSAGE, BRIDGE_OPERATIONS, isBridgeMessage, type BridgeOperation, type BridgeToEmbed, type EmbedToBridge } from './bridgeProtocol';
+import { BRIDGE_MESSAGE, BRIDGE_OPERATIONS, isBridgeMessage, type BridgeAccess, type BridgeOperation, type BridgeToEmbed, type EmbedToBridge } from './bridgeProtocol';
 import { apiTransport } from './interfaceNotesApi';
 import { interfaceNotesJson, InterfaceNotesApiError, type InterfaceNoteDraft, type InterfaceNotesTransport } from './notesTransport';
 
@@ -18,8 +18,6 @@ import { interfaceNotesJson, InterfaceNotesApiError, type InterfaceNoteDraft, ty
  * hello, for the app and project the operator allowed for that window's origin, and
  * performs only note operations, on that app's notes and that project's issues.
  */
-
-export type BridgeAccess = { kind: 'granted'; identity: EmbedIdentity } | { kind: 'pending' } | { kind: 'none' };
 
 /** What the bridge reaches outside itself; the frame wires the real window and API, tests substitute them. */
 export interface BridgeDeps {
@@ -118,10 +116,10 @@ export function createBridge(deps: BridgeDeps): (event: BridgeEvent) => void {
             reconnected: () => reply({ kind: BRIDGE_MESSAGE, type: 'reconnected' }),
           });
         }
-        reply({ kind: BRIDGE_MESSAGE, type: 'identity', identity: access.kind === 'granted' ? access.identity : null, pending: access.kind === 'pending' });
+        reply({ kind: BRIDGE_MESSAGE, type: 'identity', access });
       }, (error: unknown) => {
         console.error('Identifying the embedding page failed.', error);
-        reply({ kind: BRIDGE_MESSAGE, type: 'identity', identity: null, pending: false });
+        reply({ kind: BRIDGE_MESSAGE, type: 'identity', access: { kind: 'refused', code: error instanceof InterfaceNotesApiError && error.code ? error.code : 'identity_failed' } });
       });
       return;
     }
@@ -143,7 +141,10 @@ async function access(origin: string): Promise<BridgeAccess> {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ origin }),
   });
   if (response.status === 403) return { kind: 'pending' };
-  if (response.status === 404 || response.status === 400) return { kind: 'none' };
+  if (response.status === 404 || response.status === 400) {
+    const body = await response.json().catch(() => null) as { error?: unknown } | null;
+    return { kind: 'refused', code: typeof body?.error === 'string' ? body.error : `http_${response.status}` };
+  }
   return { kind: 'granted', identity: await interfaceNotesJson<EmbedIdentity>(response, 'Identifying the page') };
 }
 

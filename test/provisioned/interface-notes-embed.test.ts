@@ -43,7 +43,7 @@ addEventListener('message', (event) => {
   const data = event.data;
   if (!data || data.kind !== 'mandible-interface-notes') return;
   const reply = (message) => event.source.postMessage({ kind: 'mandible-interface-notes', ...message }, event.origin);
-  if (data.type === 'hello') return reply({ type: 'identity', identity: { app: 'studio:web', project: { id: 'prj_studio', key: 'studio', name: 'Studio' } } });
+  if (data.type === 'hello') return reply({ type: 'identity', access: { kind: 'granted', identity: { app: 'studio:web', project: { id: 'prj_studio', key: 'studio', name: 'Studio' } } } });
   if (data.type !== 'call') return;
   if (data.operation === 'create') {
     const input = data.args[0];
@@ -184,18 +184,21 @@ it('removes everything it added when the host unmounts it, and works again once 
     .map((selector) => document.querySelectorAll(selector).length));
   const listeners = () => tab.evaluate(() => (window as unknown as { testListeners: number }).testListeners);
   const mountedListeners = await listeners();
+  // The mount the script made when it loaded.
+  expect(await tab.evaluate(() => (window as unknown as Record<string, { loaded: Promise<unknown> }>).mandibleInterfaceNotes.loaded))
+    .toEqual({ kind: 'mounted' });
   const control = (call: 'mount' | 'unmount') => tab.evaluate((name) =>
     (window as unknown as Record<string, Record<string, () => Promise<void>>>).mandibleInterfaceNotes[name](), call);
   await control('unmount');
   expect(await added()).toEqual([0, 0, 0]);
   // A second unmount, and a mount made while an unmount is still running, act in order.
   await control('unmount');
-  await tab.evaluate(() => {
-    const embed = (window as unknown as Record<string, Record<string, () => Promise<void>>>).mandibleInterfaceNotes;
+  expect(await tab.evaluate(() => {
+    const embed = (window as unknown as Record<string, Record<string, () => Promise<unknown>>>).mandibleInterfaceNotes;
     void embed.mount();
     void embed.unmount();
     return embed.mount();
-  });
+  })).toEqual({ kind: 'mounted' });
   expect(await added()).toEqual([1, 1, 1]);
   expect(await listeners()).toBe(mountedListeners);
   await noteAndSend(tab, created, '#panel-title', 'After a remount');
