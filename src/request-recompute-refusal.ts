@@ -82,6 +82,22 @@ function explain(refusal: RecomputeRefusal): string {
         "The base branch has not moved, so the retained candidate is stale for some other reason: the pin " +
         `or preflight record no longer matches the reviewed inputs. ${REQUEUE}`
       );
+    case "base_not_descendant":
+      return (
+        `${text(detail.base_branch) ?? "The base branch"} was rewritten: the reviewed base ` +
+        `${shortSha(detail.old_base)} is no longer in its history. ${REQUEUE}`
+      );
+    case "reviewed_base_unborn":
+      return (
+        `This request was reviewed before ${text(detail.base_branch) ?? "the base branch"} had any commit, so its ` +
+        "candidate cannot be carried onto the current base. Submit a fresh request."
+      );
+    case "base_history_unresolvable":
+      return (
+        `Git could not compare the reviewed base ${shortSha(detail.old_base)} with the current base ` +
+        `${shortSha(detail.new_base)}${text(detail.error) ? ` (${text(detail.error)})` : ""}. ` +
+        "Retry the approval; if it persists, check repo and daemon health."
+      );
     case "base_transition_unaccounted":
       return explainBaseTransition(detail);
     case "recomputed_preflight_unavailable":

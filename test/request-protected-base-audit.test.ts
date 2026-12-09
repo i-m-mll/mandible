@@ -7,7 +7,8 @@ import { waitUntil } from "./helpers/wait-until.js";
  * a merge request's protected base since the newest recorded Mandible merge
  * must be signed with an operator `ssh_key` credential; anything else is
  * listed on the request. A human approval refuses only findings it had not
- * shown; an approval with no human reviewer refuses any finding.
+ * shown; an approval with no human reviewer refuses any finding. An
+ * unprotected target has no audit (issue 45570ad).
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -15,7 +16,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { RequestQueue } from "../src/request-queue.js";
 import type { Db } from "../src/db.js";
-import { advanceMainViaAuthorizedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential, createRequestCheckRepo, createMigratedDb, git, registerWorkRepo, writeFile } from "./helpers/request-queue-fixtures.js";
+import { advanceMainViaAuthorizedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential, createLedgerProject, createRequestCheckRepo, createMigratedDb, git, registerWorkRepo, writeFile } from "./helpers/request-queue-fixtures.js";
 import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 
 function directCommit(repo: string, file: string, message: string, sign: "operator" | "none" | string): string {
@@ -30,6 +31,7 @@ function directCommit(repo: string, file: string, message: string, sign: "operat
 function fixture() {
   const repo = createRequestCheckRepo();
   const db = createMigratedDb();
+  const projectId = createLedgerProject(db, repo).project.id;
   const calls: unknown[] = [];
   const queue = new RequestQueue({
     db,
@@ -47,6 +49,9 @@ function fixture() {
     .trim().split(/\s+/)[1]!;
   return {
     repo, db, queue, calls, strangerKey, strangerFingerprint,
+    unprotect() {
+      db.prepare("DELETE FROM project_protected_branches WHERE project_id = ?").run(projectId);
+    },
     submit(branch: string) {
       return queue.submit({ ...REQUEST_MERGE_REVIEW,
         type: "merge",
@@ -84,7 +89,7 @@ describe("protected-base history audit", () => {
       const stranger = directCommit(f.repo, "stranger.txt", "Commit signed by another key", f.strangerKey);
 
       const request = await f.submit("feature/topic");
-      const audit = f.queue.baseAuditForRequest(request.id)!;
+      const audit = f.queue.baseAuditForRequest(request)!;
       expect(audit).toMatchObject({
         status: "unexpected",
         base_sha: git(f.repo, ["rev-parse", "main"]),
@@ -143,9 +148,34 @@ describe("protected-base history audit", () => {
       git(f.repo, ["reset", "--hard", first]);
 
       const request = await f.submit("feature/topic");
-      expect(f.queue.baseAuditForRequest(request.id)).toMatchObject({
+      expect(f.queue.baseAuditForRequest(request)).toMatchObject({
         status: "unexpected", baseline_sha: first, unexpected: [], missing_merges: [second],
       });
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("has no audit on an unprotected target, and approval does not refuse on its history", async () => {
+    const f = fixture();
+    try {
+      commitOnBranch(f.repo, "feature/landed", { "landed.txt": "landed\n" });
+      commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
+      commitOnBranch(f.repo, "feature/fresh", { "fresh.txt": "fresh\n" });
+      advanceMainViaAuthorizedMerge(f.db, f.repo, "feature/landed", "merge-landed");
+      directCommit(f.repo, "unsigned.txt", "Unsigned direct commit", "none");
+      // Stored while the target was protected; unprotecting it hides the audit.
+      const request = await f.submit("feature/topic");
+      expect(storedAudit(f.db, request.id)?.status).toBe("unexpected");
+      f.unprotect();
+      expect(f.queue.baseAuditForRequest(request)).toBeNull();
+
+      const fresh = await f.submit("feature/fresh");
+      expect(storedAudit(f.db, fresh.id)).toBeNull();
+
+      directCommit(f.repo, "later.txt", "Later unsigned commit", "none");
+      await approveFixtureRequest(f.queue, request.id);
+      await waitUntil(() => f.calls.length === 1, "the merge executor to run");
     } finally {
       await f.cleanup();
     }

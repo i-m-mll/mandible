@@ -117,15 +117,15 @@ function acceptanceExecutor(input: CandidateAcceptanceInput) {
 
 beforeEach(() => {
   inspector = createServiceDefinitionInspector();
-  repo = trackTempPath(fs.mkdtempSync(path.join(os.tmpdir(), "mandible-self-update-repo-")));
+  repo = trackTempPath(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mandible-self-update-repo-"))));
   selfUpdateRepo.copyInto(repo);
   home = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-self-update-home-"));
   vi.stubEnv("MANDIBLE_HOME", home);
   db = createMigratedDb();
   operatorId = configureSigningCredential(db, repo).operatorId;
   fs.appendFileSync(path.join(repo, ".git", "info", "exclude"), "\n.mandible-test-signing-key*\n");
-  registerWorkRepo(db, repo);
   projectId = createLedgerProject(db, repo).project.id;
+  registerWorkRepo(db, repo);
   git(repo, ["config", "core.hooksPath", ".git/hooks"]);
   // This repository self-updates the installation, as `mandible` does.
   db.prepare("UPDATE request_hooks SET repo_pattern = ? WHERE id = 'builtin-mandible-rebuild'").run(path.basename(repo));

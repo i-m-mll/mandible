@@ -2,7 +2,8 @@
  * Issue 117ba80 — protected-base history audit.
  *
  * Runs only where Mandible already reads a protected base for a merge request
- * (submission, candidate refresh, and approval just before execution). It
+ * (submission, candidate refresh, and approval just before execution); a
+ * merge into an unprotected branch has no audit (issue 45570ad). It
  * walks the base's first-parent history back to the newest recorded Mandible
  * merge into that repo and branch, the last tip Mandible knows, so it is
  * incremental and needs no state of its own beyond the stored result. A

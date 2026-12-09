@@ -606,14 +606,15 @@ function findRegisteredRepo(
 /**
  * Issue c98cd80 — the branches a merge request into this registered
  * repository may target: its project's protected branches and its checkout's
- * default branch. Null when no checkout of a project has this root.
+ * default branch, with that project. Null when no checkout of a project has
+ * this root.
  */
-export function mergeBaseBranches(db: Db, repoRoot: string): { protectedBranches: Set<string>; defaultBranch: string | null } | null {
+export function mergeBaseBranches(db: Db, repoRoot: string): { projectId: string; protectedBranches: Set<string>; defaultBranch: string | null } | null {
   const normalized = normalizeExistingPath(repoRoot) ?? path.resolve(repoRoot);
   const rows = db.prepare("SELECT root, project_id, default_branch FROM ledger_project_checkouts").all() as Array<{ root: string; project_id: string; default_branch: string }>;
   const checkout = rows.find((row) => row.root === normalized) ?? rows.find((row) => normalizeExistingPath(row.root) === normalized);
   if (!checkout) return null;
-  return { protectedBranches: protectedBranchNames(db, checkout.project_id), defaultBranch: checkout.default_branch.trim() || null };
+  return { projectId: checkout.project_id, protectedBranches: protectedBranchNames(db, checkout.project_id), defaultBranch: checkout.default_branch.trim() || null };
 }
 
 /** The base a merge request names none for: the checkout's default branch, else the project's only protected branch. */

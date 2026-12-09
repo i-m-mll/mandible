@@ -86,7 +86,7 @@ it("a pending merge still approves after a direct commit, and the base audit sta
   expect(git(r.repo, ["rev-parse", "main^1"])).toBe(direct);
   expect(git(r.repo, ["rev-parse", "main^2"])).toBe(pending.merge_head_sha);
   const later = await r.submit("feature/after-direct-commit");
-  expect(await r.queue.baseAuditForRequest(later.id)).toMatchObject({ status: "clean", unexpected: [] });
+  expect(await r.queue.baseAuditForRequest(later)).toMatchObject({ status: "clean", unexpected: [] });
 });
 
 it("refuses with nothing changed and no touch when nothing is staged or the branch is not protected", async () => {

@@ -1,0 +1,135 @@
+/**
+ * @vitest-environment node
+ *
+ * Issue 45570ad (review F1) — whether a merge's target is protected is read
+ * from the repository it runs in, never from the `repo` name its submitter
+ * gives. A request naming another project is refused, and a row stored with
+ * such a name still gets the protected checks.
+ */
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { RequestQueue } from "../src/request-queue.js";
+import { composeMergeMessage } from "../src/request-change-message.js";
+import type { RequestLifecycleActor } from "../src/types.js";
+import {
+  REQUEST_COMMAND_REVIEW, REQUEST_MERGE_REVIEW, advanceMainViaAuthorizedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential,
+  createLedgerProject, createMigratedDb, createRequestCheckRepo, git, registerWorkRepo, writeFile,
+} from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
+
+/** Project P protects main in the checkout the merges run in; project D, elsewhere, protects nothing. */
+function fixture() {
+  const repo = createRequestCheckRepo();
+  const decoyRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mandible-decoy-")));
+  execFileSync("git", ["init", "-q", "-b", "main", decoyRoot]);
+  const db = createMigratedDb();
+  const project = createLedgerProject(db, repo).project;
+  const decoy = createLedgerProject(db, decoyRoot).project;
+  db.prepare("DELETE FROM project_protected_branches WHERE project_id = ?").run(decoy.id);
+  const calls: Array<NodeJS.ProcessEnv | undefined> = [];
+  const queue = new RequestQueue({
+    db,
+    executor: async (options) => {
+      calls.push(options.env);
+      return { exit_code: 1, signal: null, stdout: "", stderr: "fixture stop\n", output: "fixture stop\n", started_at: Date.now(), finished_at: Date.now() };
+    },
+    hookManager: createNoopHookManager(),
+  });
+  registerWorkRepo(db, repo);
+  configureSigningCredential(db, repo);
+  return {
+    repo, db, queue, calls, decoyKey: decoy.project_key,
+    setMainProtected(on: boolean) {
+      if (on) db.prepare("INSERT OR IGNORE INTO project_protected_branches (project_id, branch, created_at) VALUES (?, 'main', 0)").run(project.id);
+      else db.prepare("DELETE FROM project_protected_branches WHERE project_id = ?").run(project.id);
+    },
+    submit(branch: string, repoRef: string, approvalRequired: boolean) {
+      return queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", approval_required: approvalRequired,
+        command: `mandible auth merge ${branch} --into main`, title: `Merge ${branch}`, repo: repoRef, cwd: repo,
+        base_branch: "main", head_branch: branch, merge_head_sha: git(repo, ["rev-parse", branch]) });
+    },
+    async cleanup() {
+      await queue.dispose();
+      db.close();
+      fs.rmSync(repo, { recursive: true, force: true });
+      fs.rmSync(decoyRoot, { recursive: true, force: true });
+    },
+  };
+}
+
+describe("merge target protection", () => {
+  it("refuses a merge whose repo names a project other than its checkout's", async () => {
+    const f = fixture();
+    try {
+      commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
+      for (const approval of [true, false]) {
+        await expect(f.submit("feature/topic", f.decoyKey, approval)).rejects.toThrow(/is not the project of the repository/);
+      }
+      expect(f.db.prepare("SELECT COUNT(*) AS n FROM requests").get()).toEqual({ n: 0 });
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("refuses an update that makes a request a merge whose repo names another project", async () => {
+    const f = fixture();
+    try {
+      commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
+      const request = await f.queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "config-change", command: "git config core.autocrlf false",
+        title: "Set a repository option", repo: f.decoyKey, cwd: f.repo });
+      await expect(f.queue.update(request.id, { type: "merge", base_branch: "main", head_branch: "feature/topic" }))
+        .rejects.toThrow(/is not the project of the repository/);
+      expect((await f.queue.getRequest(request.id))?.type).toBe("config-change");
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("keeps the protected checks for a stored request whose repo names another project", async () => {
+    const f = fixture();
+    try {
+      commitOnBranch(f.repo, "feature/landed", { "landed.txt": "landed\n" });
+      commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
+      commitOnBranch(f.repo, "feature/quiet", { "quiet.txt": "quiet\n" });
+      advanceMainViaAuthorizedMerge(f.db, f.repo, "feature/landed", "merge-landed");
+      // A row stored before submission checked the name against the checkout.
+      (f.queue as unknown as { assertRepoNamesTarget(): void }).assertRepoNamesTarget = () => {};
+      const request = await f.submit("feature/topic", f.decoyKey, true);
+      expect(f.queue.baseAuditForRequest(request)).not.toBeNull();
+      expect((await f.submit("feature/quiet", f.decoyKey, false)).approval_required).toBe(true);
+
+      git(f.repo, ["checkout", "main"]);
+      writeFile(f.repo, "rogue.txt", "rogue\n");
+      git(f.repo, ["add", "rogue.txt"]);
+      git(f.repo, ["-c", "commit.gpgsign=false", "commit", "-m", "Rogue unsigned commit"]);
+      await expect(approveFixtureRequest(f.queue, request.id)).rejects.toThrow(/Refusal: base_transition_unaccounted/);
+      expect(f.calls).toHaveLength(0);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("does not publish an ungated merge into a checkout protected after submission, whatever its repo names", async () => {
+    const f = fixture();
+    try {
+      commitOnBranch(f.repo, "feature/quiet", { "quiet.txt": "quiet\n" });
+      (f.queue as unknown as { assertRepoNamesTarget(): void }).assertRepoNamesTarget = () => {};
+      f.setMainProtected(false);
+      const request = await f.submit("feature/quiet", f.decoyKey, false);
+      expect(request.approval_required).toBe(false);
+      f.setMainProtected(true);
+
+      const merge = git(f.repo, ["-c", "commit.gpgsign=false", "commit-tree", request.merge_candidate_tree_sha!,
+        "-p", request.merge_preflight_base_sha!, "-p", request.merge_head_sha!, "-m", composeMergeMessage(request)]);
+      const actor: RequestLifecycleActor = { user_id: request.requested_by_user_id!, evidence_method: "api_token" };
+      await expect(f.queue.executeUngated(request.id, merge, actor, f.queue.lifecycleRevision(request.id)!,
+        f.queue.requestResponsibility(request).custody_generation)).rejects.toThrow(/became protected/);
+      expect(git(f.repo, ["rev-parse", "main"])).toBe(request.merge_preflight_base_sha);
+    } finally {
+      await f.cleanup();
+    }
+  });
+});

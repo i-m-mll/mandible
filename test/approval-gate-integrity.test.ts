@@ -37,7 +37,7 @@ describe("only the approved merge of a request completes it", () => {
       held.release();
       await settle(r.queue);
       expect(completed(r, request.id)).toBe(false);
-      const audit = await r.queue.baseAuditForRequest((await r.submit("feature/forged-report-later")).id);
+      const audit = await r.queue.baseAuditForRequest(await r.submit("feature/forged-report-later"));
       expect(audit?.baseline_sha).not.toBe(forged);
     } finally { await r.dispose(); }
   });
@@ -75,7 +75,7 @@ describe("only the approved merge of a request completes it", () => {
           VALUES ('forged-baseline-request', NULL, 'merge', 'mandible auth merge feature/forged-baseline --into main', 'Forged', ?, ?, 'main', 'feature/forged-baseline', ?, 'completed', 0,
             100, 100, 100, 1000, '', 'daemon', 0, 0, 0, ?, 'forged-baseline')`).run(r.repo, path.basename(r.repo), head, r.operatorId);
         plainMove(r.repo, forged);
-        const audit = await r.queue.baseAuditForRequest((await r.submit("feature/after-forged-baseline")).id);
+        const audit = await r.queue.baseAuditForRequest(await r.submit("feature/after-forged-baseline"));
         expect(audit?.status).toBe("unexpected");
         expect(audit?.unexpected.map((commit) => commit.sha)).toContain(forged);
       } finally { await r.dispose(); }
@@ -163,7 +163,7 @@ describe("a signer revoked later still counts for merges recorded before its rev
     try {
       const { sha, credentialId } = await recordedExternalMerge(r, Date.now() + 60_000);
       revokeCredential(r.db, credentialId);
-      const audit = await r.queue.baseAuditForRequest((await r.submit("feature/after-revocation")).id);
+      const audit = await r.queue.baseAuditForRequest(await r.submit("feature/after-revocation"));
       expect(audit?.unexpected.map((commit) => commit.sha)).toContain(sha);
     } finally { await r.dispose(); }
   });

@@ -155,13 +155,15 @@ export function registerRequestRoutes(
     try {
       const actions = normalizeRequestActionInputs(body.actions);
       const resolved = resolveRequestCheckPayload(db, payload);
+      const target = { ...resolved, target_repo_root: resolved.cwd ? (await probeRepoRootFromGitCommonDir(resolved.cwd)).root : null };
+      requestQueue.assertRepoNamesTarget(target);
       const report = (await requestQueue.checkMergeIndependence(resolved));
       const preview = await requestQueue.previewIssueAccounting(resolved, report, actions);
       const narrativeProblems = typeof body.narrative === "string" ? await requestCheckNarrativeProblems(db, resolved, body.narrative) : null;
       res.status(200).json({
         check: report,
         narrative_problems: narrativeProblems,
-        gated: requestQueue.mergeGated(resolved.repo, resolved.base_branch, body.approval_required === true),
+        gated: requestQueue.mergeGated(target, body.approval_required === true),
         issue_accounting: preview?.issue_accounting ?? null,
         issue_accounting_refusal: preview && !preview.ok ? { message: preview.message, refusals: preview.refusals } : null,
       });
@@ -411,7 +413,7 @@ export function registerRequestRoutes(
       candidate_acceptance: requestQueue.candidateAcceptanceForRequest(request),
       publication_blocker: await requestQueue.publicationBlockerForRequest(request),
       // Issue 117ba80 — protected-base commits that are neither Mandible merges nor operator-signed.
-      base_audit: requestQueue.baseAuditForRequest(request.id),
+      base_audit: requestQueue.baseAuditForRequest(request),
       ...requestAttributionReadFields(new AttributionReadResolver(db), request),
       action_count: requestQueue.countActions(request.id),
       actions: requestQueue.listActions(request.id),
@@ -953,7 +955,7 @@ export function registerRequestRoutes(
         convergence: requestQueue.convergenceForRequest(r.id),
         candidate_acceptance: requestQueue.candidateAcceptanceForRequest(r),
         publication_blocker: publicationBlockers.get(r.id) ?? null,
-        base_audit: requestQueue.baseAuditForRequest(r.id),
+        base_audit: requestQueue.baseAuditForRequest(r),
         execution_attempts: listRequestExecutionAttempts(db, r.id),
         return_cause: latestRequestReturnCause(db, r.id),
         ...requestAttributionReadFields(attributionResolver, r),
