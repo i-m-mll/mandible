@@ -238,7 +238,6 @@ interface ParserSourceSnapshotBase {
   byteLength: number;
   completeLineCount: number;
   tailHash: string;
-  filesystemDevice: string;
   filesystemInode: string;
 }
 

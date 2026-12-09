@@ -6,6 +6,7 @@ import { applicationIdentity, applicationRootIdentity, assertInstalledApplicatio
 import { daemonPreflightCommand, readDaemonPreflight } from './daemon-preflight.mjs';
 import { runRuntimeCommand, runtimeObservationTimeout } from './runtime-observation.mjs';
 import { serviceInstallationContext } from './service-definitions.mjs';
+import { sameDurableIdentity } from './durable-identity.mjs';
 
 export function stagedInstallPaths(binding) {
   const scope = `${binding.requestId}-${binding.executionId}`;
@@ -16,7 +17,7 @@ export function stagedInstallPaths(binding) {
 
 export function assertApplicationRoot(root, identity) {
   const actual = applicationRootIdentity(root);
-  if (!identity || actual.dev !== identity.dev || actual.ino !== identity.ino) throw new Error('Application root ownership changed.');
+  if (!sameDurableIdentity(identity, actual)) throw new Error('Application root ownership changed.');
 }
 
 const preparedApplications = new WeakMap();

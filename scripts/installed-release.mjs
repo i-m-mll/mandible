@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { durableIdentity, sameDurableIdentity } from './durable-identity.mjs';
 
 export const RELEASE_SCHEMA = 'mandible-installed-release@1';
 const VERIFICATION_SCHEMA = 'mandible-installed-verification@1';
@@ -52,7 +53,7 @@ export function applicationIdentity(app) { return inspectApplication(app); }
 export function applicationRootIdentity(root) {
   const stat = fs.lstatSync(root);
   if (!stat.isDirectory() || stat.isSymbolicLink() || fs.realpathSync(root) !== root) throw new Error('Application root must be a canonical directory.');
-  return Object.freeze({ dev: stat.dev, ino: stat.ino });
+  return durableIdentity(stat);
 }
 
 /** Record the identity of an app whose exact package digest was already verified. */
@@ -60,14 +61,22 @@ export function installedApplicationVerification(app, packageSha256, manifestSha
   return Object.freeze({ schema: VERIFICATION_SCHEMA, identity: applicationRootIdentity(app), manifestSha256, packageSha256 });
 }
 
+/** The recorded receipt, or null when the owner has none of this schema. */
+export function installationReceipt(verification) {
+  return verification?.schema === VERIFICATION_SCHEMA && /^[a-f0-9]{64}$/.test(verification.packageSha256 ?? '') ? verification : null;
+}
+
+/** The cheap check that a receipt still describes the app: root identity and manifest digest. */
+export function installedApplicationVerificationHolds(resources, verification) {
+  const actual = installedApplicationVerification(path.resolve(resources, '../..'), verification.packageSha256);
+  return sameDurableIdentity(verification.identity, actual.identity) && actual.manifestSha256 === verification.manifestSha256;
+}
+
 export function assertInstalledApplicationVerification(resources, verification) {
-  if (verification?.schema !== VERIFICATION_SCHEMA || !/^[a-f0-9]{64}$/.test(verification.packageSha256 ?? '')) {
+  if (!installationReceipt(verification)) {
     throw new Error('Application has no verified installation receipt. Install or repair the owned app before starting its services.');
   }
-  const app = path.resolve(resources, '../..');
-  const actual = installedApplicationVerification(app, verification.packageSha256);
-  if (actual.identity.dev !== verification.identity?.dev || actual.identity.ino !== verification.identity?.ino
-      || actual.manifestSha256 !== verification.manifestSha256) {
+  if (!installedApplicationVerificationHolds(resources, verification)) {
     throw new Error('Application root or manifest differs from the verified installation receipt.');
   }
 }

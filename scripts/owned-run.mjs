@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { withLifecycleLock, recordProcess, matchProcess, assertLifecycleLockHeld } from './lifecycle-lock.mjs';
 import { runSupervisedCommand } from './process-group-supervisor.mjs';
+import { durableIdentity, isDurableIdentity, sameDurableIdentity } from './durable-identity.mjs';
 export { processIdentity, recordProcess, matchProcess, recoverLifecycleLock } from './lifecycle-lock.mjs';
 
 export const OWNED_RUN_SCHEMA = 'mandible-owned-run@1';
@@ -31,7 +32,7 @@ export function createOwnedRun({ root, instanceId, project, workUnit, outputs, d
   if (new Set(paths).size !== paths.length || paths.some(a => paths.some(b => a !== b && a.startsWith(`${b}${path.sep}`)))) throw new Error('Owned outputs must not overlap');
   return {
     schema, runId, revision: 1,
-    root: fs.realpathSync(root), rootIdentity: { dev: stat.dev, ino: stat.ino },
+    root: fs.realpathSync(root), rootIdentity: durableIdentity(stat),
     instanceId, project, workUnit, state: 'creating', disposable,
     processOwner: recordProcess(process.pid),
     outputs: outputs.map(output => ({ ...output, disposition: 'pending' })),
@@ -109,7 +110,7 @@ export function ownedRunIdentityMatches(root, run) {
   const stat = fs.lstatSync(root);
   return stat.isDirectory() && isOwnedRunSchema(run.schema) && run.root === fs.realpathSync(root)
     && !stat.isSymbolicLink() && fs.realpathSync(root) === run.root
-    && stat.dev === run.rootIdentity?.dev && stat.ino === run.rootIdentity?.ino;
+    && sameDurableIdentity(run.rootIdentity, stat);
 }
 
 const identityMatches = ownedRunIdentityMatches;
@@ -131,13 +132,13 @@ export function ownedRunInventory(root, relative, hashBytes = true) {
   const target = contained(root, relative, true);
   let stat;
   try { stat = fs.lstatSync(target); } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
-  if (stat.isSymbolicLink()) return [{ path: relative, kind: 'symlink', link: fs.readlinkSync(target), dev: stat.dev, ino: stat.ino }];
+  if (stat.isSymbolicLink()) return [{ path: relative, kind: 'symlink', link: fs.readlinkSync(target), ...durableIdentity(stat) }];
   if (stat.isDirectory()) return [
     ...fs.readdirSync(target).flatMap(child => ownedRunInventory(root, path.join(relative, child), hashBytes)),
-    { path: relative, kind: 'directory', dev: stat.dev, ino: stat.ino },
+    { path: relative, kind: 'directory', ...durableIdentity(stat) },
   ];
   if (!stat.isFile()) throw new Error(`Unclassified owned entry: ${target}`);
-  return [{ path: relative, kind: 'file', size: stat.size, dev: stat.dev, ino: stat.ino,
+  return [{ path: relative, kind: 'file', size: stat.size, ...durableIdentity(stat),
     ...(hashBytes ? { sha256: createHash('sha256').update(fs.readFileSync(target)).digest('hex') } : {}) }];
 }
 
@@ -251,13 +252,13 @@ function validOwnedRunOutcome(file, receipt) {
     && /^[a-zA-Z0-9-]+$/.test(receipt.runId ?? '') && fs.realpathSync(file) === path.join(path.dirname(receipt.root), '.receipts', `${receipt.runId}.json`)
     && ['accepted', 'assessed', 'failed', 'abandoned'].includes(receipt.outcome) && (receipt.outcome !== 'accepted' || receipt.converged === true)
     && ['pending', 'completed'].includes(receipt.cleanup) && /^[a-f0-9]{64}$/.test(receipt.manifestDigest ?? '')
-    && Number.isSafeInteger(receipt.rootIdentity?.dev) && Number.isSafeInteger(receipt.rootIdentity?.ino);
+    && isDurableIdentity(receipt.rootIdentity);
 }
 
 function matchesOutcomeOwner(run, receipt) {
   return run?.runId === receipt.runId && run.schema === receipt.schema && run.root === receipt.root
     && run.instanceId === receipt.instanceId && run.project === receipt.project && run.workUnit === receipt.workUnit
-    && run.rootIdentity?.dev === receipt.rootIdentity.dev && run.rootIdentity?.ino === receipt.rootIdentity.ino;
+    && sameDurableIdentity(receipt.rootIdentity, run.rootIdentity);
 }
 
 /** Recover a durable disposition after interruption without relying on older metadata. */
@@ -345,7 +346,7 @@ export function cleanupOwnedRun(metadataFile, { apply = false, inspect = inspect
     const target = contained(root, file.path, file.kind === 'symlink');
     let stat;
     try { stat = fs.lstatSync(target); } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
-    if (stat.dev !== file.dev || stat.ino !== file.ino
+    if (!sameDurableIdentity(file, stat)
       || (file.kind === 'directory' && !stat.isDirectory())
       || (file.kind === 'symlink' && (!stat.isSymbolicLink() || fs.readlinkSync(target) !== file.link))
       || (file.kind === 'file' && (!stat.isFile() || stat.size !== file.size || (file.sha256 && createHash('sha256').update(fs.readFileSync(target)).digest('hex') !== file.sha256)))) {

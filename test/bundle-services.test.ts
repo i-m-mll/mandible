@@ -5,7 +5,7 @@ import path from 'node:path';
 import { admitBundleOwner, bundleLaunchAllowed, bundleRuntimeCommand, readBundleOwner } from '../scripts/bundle-services.mjs';
 import { serviceInstallationContext } from '../scripts/service-definitions.mjs';
 import { RuntimeObservationError } from '../scripts/runtime-observation.mjs';
-import { installedApplicationVerification } from '../scripts/installed-release.mjs';
+import { applicationIdentity, assertInstalledApplicationVerification, installedApplicationVerification } from '../scripts/installed-release.mjs';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -25,7 +25,7 @@ function fixture() {
   const inspect = async () => ({ status: { state: 'stopped', healthy: false }, trusted: { error: 'no trust' }, backendPortOpen: false, backendJob: { loaded: false } });
   const options = { context, release, launchMode: 'manual', session: () => 'login-1',
     initialize: async () => { events.push('initialize'); },
-    verifyInstallation: (app: string) => installedApplicationVerification(app, 'c'.repeat(64)),
+    verifyInstallation: (app: string) => installedApplicationVerification(app, applicationIdentity(app)),
     inspect, waitReady: inspect, previewCount: () => 0, reloadGateway: () => { events.push('reload-gateway'); },
     configureGateway: () => { events.push('gateway-config'); return { adminRestartRequired: false }; },
     restartGateway: () => { events.push('restart-gateway'); },
@@ -62,17 +62,38 @@ it('starts from existing mutable state, refuses duplicate/replacement ownership 
   expect(fs.readFileSync(configFile, 'utf8')).toBe(configuration);
 });
 
-it('checks the verified bundle manifest before starting an existing registration', async () => {
+it('admits a receipt across a reboot, re-proves a byte-identical copy, and refuses changed bytes without touching the owner', async () => {
   const { context, options, events, manifest } = fixture();
+  const app = context.bundleRoot!;
+  const resources = path.join(app, 'Contents/Resources');
+  const ownerFile = path.join(context.runtimeDir, 'bundle-owner.json');
+  const noReverification = { ...options, verifyInstallation: () => { throw new Error('Unexpected package re-verification'); } };
   await bundleRuntimeCommand('start', options);
-  expect(readBundleOwner(context)?.verification?.packageSha256).toBe('c'.repeat(64));
+  const recorded = readBundleOwner(context)!;
+  expect(recorded.verification.packageSha256).toBe(applicationIdentity(app));
+  for (const identity of [{ dev: recorded.verification.identity.dev + 3, ino: recorded.verification.identity.ino }, { ino: recorded.verification.identity.ino }]) {
+    const receipt = { ...recorded.verification, identity };
+    fs.writeFileSync(ownerFile, JSON.stringify({ ...recorded, verification: receipt }));
+    expect(() => assertInstalledApplicationVerification(resources, receipt)).not.toThrow();
+    events.length = 0;
+    await bundleRuntimeCommand('start', noReverification);
+    expect(events).toEqual(['initialize', 'register:backend']);
+  }
+  const copy = `${app}.copy`;
+  fs.cpSync(app, copy, { recursive: true });
+  fs.rmSync(app, { recursive: true });
+  fs.renameSync(copy, app);
+  expect(fs.lstatSync(app).ino).not.toBe(recorded.verification.identity.ino);
   events.length = 0;
-  await bundleRuntimeCommand('start', { ...options, verifyInstallation: () => { throw new Error('Unexpected package re-verification'); } });
+  await bundleRuntimeCommand('start', options);
   expect(events).toEqual(['initialize', 'register:backend']);
-  events.length = 0;
+  expect(readBundleOwner(context)!.verification).toEqual({ ...recorded.verification, identity: { dev: fs.lstatSync(app).dev, ino: fs.lstatSync(app).ino } });
   fs.appendFileSync(manifest, '\n');
-  await expect(bundleRuntimeCommand('start', options)).rejects.toThrow('differs from the verified installation receipt');
+  const before = fs.readFileSync(ownerFile, 'utf8');
+  events.length = 0;
+  await expect(bundleRuntimeCommand('start', options)).rejects.toThrow('Application bytes differ from the verified installation');
   expect(events).toEqual([]);
+  expect(fs.readFileSync(ownerFile, 'utf8')).toBe(before);
 });
 
 it('keeps manual starts within their login session and never overrides native denial', async () => {

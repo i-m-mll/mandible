@@ -12,6 +12,7 @@ import { readRuntimeHandoffLock, runtimeHandoffSettled, readRuntimeHandoffRetire
 import { LEGACY_ACCEPTED_RELEASE_SCHEMA, ACCEPTANCE_CERTIFICATE_SCHEMA, ACCEPTANCE_CERTIFICATE_LIMIT, ACCEPTANCE_CONTRACT,
   boundedAcceptanceBytes, validateAcceptanceCertificate } from './acceptance-certificate.mjs';
 import { isVersionedReleaseStorage } from './accepted-release-storage.mjs';
+import { isDurableIdentity } from './durable-identity.mjs';
 
 export const ACCEPTED_RELEASE_SCHEMA = LEGACY_ACCEPTED_RELEASE_SCHEMA;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -194,7 +195,7 @@ export function acceptedReleaseDisposition(receipt) {
       || outcome.disposition !== 'discard' || !['pending', 'completed'].includes(outcome.cleanup)
       || !/^[a-f0-9]{64}$/.test(outcome.manifestDigest ?? '')
       || outcome.project !== receipt.retention.project || outcome.workUnit !== receipt.retention.work_unit
-      || !Number.isSafeInteger(outcome.rootIdentity?.dev) || !Number.isSafeInteger(outcome.rootIdentity?.ino)
+      || !isDurableIdentity(outcome.rootIdentity)
       || (outcome.generatedRecovery && (outcome.generatedRecovery.outputs?.length !== 1
         || outcome.generatedRecovery.outputs[0] !== receipt.package.path)))) {
     throw new Error('Accepted release disposition does not match its sealed custody.');

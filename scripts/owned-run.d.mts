@@ -1,7 +1,7 @@
 export interface ConsumerInspection { idle: boolean; reason?: string; pids?: number[] }
 export interface OwnedRunHandle { root: string; runId: string }
 export interface OwnedRun {
-  schema: string; runId: string; root: string; rootIdentity: { dev: number; ino: number };
+  schema: string; runId: string; root: string; rootIdentity: { dev?: number; ino: number };
   instanceId: string; project?: string; workUnit?: string; revision: number; state: string; disposable: boolean;
   outputs: Array<{ path: string; kind: string; disposition: string }>;
   processOwner: { pid: number; startedAt?: string; identity?: string } | null;

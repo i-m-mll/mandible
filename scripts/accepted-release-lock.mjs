@@ -4,6 +4,7 @@ import { acquireProcessLock } from './process-lock.mjs';
 import { assertLifecycleLockHeld, retireLifecycleLock } from './lifecycle-lock.mjs';
 import { ACCEPTED_RELEASE_RUN_SCHEMA, OWNED_RUN_SCHEMA, ownedRunReceipt, withOwnedRunLock } from './owned-run.mjs';
 import { isVersionedReleaseStorage } from './accepted-release-storage.mjs';
+import { isDurableIdentity } from './durable-identity.mjs';
 
 const lstat = file => fs.lstatSync(file, { throwIfNoEntry: false });
 const unavailableReasons = {
@@ -31,7 +32,7 @@ function unavailable({ root, runId, mode }) {
   }
   if (outcome?.cleanup === 'completed') {
     if (outcome.schema === ACCEPTED_RELEASE_RUN_SCHEMA && (!Array.isArray(outcome.remaining) || outcome.remaining.length
-        || !Number.isSafeInteger(outcome.rootIdentity?.dev) || !Number.isSafeInteger(outcome.rootIdentity?.ino)
+        || !isDurableIdentity(outcome.rootIdentity)
         || !/^[a-f0-9]{64}$/.test(outcome.manifestDigest))) throw new Error('Incomplete accepted release cleanup proof.');
     return 'completed';
   }

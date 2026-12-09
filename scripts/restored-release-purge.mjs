@@ -4,15 +4,19 @@ import { createHash } from 'node:crypto';
 import { assertLifecycleLockHeld } from './lifecycle-lock.mjs';
 import { ownedRunInventory, saveOwnedMetadata } from './owned-run.mjs';
 import { applicationIdentity } from './accepted-release.mjs';
+import { sameDurableIdentity } from './durable-identity.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const exists = file => !!fs.lstatSync(file, { throwIfNoEntry: false });
 const schema = 'mandible-restored-accepted-release-purge@1';
 const sha256 = /^[a-f0-9]{64}$/;
 
+/** Inventories recorded before durable identities dropped `st_dev` still carry it; it is ignored. */
+const durableEntry = ({ dev: _dev, ...entry }) => JSON.stringify(entry);
+
 function assertInventory(observed, expected) {
-  const exact = new Map(expected.map(entry => [entry.path, JSON.stringify(entry)]));
-  if (exact.size !== expected.length || observed.some(entry => exact.get(entry.path) !== JSON.stringify(entry))) {
+  const exact = new Map(expected.map(entry => [entry.path, durableEntry(entry)]));
+  if (exact.size !== expected.length || observed.some(entry => exact.get(entry.path) !== durableEntry(entry))) {
     throw new Error('Quarantine contains bytes or entries outside the verified purge inventory.');
   }
 }
@@ -69,7 +73,7 @@ export function purgeQuarantinedRelease({
     if (targetExists) {
       const stat = fs.lstatSync(destination);
       const expected = inventory.find(entry => entry.path === path.basename(destination));
-      if (!expected || stat.dev !== expected.dev || stat.ino !== expected.ino || !stat.isDirectory()) {
+      if (!sameDurableIdentity(expected, stat) || !stat.isDirectory()) {
         throw new Error('Quarantine root changed before purge.');
       }
     }
@@ -81,7 +85,7 @@ export function purgeQuarantinedRelease({
       const file = path.join(quarantine, entry.path);
       assertLifecycleLockHeld();
       const stat = fs.lstatSync(file);
-      if (stat.dev !== entry.dev || stat.ino !== entry.ino) throw new Error(`Quarantined entry changed before unlink: ${entry.path}`);
+      if (!sameDurableIdentity(entry, stat)) throw new Error(`Quarantined entry changed before unlink: ${entry.path}`);
       if (entry.kind === 'directory') fs.rmdirSync(file);
       else fs.unlinkSync(file);
     }

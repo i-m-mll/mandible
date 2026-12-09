@@ -2119,7 +2119,6 @@ async function readAppend(
         byteLength: readEnd,
         completeLineCount: state.line_count + completeLines.length,
         tailHash,
-        filesystemDevice: String(stat.dev),
         filesystemInode: String(stat.ino),
         appendRanges: [{
           byteStart: state.byte_offset,
@@ -2493,7 +2492,7 @@ async function ingestFilePass(
     const expectedCount = existing.block_count ?? 0;
     alreadyIngestedCount = Math.max(actualCount, expectedCount);
     const currentSource = db.prepare(`
-      SELECT version.byte_length AS source_byte_length, version.filesystem_device,
+      SELECT version.byte_length AS source_byte_length,
              version.filesystem_inode, version.filesystem_ctime_ns
         FROM conversation_sources source
         JOIN conversation_source_versions version
@@ -2503,13 +2502,11 @@ async function ingestFilePass(
        LIMIT 1
     `).get(existing.id) as {
       source_byte_length: number;
-      filesystem_device: string | null;
       filesystem_inode: string | null;
       filesystem_ctime_ns: string | null;
     } | undefined;
     if (currentSource) alreadyIngestedCount = expectedCount;
     sourceGenerationChanged = !currentSource
-      || currentSource.filesystem_device !== stat.physicalGeneration.device
       || currentSource.filesystem_inode !== stat.physicalGeneration.inode
       || currentSource.filesystem_ctime_ns !== stat.physicalGeneration.ctimeNs;
     const readiness = readConversationSourceReadiness(db, existing.id);
@@ -3307,7 +3304,7 @@ async function reconcile(runToken: number, options: ReconcileOptions = {}): Prom
   const sealedCodexSources = db.prepare(`
     SELECT cur.path AS source_path, s.conversation_id, s.parser_format, s.parser_version,
            s.normalization_version, s.redaction_epoch, v.byte_length, v.file_mtime_ms,
-           v.filesystem_device, v.filesystem_inode, v.filesystem_ctime_ns
+           v.filesystem_inode, v.filesystem_ctime_ns
       FROM conversations c JOIN conversation_sources s ON s.conversation_id = c.id
       JOIN conversation_current_paths cur ON cur.source_id = s.id
       JOIN conversation_source_versions v ON v.id = s.current_version_id
@@ -3317,7 +3314,7 @@ async function reconcile(runToken: number, options: ReconcileOptions = {}): Prom
   `).all() as Array<{
     source_path: string; conversation_id: string; parser_format: string; parser_version: string;
     normalization_version: string; redaction_epoch: number; byte_length: number; file_mtime_ms: number;
-    filesystem_device: string | null; filesystem_inode: string | null; filesystem_ctime_ns: string | null;
+    filesystem_inode: string | null; filesystem_ctime_ns: string | null;
   }>;
   const indexedPhysicalSources = new Map(sealedCodexSources.map((row) => [row.source_path, row] as const));
   const conversationsAtPath = db.prepare("SELECT conversation_id AS id FROM conversation_current_paths WHERE path = ?");
@@ -3349,8 +3346,7 @@ async function reconcile(runToken: number, options: ReconcileOptions = {}): Prom
         if (indexed && !needsMetadataRepair
             && appendStates.get(filePath)?.byte_offset === indexed.byte_length) {
           const physical = await inspectSourceRepresentation(filePath);
-          if (physical.physicalGeneration.device === indexed.filesystem_device
-              && physical.physicalGeneration.inode === indexed.filesystem_inode
+          if (physical.physicalGeneration.inode === indexed.filesystem_inode
               && physical.physicalGeneration.ctimeNs === indexed.filesystem_ctime_ns
               && physical.mtimeMs === indexed.file_mtime_ms) continue;
         }

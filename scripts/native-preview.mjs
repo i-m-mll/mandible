@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, recordProcess, matchProcess, processReleaseBlocked } from './owned-run.mjs';
 import { withPreviewLock } from './preview-lock.mjs';
+import { sameDurableIdentity } from './durable-identity.mjs';
 import { recordInteraction } from '../src/preview-interaction.ts';
 
 import { nativeCandidate, verifyNativeBundle, buildNativePreview, nativeToolchain, verifyNativeSelection } from './native-build.mjs';
@@ -27,8 +28,7 @@ function ownedReceipt(file) {
   const root = fs.realpathSync(path.dirname(file));
   const stat = fs.statSync(root);
   if (path.basename(file) !== 'metadata.json' || receipt.schema !== 'mandible-native-preview@1'
-      || receipt.ownership.root !== root || receipt.ownership.rootIdentity.dev !== stat.dev
-      || receipt.ownership.rootIdentity.ino !== stat.ino
+      || receipt.ownership.root !== root || !sameDurableIdentity(receipt.ownership.rootIdentity, stat)
       || !receipt.executable.startsWith(`${root}${path.sep}`)
       || receipt.profile !== path.join(root, 'profile')) throw new Error('Invalid native preview receipt ownership');
   return receipt;
@@ -114,7 +114,7 @@ export async function launchNativePreview({ branch, bundle, project, workUnit, a
   const previewRoot = fs.realpathSync(selected.previewRoot);
   const owner = selected.ownership;
   const stat = fs.statSync(previewRoot);
-  if (owner?.state !== 'active' || owner.root !== previewRoot || owner.rootIdentity.dev !== stat.dev || owner.rootIdentity.ino !== stat.ino
+  if (owner?.state !== 'active' || owner.root !== previewRoot || !sameDurableIdentity(owner.rootIdentity, stat)
       || owner.instanceId !== selected.health.instance.instance_id) throw new Error('Selected preview ownership does not match its healthy instance');
   const selectedUrl = new URL(selected.instanceEnv.MANDIBLE_PUBLIC_ORIGIN);
   const targetHealth = JSON.parse(run('/usr/bin/curl', ['--fail', '--silent', '--show-error', '--max-time', '5',

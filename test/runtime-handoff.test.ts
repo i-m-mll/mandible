@@ -13,6 +13,7 @@ import { stagedInstallPaths, prepareStagedApplication, installStagedApplication 
 import { serviceInstallationContext } from '../scripts/service-definitions.mjs';
 import { adoptBundleRelease, readBundleOwner } from '../scripts/bundle-services.mjs';
 import { waitUntil } from './helpers/wait-until.js';
+import { bootVariants, withDevice } from './helpers/reboot.mjs';
 import { answerProcessStarts, lstart } from './helpers/process-starts.js';
 import { assessRuntimeLogs } from '../scripts/runtime-log-assessment.mjs';
 import { RuntimeObservationError, withRuntimeCommands } from '../scripts/runtime-observation.mjs';
@@ -239,7 +240,7 @@ console.log(JSON.stringify({ schema: 'mandible-daemon-preflight@1', schemaVersio
         expect(expectedProcesses).toEqual({ backend, gateway });
         return { processes: expectedProcesses, process: { ...backend, startupEpoch },
           health: { instance: { backend_generation: release.provenance.commit, db_path: database } },
-          daemonLog: { path: 'daemon.log', dev: 1, ino: 2, size: 3 } };
+          daemonLog: { path: 'daemon.log', size: 3 } };
       },
     };
     const before = fs.readFileSync(f.file);
@@ -587,9 +588,9 @@ it.each([false, true])('settles cleanup independently while a process holds the 
   } finally { holder.kill(); }
 });
 
-it('cleans up a superseded delivery whose installed root a later install replaced, touching only its own objects', async () => {
+it.each(bootVariants)('cleans up a superseded delivery whose installed root a later install replaced, touching only its own objects ($name)', async ({ write, read }) => {
   const f = fixture();
-  const { runtimeDir, verification, packageSha256 } = verifiedCleanupInstallation(f);
+  const { runtimeDir, verification, packageSha256 } = await withDevice(write, () => verifiedCleanupInstallation(f));
   const database = path.join(f.home, 'superseded.db');
   const db = handoffLedger(database, `CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT);
     CREATE TABLE request_go_live_supersessions (request_id TEXT PRIMARY KEY, successor_request_id TEXT)`);
@@ -612,8 +613,7 @@ it('cleans up a superseded delivery whose installed root a later install replace
     return { binding: bound, journal, file, previous, staging };
   };
   fs.rmSync(path.dirname(f.file), { recursive: true });
-  const superseded = terminal('superseded-request');
-  const current = terminal('current-request');
+  const [superseded, current] = await withDevice(write, () => [terminal('superseded-request'), terminal('current-request')]);
   db.prepare('INSERT INTO request_hook_executions VALUES (?,?,?,?,?,?)').run(superseded.binding.executionId, superseded.binding.requestId,
     'hook', 'pending', `MANDIBLE_RUNTIME_HANDOFF_PENDING:${superseded.journal.bindingDigest}`, 'command');
   const active = path.join(runtimeDir, 'handoff-active.json');
@@ -626,19 +626,19 @@ it('cleans up a superseded delivery whose installed root a later install replace
   const ownRelease = superseded.binding.acceptedRelease.reference;
   expect(acceptedReleaseFilesystemReferences(f.home, ownRelease)).toContain(`unresolved handoff ${path.basename(path.dirname(superseded.file))}`);
 
-  await expect(cleanupRuntimeHandoff(superseded.file)).rejects.toThrow('Cleanup requires an accepted or superseded terminal delivery.');
+  await expect(withDevice(read, () => cleanupRuntimeHandoff(superseded.file))).rejects.toThrow('Cleanup requires an accepted or superseded terminal delivery.');
   for (const bundle of [superseded.previous, superseded.staging]) expect(fs.existsSync(bundle)).toBe(true);
 
   db.prepare('INSERT INTO request_go_live_supersessions VALUES (?, ?)').run(superseded.binding.requestId, current.binding.requestId);
   db.close();
-  expect(await cleanupRuntimeHandoff(superseded.file)).toEqual({ cleanup: 'complete' });
+  expect(await withDevice(read, () => cleanupRuntimeHandoff(superseded.file))).toEqual({ cleanup: 'complete' });
   const settled = readRuntimeHandoff(f.home, superseded.binding.requestId, superseded.binding.executionId)!;
   expect(settled.helperFencedAt).toEqual(expect.any(Number));
   expect(handoffRetainedReleases(settled)).toEqual([]);
   expect(acceptedReleaseFilesystemReferences(f.home, ownRelease).filter(reason => reason.includes('superseded-request'))).toEqual([]);
   for (const bundle of [superseded.previous, superseded.staging]) expect(fs.existsSync(bundle)).toBe(false);
   for (const bundle of [current.previous, current.staging]) expect(fs.existsSync(bundle)).toBe(true);
-  expect(applicationRootIdentity(f.binding.nativeApp)).toEqual(verification.identity);
+  expect(applicationRootIdentity(f.binding.nativeApp).ino).toBe(verification.identity.ino);
   expect(fs.readFileSync(active, 'utf8')).toBe(activeBytes);
   expect(readRuntimeHandoff(f.home, current.binding.requestId, current.binding.executionId)).toEqual(current.journal);
 });

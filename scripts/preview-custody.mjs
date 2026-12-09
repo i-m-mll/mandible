@@ -4,6 +4,7 @@ import { resolvesToProductionDbPath as samePath } from '../cli/production-db-gua
 import { getMandibleCacheDir, getUserHome } from '../src/platform-paths.ts';
 import { ownedRunIdentityMatches, saveOwnedMetadata, ownedRunReceipt, processReleaseBlocked } from './owned-run.mjs';
 import { withPreviewLock } from './preview-lock.mjs';
+import { sameDurableIdentity } from './durable-identity.mjs';
 
 export async function withPreviewRun(handle, operation) {
   if (!handle?.root || !handle.runId) throw new Error('Exact preview run handle required');
@@ -27,8 +28,7 @@ export function acquirePreviewConsumer(handle, child) {
     run.consumers ??= [];
     if (!child.newInstance && run.consumers.some(entry => entry.state !== 'released')) throw new Error('Preview already has a native consumer; reuse it or request a new instance');
     const childStat = fs.lstatSync(child.root);
-    if (!childStat.isDirectory() || childStat.isSymbolicLink() || !child.rootIdentity
-      || childStat.dev !== child.rootIdentity.dev || childStat.ino !== child.rootIdentity.ino) throw new Error('Native consumer root identity changed');
+    if (!childStat.isDirectory() || childStat.isSymbolicLink() || !sameDurableIdentity(child.rootIdentity, childStat)) throw new Error('Native consumer root identity changed');
     const receipt = JSON.parse(fs.readFileSync(child.metadataFile, 'utf8'));
     if (!child.attemptId || receipt.attemptId !== child.attemptId || receipt.ownership?.runId !== child.runId) throw new Error('Native consumer acquisition attempt changed');
     const previous = run.consumers.find(entry => entry.consumerId === child.consumerId);
@@ -64,7 +64,7 @@ export function publishPreviewConsumer(reservation, identity) {
 export function verifyPreviewConsumerStopped(consumer) {
   const child = JSON.parse(fs.readFileSync(consumer.metadataFile, 'utf8'));
   if (child.ownership?.runId !== consumer.runId || !ownedRunIdentityMatches(consumer.root, child.ownership)
-    || child.ownership.rootIdentity.dev !== consumer.rootIdentity.dev || child.ownership.rootIdentity.ino !== consumer.rootIdentity.ino) throw new Error('Native consumer root identity changed');
+    || !sameDurableIdentity(consumer.rootIdentity, child.ownership.rootIdentity)) throw new Error('Native consumer root identity changed');
   const stopped = child.status === 'stopped';
   if (processReleaseBlocked(child, stopped)) throw new Error('Native consumer still has a live process');
   if (processReleaseBlocked(child.buildProcess, stopped || Boolean(child.buildProcess?.finishedAt))) throw new Error('Native consumer still has a live build process');

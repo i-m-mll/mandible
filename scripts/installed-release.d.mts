@@ -16,7 +16,7 @@ export interface InstalledRelease {
 export const RELEASE_SCHEMA: string;
 export interface InstalledApplicationVerification {
   schema: 'mandible-installed-verification@1';
-  identity: { dev: number; ino: number };
+  identity: { dev?: number; ino: number };
   manifestSha256: string;
   packageSha256: string;
 }
@@ -24,6 +24,8 @@ export function installedFileIdentity(file: string): { sha256: string; size: num
 export function applicationIdentity(app: string): string;
 export function applicationRootIdentity(app: string): InstalledApplicationVerification['identity'];
 export function installedApplicationVerification(app: string, packageSha256: string, manifestSha256?: string): InstalledApplicationVerification;
+export function installationReceipt(verification: unknown): InstalledApplicationVerification | null;
+export function installedApplicationVerificationHolds(resources: string, verification: InstalledApplicationVerification): boolean;
 export function assertInstalledApplicationVerification(resources: string, verification?: InstalledApplicationVerification): void;
 export function installedRelease(): { root: string; release: InstalledRelease } | null;
 export function installedResourceRoot(): string | null;

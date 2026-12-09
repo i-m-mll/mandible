@@ -822,7 +822,7 @@ function nativeHandoffEvidence(binding, expectedProcesses, options) {
   const log = fs.statSync(logPath);
   assertHeld();
   return { outcome: 'confirmed', backend: handoffService(context.backendLabel, inspection), gateway: handoffService(context.gatewayLabel, inspection),
-    processes: observed.processes, process: { ...observed.processes.backend }, daemonLog: { path: logPath, dev: log.dev, ino: log.ino, size: log.size } };
+    processes: observed.processes, process: { ...observed.processes.backend }, daemonLog: { path: logPath, size: log.size } };
 }
 
 /** User-serving readiness only; no launchd, process, TCP, package or direct-backend inspection. */
@@ -925,7 +925,7 @@ export function inspectHandoffEvidence(binding, expectedProcesses = null, option
   if (writer.error || writer.status !== 0 || !writer.stdout.split('\n').includes(`n${logPath}`)) throw new Error('Current daemon stderr writer differs from the loaded service log.');
   const log = fs.statSync(logPath);
   const evidence = { outcome: 'confirmed', backend, gateway, processes, process: { pid: job.pid, startedAt, startInstant },
-    daemonLog: { path: logPath, dev: log.dev, ino: log.ino, size: log.size } };
+    daemonLog: { path: logPath, size: log.size } };
   if (waiting) throw new RuntimeObservationError('starting', waiting, evidence, 'pending');
   return evidence;
 }
