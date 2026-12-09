@@ -45,7 +45,9 @@ function firstEndingAfter(rows: readonly Placed[], offset: number, from = 0, to 
 
 /**
  * The motion from `previous` to `next` rows, seen through the viewport [`top`, `bottom`), or null when they do not
- * differ by one contiguous range of rows whose height changes within view. The rows below slide by the range's change
+ * differ by one contiguous range of rows whose height changes within view. A row in both ranges has moved, as a pin
+ * moves a row, rather than been folded or shown, so such a change is not a motion: its leaving copy would be mounted
+ * beside the row itself. The rows below slide by the range's change
  * of height, clamped to the viewport below the range, so the motion's cost and length do not depend on the range's
  * size. `continuing` is a running motion: when it moves the same range, this one starts from where its rows are now.
  */
@@ -62,6 +64,8 @@ export function planSidebarTreeMotion<R extends Placed>(
   while (suffix < shorter - prefix && previous[previous.length - 1 - suffix]!.key === next[next.length - 1 - suffix]!.key) suffix += 1;
   const oldEnd = previous.length - suffix;
   const newEnd = next.length - suffix;
+  const entering = new Set(next.slice(prefix, newEnd).map((row) => row.key));
+  if (previous.slice(prefix, oldEnd).some((row) => entering.has(row.key))) return null;
   const y = startAt(next, prefix);
   const before = startAt(previous, oldEnd) - startAt(previous, prefix);
   const after = startAt(next, newEnd) - y;

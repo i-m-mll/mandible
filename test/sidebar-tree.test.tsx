@@ -261,6 +261,29 @@ describe('sidebar tree fold motion', () => {
     expect(motionRows(view.container)).toBe(0);
   });
 
+  it('mounts each row once when unpinning the last pinned item, and leaves no row behind', async () => {
+    const few = rows.slice(0, 5);
+    const pinned = itemId(few[2]!);
+    const value = { pins: { issues: [pinned] }, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} };
+    vi.mocked(api.getSidebarOrderPreference).mockResolvedValue({ version: 1, key: 'sidebar_order', revision: 1, value });
+    vi.spyOn(api, 'updateSidebarOrderPreference').mockImplementation(async (next) => ({ version: 1, key: 'sidebar_order', revision: 2, value: next }));
+    const motion = fakeAnimations();
+    const view = render(<Harness rows={few} selectedId={null} />);
+    const unpin = () => view.container.querySelector<HTMLButtonElement>(`[aria-label="Unpin ${few[2]!.issue.title}"]`);
+    await waitFor(() => expect(unpin()?.disabled).toBe(false));
+
+    const mountedOnce = () => {
+      const ids = [...view.container.querySelectorAll<HTMLElement>('[data-sidebar-item]')].map((row) => row.dataset.sidebarItem!);
+      expect(ids.length).toBe(new Set(ids).size);
+    };
+    fireEvent.click(unpin()!);
+    mountedOnce();
+    await motion.finish();
+    await waitFor(() => expect(unpin()).toBeNull());
+    mountedOnce();
+    expect(view.container.querySelectorAll('.sidebar-tree__row[inert]')).toHaveLength(0);
+  });
+
   it('folds at once when the user prefers reduced motion', async () => {
     fakeAnimations();
     window.matchMedia = vi.fn((query: string) => ({ matches: query.includes('reduce'), media: query }) as MediaQueryList);
