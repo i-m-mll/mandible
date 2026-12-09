@@ -4,10 +4,46 @@
  * the first commit of its history. The signed change also records the tip, the
  * commit the branch held when the owner protected it; history at or below the
  * tip is what the owner protected. Both are read from one repository, the one
- * the owner is acting in, with Git replace objects disabled so a `git replace`
- * cannot stand in for either.
+ * the owner is acting in.
+ *
+ * Issue 60e5e03 — whether a commit is an ancestor of another is a fact about
+ * the two commits. Every Git call here, and every walk of a protected branch's
+ * history elsewhere, runs with HISTORY_GIT_ENV, which switches off the three
+ * files that can make Git state other parents than the commits do (replace
+ * objects, grafts, a shallow file) and the fetching of missing objects.
  */
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { statSync } from "node:fs";
+import path from "node:path";
+
+import { resolveGitCommonDir } from "./protected-branch-guard.js";
+
+/** Git environment under which parents are the ones the commits record. */
+export const HISTORY_GIT_ENV = {
+  GIT_NO_REPLACE_OBJECTS: "1",
+  GIT_GRAFT_FILE: "/dev/null",
+  GIT_SHALLOW_FILE: "",
+  GIT_NO_LAZY_FETCH: "1",
+} as const;
+
+/** `base` with Git's history overrides applied. */
+export function historyGitEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return { ...base, ...HISTORY_GIT_ENV };
+}
+
+/** One Git start: its exit code and output, or why it did not finish. */
+export type GitOutcome = { kind: "exit"; code: number; stdout: string } | { kind: "failed"; detail: string };
+export type GitRunner = (repository: string, args: readonly string[], input?: string) => GitOutcome;
+
+export const runGit: GitRunner = (repository, args, input) => {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  const result = spawnSync("git", ["-C", repository, ...args], {
+    encoding: "utf8", timeout: 10_000, input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "ignore"],
+    env: historyGitEnv({ ...env, GIT_OPTIONAL_LOCKS: "0", LANG: "C", LC_ALL: "C" }),
+  });
+  if (result.error || result.status === null) return { kind: "failed", detail: result.error?.message ?? `git exited on ${result.signal}` };
+  return { kind: "exit", code: result.status, stdout: result.stdout.trim() };
+};
 
 /** One branch as the owner protects it. */
 export interface BranchAnchor {
@@ -22,44 +58,42 @@ export type AnchorRefusal =
 
 export type AnchorRead = { ok: true; value: Record<string, BranchAnchor> } | { ok: false; error: AnchorRefusal };
 
-function gitEnv(): NodeJS.ProcessEnv {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-  return { ...env, GIT_NO_REPLACE_OBJECTS: "1", GIT_OPTIONAL_LOCKS: "0", LANG: "C", LC_ALL: "C" };
-}
-
-/** Git's output, or null when it exits non-zero. */
-function git(repository: string, args: readonly string[], input?: string): string | null {
-  try {
-    return execFileSync("git", ["-C", repository, ...args], {
-      encoding: "utf8", env: gitEnv(), timeout: 10_000, ...(input === undefined ? { stdio: ["ignore", "pipe", "ignore"] } : { input, stdio: ["pipe", "pipe", "ignore"] }),
-    }).trim();
-  } catch (error) {
-    if (typeof (error as { status?: unknown }).status === "number") return null;
-    throw error;
+/** Each branch's value, read from exactly `refs/heads/<branch>`: never a tag or remote ref Git would resolve the name to. */
+export function readBranchValues(repository: string, branches: readonly string[], run: GitRunner = runGit): Map<string, { sha: string; type: string }> | null {
+  const refs = branches.map((branch) => `refs/heads/${branch}`);
+  const listed = run(repository, ["for-each-ref", "--format=%(objectname) %(objecttype) %(refname)", ...refs]);
+  if (listed.kind === "failed" || listed.code !== 0) return null;
+  const values = new Map<string, { sha: string; type: string }>();
+  for (const line of listed.stdout.split("\n")) {
+    const [sha, type, ref] = line.split(" ");
+    if (sha && type && ref && refs.includes(ref)) values.set(ref.slice("refs/heads/".length), { sha, type });
   }
+  return values;
 }
 
 /** The anchor and tip of each branch in the repository at `repository`. */
-export function readBranchAnchors(repository: string, branches: readonly string[]): AnchorRead {
-  const shallow = git(repository, ["rev-parse", "--is-shallow-repository"]);
-  if (shallow === null) return { ok: false, error: { code: "not_a_repository", repository } };
-  // A shallow clone's first commit is a graft, not the branch's history.
-  if (shallow === "true") return { ok: false, error: { code: "shallow_repository", repository } };
+export function readBranchAnchors(repository: string, branches: readonly string[], run: GitRunner = runGit): AnchorRead {
+  const values = readBranchValues(repository, branches, run);
+  if (!values) return { ok: false, error: { code: "not_a_repository", repository } };
   const anchors: Record<string, BranchAnchor> = {};
   for (const branch of branches) {
-    const tip = git(repository, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]);
-    if (!tip) return { ok: false, error: { code: "branch_has_no_commits", repository, branch } };
-    const anchor = git(repository, ["rev-list", "--first-parent", "--max-parents=0", tip]);
-    if (!anchor || anchor.includes("\n")) throw new Error(`git rev-list found no single first-parent root for ${tip} in ${repository}`);
-    anchors[branch] = { anchor, tip };
+    const value = values.get(branch);
+    if (value?.type !== "commit") return { ok: false, error: { code: "branch_has_no_commits", repository, branch } };
+    // The commit-graph is a fourth place that states parents.
+    const root = run(repository, ["-c", "core.commitGraph=false", "rev-list", "--first-parent", "--max-parents=0", value.sha]);
+    if (root.kind === "failed") return { ok: false, error: { code: "not_a_repository", repository } };
+    // The walk met a commit this repository does not hold.
+    if (root.code !== 0) return { ok: false, error: { code: "shallow_repository", repository } };
+    if (!root.stdout || root.stdout.includes("\n")) throw new Error(`git rev-list found no single first-parent root for ${value.sha} in ${repository}`);
+    anchors[branch] = { anchor: root.stdout, tip: value.sha };
   }
   return { ok: true, value: anchors };
 }
 
 export function describeAnchorRefusal(refusal: AnchorRefusal): string {
   switch (refusal.code) {
-    case "not_a_repository": return `${refusal.repository} is not a Git repository.`;
-    case "shallow_repository": return `${refusal.repository} is a shallow clone, so it does not hold the first commit of a branch's history.`;
+    case "not_a_repository": return `${refusal.repository} could not be read as a Git repository.`;
+    case "shallow_repository": return `${refusal.repository} does not hold the whole history of the branch; fetch it in full and try again.`;
     case "branch_has_no_commits": return `${refusal.branch} has no commits in ${refusal.repository}; a branch is protected from its first commit.`;
   }
 }
@@ -77,59 +111,86 @@ export interface ProtectionRule {
 }
 
 /**
- * Issue 60e5e03 — whether a branch of one repository is protected. The rules
- * whose anchor is in the history of the branch's current value cover it. A
- * repository that cannot be read, or a shallow one lacking every anchor, is
- * undetermined, which a merge treats as protected. A branch with no commits is
- * unprotected: there is no history to anchor.
+ * Issue 60e5e03 — whether a branch of one repository is protected.
+ *
+ * - protected: a rule's anchor is an ancestor of the branch's value.
+ * - not_confirmed, when it is not protected and: the repository cannot be
+ *   read (`unreadable`); the walk met a commit the repository lacks, or no
+ *   anchor is present and the repository is shallow (`incomplete_history`);
+ *   or the repository is a registered checkout of a project that lists the
+ *   branch (`listed`). A merge treats it as protected.
+ * - unprotected: otherwise.
  */
 export type BranchCoverage =
   | { kind: "protected"; rules: ProtectionRule[] }
-  | { kind: "unprotected" }
-  | { kind: "undetermined"; reason: "not_a_repository" | "shallow_repository" };
+  | { kind: "not_confirmed"; reason: "unreadable" | "incomplete_history" | "listed" }
+  | { kind: "unprotected" };
 
-/** Anchor-in-history answers that were true; a commit's history never changes, so they stay true. */
+type Ancestry = "yes" | "no" | "incomplete" | "unreadable";
+
+/** Anchor-in-history answers that were yes; a commit's parents never change, so they stay yes. */
 const contained = new Set<string>();
 
-function containsAnchor(repository: string, anchor: string, sha: string): boolean {
+function ancestry(run: GitRunner, repository: string, anchor: string, sha: string): Ancestry {
   const key = `${anchor} ${sha}`;
-  if (contained.has(key)) return true;
-  if (git(repository, ["merge-base", "--is-ancestor", anchor, sha]) === null) return false;
-  if (contained.size >= 4096) contained.clear();
-  contained.add(key);
-  return true;
+  if (contained.has(key)) return "yes";
+  const ask = (args: readonly string[]): Ancestry => {
+    const outcome = run(repository, [...args, "merge-base", "--is-ancestor", anchor, sha]);
+    if (outcome.kind === "failed") return "unreadable";
+    return outcome.code === 0 ? "yes" : outcome.code === 1 ? "no" : "incomplete";
+  };
+  let answer = ask([]);
+  // A "no" is believed only when the commits themselves say so, without the commit-graph.
+  if (answer === "no") answer = ask(["-c", "core.commitGraph=false"]);
+  if (answer === "yes") {
+    if (contained.size >= 4096) contained.clear();
+    contained.add(key);
+  }
+  return answer;
 }
 
-export function branchCoverage(db: Reader, repository: string, branch: string): BranchCoverage {
+/** Whether `repository` is a registered checkout (or a worktree of one) of a project that lists `branch`. */
+function listedHere(db: Reader, repository: string, branch: string): boolean {
+  const roots = (db.prepare(`SELECT DISTINCT c.root FROM ledger_project_checkouts c
+    JOIN project_protected_branches p ON p.project_id = c.project_id WHERE p.branch = ?`).all(branch) as Array<{ root: string }>)
+    .map((row) => row.root);
+  if (roots.includes(repository)) return true;
+  if (roots.length === 0) return false;
+  const common = resolveGitCommonDir(repository);
+  return common !== null && roots.some((root) => resolveGitCommonDir(root) === common);
+}
+
+export function branchCoverage(db: Reader, repository: string, branch: string, run: GitRunner = runGit): BranchCoverage {
   const rules = (db.prepare(`SELECT project_id, anchor_sha AS anchor, protected_tip_sha AS tip, created_at
     FROM project_protected_branches WHERE branch = ? AND anchor_sha IS NOT NULL ORDER BY project_id, anchor_sha`)
     .all(branch) as ProtectionRule[]);
-  if (rules.length === 0) return { kind: "unprotected" };
+  const otherwise = (): BranchCoverage => listedHere(db, repository, branch) ? { kind: "not_confirmed", reason: "listed" } : { kind: "unprotected" };
+  if (rules.length === 0) return otherwise();
+  const unreadable: BranchCoverage = { kind: "not_confirmed", reason: "unreadable" };
   const anchors = [...new Set(rules.map((rule) => rule.anchor))];
-  // One git start reads which anchors the repository has and the branch's current value.
-  const answers = git(repository, ["cat-file", "--batch-check=%(objecttype) %(objectname)"], [...anchors, `refs/heads/${branch}`].join("\n") + "\n");
-  if (answers === null) return { kind: "undetermined", reason: "not_a_repository" };
-  const lines = answers.split("\n");
-  const value = lines.at(-1)!.startsWith("commit ") ? lines.at(-1)!.slice("commit ".length) : null;
-  if (!value) return { kind: "unprotected" };
-  const present = anchors.filter((_, index) => lines[index]?.startsWith("commit "));
+  const objects = run(repository, ["cat-file", "--batch-check=%(objecttype)"], anchors.join("\n") + "\n");
+  if (objects.kind === "failed" || objects.code !== 0) return unreadable;
+  const types = objects.stdout.split("\n");
+  const present = anchors.filter((_, index) => types[index] === "commit");
   if (present.length === 0) {
-    return git(repository, ["rev-parse", "--is-shallow-repository"]) === "true"
-      ? { kind: "undetermined", reason: "shallow_repository" }
-      : { kind: "unprotected" };
+    if (listedHere(db, repository, branch)) return { kind: "not_confirmed", reason: "listed" };
+    const common = run(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    if (common.kind === "failed" || common.code !== 0) return unreadable;
+    return isShallow(common.stdout) ? { kind: "not_confirmed", reason: "incomplete_history" } : { kind: "unprotected" };
   }
-  const covering = new Set(present.filter((anchor) => containsAnchor(repository, anchor, value)));
-  return covering.size ? { kind: "protected", rules: rules.filter((rule) => covering.has(rule.anchor)) } : { kind: "unprotected" };
+  const values = readBranchValues(repository, [branch], run);
+  if (!values) return unreadable;
+  const value = values.get(branch);
+  if (!value) return otherwise();
+  const answers = new Map(present.map((anchor) => [anchor, ancestry(run, repository, anchor, value.sha)]));
+  const covering = present.filter((anchor) => answers.get(anchor) === "yes");
+  if (covering.length) return { kind: "protected", rules: rules.filter((rule) => covering.includes(rule.anchor)) };
+  const seen = [...answers.values()];
+  if (seen.includes("unreadable")) return unreadable;
+  if (seen.includes("incomplete")) return { kind: "not_confirmed", reason: "incomplete_history" };
+  return otherwise();
 }
 
-/**
- * Issue 60e5e03 — the listed branches of a project that are not protected in
- * `repository`: the branch has commits there and no rule's anchor is in its
- * history. A rule with no anchor (left by the migration where no checkout held
- * the branch) and one whose anchor a rewritten history lost are the same state.
- */
-export function branchesNotInEffect(db: Reader, repository: string, branches: readonly string[]): string[] {
-  return branches.filter((branch) =>
-    git(repository, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]) !== null &&
-    branchCoverage(db, repository, branch).kind === "unprotected");
+function isShallow(commonDir: string): boolean {
+  return (statSync(path.join(commonDir, "shallow"), { throwIfNoEntry: false })?.size ?? 0) > 0;
 }

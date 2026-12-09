@@ -42,6 +42,7 @@ import { checkHealth } from "../src/lifecycle.js";
 import { readLedgerChangeFeed } from "../src/ledger/change-feed.js";
 import { planMaintenanceIssueRepair } from "../src/ledger/maintenance-issue-repair.js";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
+import { branchCoverage } from "../src/protection-anchors.js";
 import { searchLedgerIssues } from "../src/ledger/issue-search.js";
 import { loadProjectIssueSet } from "../src/ledger/issue-predicate-context.js";
 import { signedCommitObject } from "../src/commit-object.js";
@@ -533,6 +534,34 @@ describe("v290 protected branch anchors", () => {
         ...[root(one), root(two)].sort().map((anchor) => ({ branch: "main", anchor_sha: anchor, protected_tip_sha: null, created_at: 7 })),
         { branch: "release", anchor_sha: null, protected_tip_sha: null, created_at: 7 },
       ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  // Issue 60e5e03 — a checkout the upgrade cannot read leaves its rule without an anchor, and the branch there stays gated.
+  it("starts with a shallow, an unreadable and an absent checkout, and leaves their branch not confirmed", () => {
+    const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    const source = path.join(tempDir, "source");
+    fs.mkdirSync(source);
+    run(source, "init", "-q", "-b", "main");
+    for (const message of ["first", "second"]) {
+      run(source, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", message);
+    }
+    const shallow = path.join(tempDir, "shallow");
+    run(tempDir, "clone", "-q", "--depth", "1", `file://${source}`, shallow);
+    const unreadable = path.join(tempDir, "unreadable");
+    fs.mkdirSync(unreadable);
+    fs.writeFileSync(path.join(unreadable, ".git"), "gitdir: /nonexistent\n");
+    const absent = path.join(tempDir, "absent");
+    const db = migrateFixtureThrough(289);
+    try {
+      const beta = addProject(db, { project_key: "beta" }, 1);
+      for (const root of [shallow, unreadable, absent]) addOrUpdateCheckout(db, "beta", { root }, 2);
+      db.prepare("INSERT INTO project_protected_branches (project_id, branch, created_at) VALUES (?, 'main', 7)").run(beta.id);
+      migrate(db);
+      expect(db.prepare("SELECT anchor_sha FROM project_protected_branches WHERE project_id = ?").all(beta.id)).toEqual([{ anchor_sha: null }]);
+      for (const root of [shallow, unreadable, absent]) expect([root, branchCoverage(db, root, "main").kind]).toEqual([root, "not_confirmed"]);
     } finally {
       db.close();
     }

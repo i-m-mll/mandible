@@ -165,6 +165,34 @@ it("signs nothing and keeps the tip when the branch is already protected in the 
   expect(rules()).toEqual(before);
 });
 
+// Issue 60e5e03 (review L3) — a signed change either adds or removes, so the sheet names one of the two.
+it("refuses a change that both protects and unprotects, and a repository path with a control character, signing nothing", async () => {
+  expect((await enroll()).status).toBe(201);
+  expect((await setBranches(["main"])).status).toBe(200);
+  const before = rules();
+  const touches = signer.touches.length;
+  expect(await setBranches(["develop"])).toMatchObject({ status: 422, body: { code: "mixed_change" } });
+  expect(await asOperator("PUT", "/api/projects/demo/protected-branches", { branches: ["develop", "main"], repository: `${repo}\nstop protecting main` }))
+    .toMatchObject({ status: 400 });
+  expect(rules()).toEqual(before);
+  expect(signer.touches).toHaveLength(touches);
+});
+
+// Issue 60e5e03 (review H2) — the owner signs the root the commits record, whatever the repository's grafts or shallow file say.
+it("signs the true root of a repository with grafts or a shallow file", async () => {
+  expect((await enroll()).status).toBe(201);
+  for (const file of ["info/grafts", "shallow"]) {
+    const copy = repository(file.replace("/", "-"), 3);
+    const trueRoot = run(copy, "rev-list", "--max-parents=0", "main");
+    fs.writeFileSync(path.join(copy, ".git", file), `${run(copy, "rev-parse", "main~1")}\n`);
+    db.prepare("DELETE FROM project_protected_branches WHERE project_id = ?").run(projectId);
+    expect((await asOperator("PUT", "/api/projects/demo/protected-branches", { branches: ["main"], repository: copy })).status).toBe(200);
+    const signed = listTrustChanges(db).map((entry) => JSON.parse(entry.statement).content).find((content) => content.repository === copy);
+    expect(signed.added.main.anchor).toBe(trueRoot);
+    expect(rules()).toMatchObject([{ branch: "main", anchor_sha: trueRoot }]);
+  }
+});
+
 it("refuses forged, foreign, cancelled and failed helper output without changing state", async () => {
   expect((await enroll()).status).toBe(201);
   const before = branches();
@@ -200,7 +228,7 @@ it("replaces a usable key with both signatures and revokes the old key", async (
   expect(old).toMatchObject({ status: "revoked", custody: "enclave" });
   expect(enclaveKey().id).not.toBe(first.id);
   expect(await verifySshSignature(old.public_material!, OPERATOR_STATEMENT_NAMESPACE, signedChange.statement, signedChange.signatures[0]!.signature)).toBe(true);
-  expect((await setBranches(["develop"])).status).toBe(200);
+  expect((await setBranches(["develop", "main"])).status).toBe(200);
   expect(signer.touches.at(-1)!.key).toBe(signing.keyPath(enclaveKey().fingerprint));
 });
 

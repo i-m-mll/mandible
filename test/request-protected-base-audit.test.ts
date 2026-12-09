@@ -264,6 +264,26 @@ describe("protected-base history at or below a signed tip (issue 2ee4a7a)", () =
     }
   });
 
+  // Issue 60e5e03 (review L2) — the audit walks the parents the commits record, not a replace object's.
+  it("lists an unsigned commit that a replace graft on a signed tip hides", async () => {
+    const f = fixture();
+    try {
+      commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
+      const tip = git(f.repo, ["rev-parse", "main"]);
+      f.protect(tip);
+      const hidden = directCommit(f.repo, "hidden.txt", "Unsigned commit under a replace graft", "none");
+      const signed = directCommit(f.repo, "signed.txt", "Operator commit", "operator");
+      git(f.repo, ["replace", "--graft", signed, tip]);
+
+      const request = await f.submit("feature/topic");
+      expect(f.queue.baseAuditForRequest(request)).toMatchObject({
+        status: "unexpected", baseline_sha: tip, unexpected: [{ sha: hidden, reason: "unsigned" }],
+      });
+    } finally {
+      await f.cleanup();
+    }
+  });
+
   it("treats a tip the repository does not hold as no tip", async () => {
     const f = fixture();
     try {

@@ -41,13 +41,17 @@ function fixture() {
   registerWorkRepo(db, repo);
   configureSigningCredential(db, repo);
   return {
-    repo, db, queue, calls, decoyKey: decoy.project_key,
+    repo, db, queue, calls, decoyRoot, decoyKey: decoy.project_key,
     setMainProtected(on: boolean) {
       if (on) protectFixtureBranch(db, project.id, repo, "main");
       else db.prepare("DELETE FROM project_protected_branches WHERE project_id = ?").run(project.id);
     },
-    submit(branch: string, repoRef: string, approvalRequired: boolean) {
-      return queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", approval_required: approvalRequired,
+    /** P lists main with no anchor: what the upgrade leaves where it could not read the checkout. */
+    listMainUnanchored() {
+      db.prepare("INSERT INTO project_protected_branches (project_id, branch, anchor_sha, created_at) VALUES (?, 'main', NULL, 0)").run(project.id);
+    },
+    submit(branch: string, repoRef: string, approvalRequired: boolean, mode: "daemon" | "remote" = "daemon") {
+      return queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", approval_required: approvalRequired, execution_mode: mode,
         command: `mandible auth merge ${branch} --into main`, title: `Merge ${branch}`, repo: repoRef, cwd: repo,
         base_branch: "main", head_branch: branch, merge_head_sha: git(repo, ["rev-parse", branch]) });
     },
@@ -60,13 +64,33 @@ function fixture() {
   };
 }
 
+/** An ungated merge submitted into an unprotected main whose protection then changes is refused at execution, leaving main alone. */
+async function executionRefused(f: ReturnType<typeof fixture>, change: "protected" | "listed") {
+  commitOnBranch(f.repo, "feature/quiet", { "quiet.txt": "quiet\n" });
+  (f.queue as unknown as { assertRepoNamesTarget(): void }).assertRepoNamesTarget = () => {};
+  f.setMainProtected(false);
+  const request = await f.submit("feature/quiet", f.decoyKey, false);
+  expect(request.approval_required).toBe(false);
+  if (change === "protected") f.setMainProtected(true);
+  else f.listMainUnanchored();
+
+  const merge = git(f.repo, ["-c", "commit.gpgsign=false", "commit-tree", request.merge_candidate_tree_sha!,
+    "-p", request.merge_preflight_base_sha!, "-p", request.merge_head_sha!, "-m", composeMergeMessage(request)]);
+  const actor: RequestLifecycleActor = { user_id: request.requested_by_user_id!, evidence_method: "api_token" };
+  await expect(f.queue.executeUngated(request.id, merge, actor, f.queue.lifecycleRevision(request.id)!,
+    f.queue.requestResponsibility(request).custody_generation)).rejects.toThrow(/became protected/);
+  expect(git(f.repo, ["rev-parse", "main"])).toBe(request.merge_preflight_base_sha);
+}
+
 describe("merge target protection", () => {
   it("refuses a merge whose repo names a project other than its checkout's", async () => {
     const f = fixture();
     try {
       commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
       for (const approval of [true, false]) {
-        await expect(f.submit("feature/topic", f.decoyKey, approval)).rejects.toThrow(/is not the project of the repository/);
+        for (const mode of ["daemon", "remote"] as const) {
+          await expect(f.submit("feature/topic", f.decoyKey, approval, mode)).rejects.toThrow(/is not the project of the repository/);
+        }
       }
       expect(f.db.prepare("SELECT COUNT(*) AS n FROM requests").get()).toEqual({ n: 0 });
     } finally {
@@ -112,29 +136,29 @@ describe("merge target protection", () => {
     }
   });
 
-  it("does not publish an ungated merge into a checkout protected after submission, whatever its repo names", async () => {
+  it("does not publish an ungated merge into a checkout protected, or listed and not confirmed, after submission, whatever its repo names", async () => {
+    for (const change of ["protected", "listed"] as const) {
+      const f = fixture();
+      try {
+        await executionRefused(f, change);
+      } finally {
+        await f.cleanup();
+      }
+    }
+  });
+
+  it("reads protection from the target repository, not the request's working directory", async () => {
     const f = fixture();
     try {
-      commitOnBranch(f.repo, "feature/quiet", { "quiet.txt": "quiet\n" });
-      (f.queue as unknown as { assertRepoNamesTarget(): void }).assertRepoNamesTarget = () => {};
-      f.setMainProtected(false);
-      const request = await f.submit("feature/quiet", f.decoyKey, false);
-      expect(request.approval_required).toBe(false);
-      f.setMainProtected(true);
-
-      const merge = git(f.repo, ["-c", "commit.gpgsign=false", "commit-tree", request.merge_candidate_tree_sha!,
-        "-p", request.merge_preflight_base_sha!, "-p", request.merge_head_sha!, "-m", composeMergeMessage(request)]);
-      const actor: RequestLifecycleActor = { user_id: request.requested_by_user_id!, evidence_method: "api_token" };
-      await expect(f.queue.executeUngated(request.id, merge, actor, f.queue.lifecycleRevision(request.id)!,
-        f.queue.requestResponsibility(request).custody_generation)).rejects.toThrow(/became protected/);
-      expect(git(f.repo, ["rev-parse", "main"])).toBe(request.merge_preflight_base_sha);
+      expect(f.queue.mergeGated({ cwd: f.decoyRoot, target_repo_root: f.repo, base_branch: "main" }, false)).toBe(true);
+      expect(f.queue.mergeGated({ cwd: f.repo, target_repo_root: f.decoyRoot, base_branch: "main" }, false)).toBe(false);
     } finally {
       await f.cleanup();
     }
   });
 
   // Issue 60e5e03 — protection follows the repository's history; no registry write or request field reaches it.
-  it("keeps a merge into P's main gated and audited when its checkout moves to D, its row is relocated, or the request names D or remote", async () => {
+  it("keeps a merge into P's main gated and audited when its checkout moves to D, its row is relocated, or the request names D", async () => {
     const f = fixture();
     try {
       commitOnBranch(f.repo, "feature/landed", { "landed.txt": "landed\n" });
@@ -152,8 +176,6 @@ describe("merge target protection", () => {
       f.db.prepare("UPDATE ledger_project_checkouts SET root = ? WHERE root = ?").run(path.join(path.dirname(f.repo), "relocated"), f.repo);
       addOrUpdateCheckout(f.db, f.decoyKey, { root: f.repo });
       await gatedAndAudited("feature/relocated");
-
-      expect(f.queue.mergeGated({ repo: f.decoyKey, cwd: f.repo, execution_mode: "remote", base_branch: "main" }, false)).toBe(true);
     } finally {
       await f.cleanup();
     }

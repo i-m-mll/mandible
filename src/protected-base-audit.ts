@@ -24,6 +24,7 @@ import type { ProtectedBaseAudit, ProtectedBaseAuditCommit } from "./contracts.j
 import type { Db } from "./db.js";
 import { readCommitSignatures } from "./protected-branch-signers.js";
 import type { BranchProtection } from "./protected-branches.js";
+import { historyGitEnv } from "./protection-anchors.js";
 
 /** First-parent commits examined above the last known tip before the audit stops. */
 export const PROTECTED_BASE_AUDIT_LIMIT = 100;
@@ -59,7 +60,7 @@ export async function auditProtectedBase(db: Db, input: ProtectedBaseAuditInput)
     encoding: "utf8",
     timeout: 10_000,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+    env: historyGitEnv({ ...process.env, GIT_OPTIONAL_LOCKS: "0" }),
   })).trim();
   try {
     const tips = await heldCommits(input.cwd, input.protection?.tips ?? []);
@@ -119,7 +120,7 @@ export async function heldCommits(cwd: string, shas: readonly string[]): Promise
   if (shas.length === 0) return [];
   const result = await observeChild("git", ["cat-file", "--batch-check=%(objectname) %(objecttype)"], {
     cwd, encoding: "utf8", timeout: 10_000, input: shas.map((sha) => `${sha}\n`).join(""),
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+    env: historyGitEnv({ ...process.env, GIT_OPTIONAL_LOCKS: "0" }),
   });
   if (result.status !== 0 || result.error) throw result.error ?? new Error(`git cat-file exited ${result.status}: ${result.stderr.trim()}`);
   return result.stdout.split("\n").flatMap((line) => {

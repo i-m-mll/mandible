@@ -1,64 +1,97 @@
+// @vitest-environment node
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { ClientAuthenticator } from "../src/client-auth/authenticator.js";
+import { setDb, type Db } from "../src/db.js";
+import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
+import { OperatorSigningAuthority } from "../src/operator-signing/authority.js";
+import { protectedBranchNames } from "../src/protected-branches.js";
+import { registerProjectRoutes } from "../src/routes/projects.js";
+import { registerUserRoutes } from "../src/routes/users.js";
+import { Router } from "../src/server.js";
+import { setupOperator } from "../src/users/store.js";
 import { runCli, startStubDaemon, type StubDaemon } from "./helpers/cli-process.js";
+import { migratedFileDb } from "./helpers/ledger-fixtures.js";
+import { SoftwareOperatorSigner } from "./helpers/operator-signing-fixtures.js";
 
-const route = "/api/projects/demo/protected-branches";
-let daemon: StubDaemon | undefined;
-afterEach(async () => { await daemon?.close(); daemon = undefined; });
+// `mandible project protect|unprotect` against the daemon's own protected-branches route, as the operator.
+let root = "";
+let repository = "";
+let db: Db;
+let signer: SoftwareOperatorSigner;
+let projectId = "";
+let daemon: StubDaemon;
 
-async function protectionDaemon(initial: string[], refusal?: string) {
-  let branches = initial;
-  daemon = await startStubDaemon(({ method, url, body }) => {
-    if (url !== route) return undefined;
-    if (method === "GET") return { body: { branches } };
-    if (method !== "PUT") return undefined;
-    if (refusal) return { status: 403, body: { error: refusal } };
-    const next = (body as { branches: string[] }).branches;
-    // The stub's repository holds every listed branch protected already.
-    const changed = next.join() !== branches.join();
-    branches = next;
-    return { body: { branches, changed } };
-  });
-  return { daemon, branches: () => branches, puts: () => daemon!.requests.filter(request => request.method === "PUT").length };
-}
+const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const branches = () => [...protectedBranchNames(db, projectId)];
 
-it("changes only the named branches and leaves the rest of the protected set in place", async () => {
-  const stub = await protectionDaemon(["develop", "main"]);
-  const repository = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mandible-protect-cli-")));
-  try {
-    execFileSync("git", ["init", "-q", repository]);
-    fs.mkdirSync(path.join(repository, "sub"));
-    const protect = await runCli(["project", "protect", "demo", "release", "main"], { env: stub.daemon.env, cwd: path.join(repository, "sub") });
-    expect(protect.status, protect.stderr).toBe(0);
-    expect(stub.branches().toSorted()).toEqual(["develop", "main", "release"]);
-    // A newly protected branch is read from the repository the command runs in.
-    expect(stub.daemon.requests.find((request) => request.method === "PUT")?.body).toMatchObject({ repository });
-  } finally {
-    fs.rmSync(repository, { recursive: true, force: true });
-  }
-  const unprotect = await runCli(["project", "unprotect", "demo", "develop", "absent"], { env: stub.daemon.env });
-  expect(unprotect.status, unprotect.stderr).toBe(0);
-  expect(stub.branches().toSorted()).toEqual(["main", "release"]);
-  expect(stub.puts()).toBe(2);
+beforeEach(async () => {
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mandible-protect-cli-")));
+  db = migratedFileDb(path.join(root, "db"));
+  setDb(db);
+  const operatorId = setupOperator(db, { display_name: "Operator" }).id;
+  const auth = new ClientAuthenticator(db, { secretsDir: path.join(root, "auth") });
+  const token = auth.mintApiToken(operatorId).token;
+  signer = new SoftwareOperatorSigner();
+  const router = new Router({ clientAuth: auth });
+  const signing = new OperatorSigningAuthority(db, signer, path.join(root, "approval-keys"));
+  registerUserRoutes(router, signing);
+  registerProjectRoutes(router, signing);
+  projectId = addProject(db, { project_key: "demo" }).id;
+  repository = path.join(root, "repo");
+  run(root, "init", "-q", "-b", "main", repository);
+  run(repository, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first");
+  run(repository, "branch", "release");
+  run(repository, "branch", "develop");
+  addOrUpdateCheckout(db, "demo", { root: repository });
+  const invoke = (method: string, url: string, body: unknown = {}) => router.invoke({ method, url, body, credential: token, transport: "http" });
+  expect((await invoke("POST", "/api/users/operator/approval-key")).status).toBe(201);
+  daemon = await startStubDaemon(async ({ method, url, body }) =>
+    url.startsWith("/api/projects/demo/protected-branches") ? await invoke(method, url, body ?? {}) : undefined);
 });
 
-it("asks the daemon to protect a listed branch in this repository and reports one already protected", async () => {
-  const stub = await protectionDaemon(["main"]);
-  const protect = await runCli(["project", "protect", "demo", "main"], { env: stub.daemon.env });
+afterEach(async () => {
+  await daemon.close();
+  db.close();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+it("protects and unprotects only the named branches, reading new ones from the repository it runs in", async () => {
+  const protect = await runCli(["project", "protect", "demo", "develop", "main"], { env: daemon.env, cwd: repository });
   expect(protect.status, protect.stderr).toBe(0);
-  expect(protect.stdout).toMatch(/^already protected in .+: main$/m);
-  const unprotect = await runCli(["project", "unprotect", "demo", "develop"], { env: stub.daemon.env });
+  expect(branches()).toEqual(["develop", "main"]);
+  fs.mkdirSync(path.join(repository, "sub"));
+  expect((await runCli(["project", "protect", "demo", "release"], { env: daemon.env, cwd: path.join(repository, "sub") })).status).toBe(0);
+  expect(branches()).toEqual(["develop", "main", "release"]);
+
+  const unprotect = await runCli(["project", "unprotect", "demo", "develop", "absent"], { env: daemon.env });
   expect(unprotect.status, unprotect.stderr).toBe(0);
-  expect(stub.puts()).toBe(1);
+  expect(branches()).toEqual(["main", "release"]);
 });
 
-it("fails with the daemon's reason when the operator does not sign", async () => {
-  const stub = await protectionDaemon(["main"], "operator signature declined");
-  const result = await runCli(["project", "unprotect", "demo", "main"], { env: stub.daemon.env });
-  expect(result.status).not.toBe(0);
-  expect(result.stderr).toContain("operator signature declined");
-  expect(stub.branches()).toEqual(["main"]);
+it("signs nothing for a branch already protected in this repository, and protects a listed one that is not", async () => {
+  expect((await runCli(["project", "protect", "demo", "main"], { env: daemon.env, cwd: repository })).status).toBe(0);
+  const touches = signer.touches.length;
+  const again = await runCli(["project", "protect", "demo", "main"], { env: daemon.env, cwd: repository });
+  expect(again.status, again.stderr).toBe(0);
+  expect(again.stdout).toMatch(/^already protected in .+: main$/m);
+  expect(signer.touches).toHaveLength(touches);
+
+  const other = path.join(root, "other");
+  run(root, "init", "-q", "-b", "main", other);
+  run(other, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "elsewhere");
+  expect((await runCli(["project", "protect", "demo", "main"], { env: daemon.env, cwd: other })).status).toBe(0);
+  expect(signer.touches).toHaveLength(touches + 1);
+  expect(db.prepare("SELECT COUNT(*) AS n FROM project_protected_branches WHERE branch = 'main'").get()).toEqual({ n: 2 });
+});
+
+it("fails with the daemon's reason and changes nothing when the operator does not sign", async () => {
+  expect((await runCli(["project", "protect", "demo", "main"], { env: daemon.env, cwd: repository })).status).toBe(0);
+  signer.next.push({ result: "cancelled" });
+  const result = await runCli(["project", "unprotect", "demo", "main"], { env: daemon.env });
+  expect(result.status).toBe(1);
+  expect(branches()).toEqual(["main"]);
 });

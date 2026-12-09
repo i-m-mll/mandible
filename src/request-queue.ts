@@ -154,7 +154,7 @@ import {
 import { getLedgerIssueContentDigest } from "./ledger/issue-heads.js";
 import { resolveProjectRef } from "./ledger/project-registry.js";
 import { coverageProtection } from "./protected-branches.js";
-import { branchCoverage, type BranchCoverage } from "./protection-anchors.js";
+import { branchCoverage, historyGitEnv, type BranchCoverage } from "./protection-anchors.js";
 import {
   SUBMISSION_DECISION_SYNTAX, accountLandedIssues, branchTip, currentHolds, describeAccountingRefusals,
   type DecisionSyntax, type IssueAccounting, type IssueAccountingRefusal,
@@ -3016,7 +3016,7 @@ export class RequestQueue {
 
   private coverage(target: MergeTarget): BranchCoverage {
     const root = target.target_repo_root ?? target.cwd;
-    if (!root) return { kind: "undetermined", reason: "not_a_repository" };
+    if (!root) return { kind: "not_confirmed", reason: "unreadable" };
     return target.base_branch ? branchCoverage(this.db, root, target.base_branch) : { kind: "unprotected" };
   }
 
@@ -5730,7 +5730,7 @@ export class RequestQueue {
     const git = async (args: string[]): Promise<string> => (await childOutput("git", args, {
       cwd,
       encoding: "utf8",
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+      env: historyGitEnv({ ...process.env, GIT_OPTIONAL_LOCKS: "0" }),
     })).trim();
     let chainParents: string[][];
     let aboveTips: Set<string>;

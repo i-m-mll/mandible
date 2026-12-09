@@ -1,5 +1,5 @@
 import path from "node:path";
-import { getDb } from "../db.js";
+import { getDb, type Db } from "../db.js";
 import {
   addOrUpdateCheckout,
   addProject,
@@ -21,14 +21,20 @@ import type { ResponseLike, RouteRegistrar } from "../server.js";
 import { bodyRecord, sendJson } from "./http.js";
 import { ClientAuthzError, requireOperator } from "../client-auth/authz.js";
 import { isProtectableBranchName, protectedBranchNames, replaceProtectedBranches } from "../protected-branches.js";
-import { branchesNotInEffect, describeAnchorRefusal, readBranchAnchors, type BranchAnchor } from "../protection-anchors.js";
+import { branchCoverage, describeAnchorRefusal, readBranchAnchors, readBranchValues, type BranchAnchor } from "../protection-anchors.js";
 import * as z from "zod";
 import { backfillHistoricalProjectRoot, HistoricalRootRequestSchema } from '../ledger/historical-roots.js';
 
 const ProtectedBranchesSchema = z.object({
   branches: z.array(z.string().refine(isProtectableBranchName)),
-  repository: z.string().refine((value) => path.isAbsolute(value)).optional(),
+  repository: z.string().refine((value) => path.isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value)).optional(),
 }).strict();
+
+/** Issue 60e5e03 — the listed branches that have commits in `repository` and are not protected there. */
+function notInEffect(db: Db, repository: string, branches: readonly string[]): string[] {
+  const held = readBranchValues(repository, branches);
+  return branches.filter((branch) => held?.get(branch)?.type === "commit" && branchCoverage(db, repository, branch).kind !== "protected");
+}
 
 function optionalString(body: Record<string, unknown>, key: string): string | undefined {
   const value = body[key];
@@ -225,7 +231,7 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
       const db = getDb();
       const branches = [...protectedBranchNames(db, project.id)];
       const repository = typeof req.query?.repository === "string" && path.isAbsolute(req.query.repository) ? req.query.repository : null;
-      sendJson(res, 200, { branches, ...repository ? { not_in_effect: branchesNotInEffect(db, repository, branches) } : {} });
+      sendJson(res, 200, { branches, ...repository ? { not_in_effect: notInEffect(db, repository, branches) } : {} });
     } catch (error) {
       handleError(res, error);
     }
@@ -255,8 +261,13 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
         sendJson(res, 422, { code: "repository_required", error: "Name the repository to read the newly protected branches from." });
         return;
       }
-      // A listed branch that is not protected in the named repository is protected there by this change too (issue 60e5e03).
-      const added = [...listed, ...repository ? branchesNotInEffect(db, repository, to.filter((branch) => from.includes(branch))) : []].sort();
+      // A signed change either adds or removes, so its sheet names one of the two (issue 60e5e03).
+      if (listed.length && removed.length) {
+        sendJson(res, 422, { code: "mixed_change", error: "Protect and unprotect branches in separate changes." });
+        return;
+      }
+      // A protect also protects, in the named repository, each listed branch not protected there (issue 60e5e03).
+      const added = removed.length ? [] : [...listed, ...repository ? notInEffect(db, repository, to.filter((branch) => from.includes(branch))) : []].sort();
       if (!added.length && !removed.length) {
         sendJson(res, 200, { branches: to, changed: false });
         return;
@@ -272,10 +283,10 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
         anchors = read.value;
       }
       const tipOf = (branch: string) => anchors[branch]!.tip.slice(0, 10);
-      const reason = [
-        added.length ? `protect ${added.map((branch) => `${branch} at ${tipOf(branch)}`).join(", ")}` : "",
-        removed.length ? `stop protecting ${removed.join(", ")}` : "",
-      ].filter(Boolean).join(" and ") + ` in ${project.project_key || project.display_name}` + (added.length ? `, read from ${repository}` : "");
+      const where = ` in ${project.project_key || project.display_name}`;
+      const reason = added.length
+        ? `protect ${added.map((branch) => `${branch} at ${tipOf(branch)}`).join(", ")}${where}, read from ${repository}`
+        : `stop protecting ${removed.join(", ")}${where}`;
       const { value } = signedOrThrow(await operatorSigning.authorizeTrustChange("protected_branches",
         { project_id: project.id, project_key: project.project_key, from, to, repository: added.length ? repository : null, added: anchors }, reason, req.signal,
         () => replaceProtectedBranches(db, project.id, to, anchors)));

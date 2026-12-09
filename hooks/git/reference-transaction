@@ -14,7 +14,11 @@
 #
 # A branch named <name>, in any repository, is protected when the history of
 # its current value (its new value when it does not exist yet) contains the
-# anchor of a rule for <name>. Git replace objects are ignored throughout.
+# anchor of a rule for <name>. Every git call here ignores replace objects,
+# grafts and a shallow file, and never fetches a missing object, so a history
+# is the parents its commits record. A walk that meets a missing commit, or a
+# repository that cannot be read, refuses the update. When the repository
+# holds no anchor at all the branch is not protected here, shallow or not.
 #
 # In the `prepared` state, an update of a protected branch is allowed when:
 #   1. it leaves the branch where it is (new value equals the current value);
@@ -32,7 +36,8 @@
 #
 # `mandible git-guard check <branch>` answers with the same test whether
 # <branch> is protected in the repository of the current directory: exit 0
-# protected, 1 not protected, 2 cannot tell. `mandible request target <branch>`
+# protected, 1 not protected, 2 cannot tell (also when the repository is
+# shallow and holds no anchor). `mandible request target <branch>`
 # answers whether it is a landing target, protected or the repository's
 # default branch, with the same exit codes.
 
@@ -42,7 +47,11 @@ nl='
 guard_dir=${MANDIBLE_HOME:-$HOME/.mandible}/git-guard
 refs_file=$guard_dir/protected-refs
 signers_file=$guard_dir/allowed_signers
-export GIT_NO_REPLACE_OBJECTS=1
+export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null GIT_SHALLOW_FILE= GIT_NO_LAZY_FETCH=1
+h='[0-9a-f]'
+h8=$h$h$h$h$h$h$h$h
+h40=$h8$h8$h8$h8$h8
+h64=$h40$h8$h8$h8
 
 # Reads the projection's header, names line and rules. Fails when the file is
 # missing; sets projection_error when it is not one this guard reads.
@@ -59,7 +68,7 @@ read_projection() {
   esac
   while IFS= read -r line; do
     case $line in
-      [0-9a-f]*"${tab}refs/heads/"*) rules=$rules$line$nl ;;
+      $h40"${tab}refs/heads/"* | $h64"${tab}refs/heads/"*) rules=$rules$line$nl ;;
     esac
   done <"$refs_file"
   return 0
@@ -67,12 +76,13 @@ read_projection() {
 
 # Succeeds when a rule's anchor is in the history of <ref>'s current value, or
 # of <new value> when the ref does not exist. One git start reads which anchors
-# this repository has and the ref's current value, so a same-named branch in
-# an unrelated repository costs only that start. Sets current; sets
-# check_error and returns 2 when the repository cannot be read.
+# this repository has, so a same-named branch in an unrelated repository costs
+# only that start. The current value is read from exactly <ref>. Sets current
+# and anchors_present; sets check_error and returns 2 when the repository
+# cannot be read or the walk meets a missing commit.
 anchored() {
   ref=$1 new_value=$2
-  current= anchors=
+  current= anchors= anchors_present=
   IFS=$nl
   for rule in $rules; do
     case $rule in
@@ -81,22 +91,43 @@ anchored() {
   done
   unset IFS
   [ -n "$anchors" ] || return 1
-  answers=$(printf '%s%s\n' "$anchors" "$ref" | git cat-file --batch-check='%(objecttype) %(objectname)' 2>/dev/null) || {
+  answers=$(printf '%s' "$anchors" | git cat-file --batch-check='%(objecttype) %(objectname)' 2>/dev/null) || {
     check_error='cannot read this repository'
     return 2
   }
-  last=${answers##*"$nl"}
-  case $last in "commit "*) current=${last#commit } ;; esac
-  value=${current:-$new_value}
-  [ -n "$value" ] || return 1
-  found=
   IFS=$nl
-  for answer in ${answers%"$last"}; do
-    case $answer in "commit "*) found=$found${answer#commit }$nl ;; esac
+  for answer in $answers; do
+    case $answer in "commit "*) anchors_present=$anchors_present${answer#commit }$nl ;; esac
   done
   unset IFS
-  for anchor in $found; do
-    git merge-base --is-ancestor "$anchor" "$value" </dev/null 2>/dev/null && return 0
+  [ -n "$anchors_present" ] || return 1
+  values=$(git for-each-ref --format='%(objecttype) %(objectname) %(refname)' "$ref" </dev/null 2>/dev/null) || {
+    check_error='cannot read this repository'
+    return 2
+  }
+  IFS=$nl
+  for value in $values; do
+    case $value in "commit "*" $ref") current=${value#commit }; current=${current%" $ref"} ;; esac
+  done
+  unset IFS
+  value=${current:-$new_value}
+  [ -n "$value" ] || return 1
+  for anchor in $anchors_present; do
+    git merge-base --is-ancestor "$anchor" "$value" </dev/null 2>/dev/null
+    answer=$?
+    # A "no" is believed only when the commits say so without the commit-graph.
+    if [ "$answer" -eq 1 ]; then
+      git -c core.commitGraph=false merge-base --is-ancestor "$anchor" "$value" </dev/null 2>/dev/null
+      answer=$?
+    fi
+    case $answer in
+      0) return 0 ;;
+      1) ;;
+      *)
+        check_error='the history of this branch is incomplete in this repository'
+        return 2
+        ;;
+    esac
   done
   return 1
 }
@@ -129,6 +160,10 @@ case ${1-} in
       0) exit 0 ;;
       2) printf 'mandible: %s\n' "$check_error" >&2; exit 2 ;;
     esac
+    if [ -n "$anchors" ] && [ -z "$anchors_present" ] && [ -s "$common/shallow" ]; then
+      echo 'mandible: this shallow repository does not hold the history that would show whether the branch is protected' >&2
+      exit 2
+    fi
     [ "$1" = target ] && grep -qxF "default$tab$common$tab$ref" "$refs_file" && exit 0
     exit 1
     ;;
