@@ -269,8 +269,9 @@ function* coverageRead(db: Reader, repository: string, branches: readonly string
     const objects = yield { repository, args: ["cat-file", "--batch-check=%(objecttype)"], input: anchors.join("\n") + "\n" };
     if (objects.kind === "failed" || objects.code !== 0) held = null;
     else {
+      // One line per anchor asked, in order; any other reply cannot be matched to the anchors.
       const types = objects.stdout.split("\n");
-      held = new Set(anchors.filter((_, index) => types[index] === "commit"));
+      held = types.length === anchors.length ? new Set(anchors.filter((_, index) => types[index] === "commit")) : null;
     }
   }
   const answers = new Map<string, BranchCoverage>();
