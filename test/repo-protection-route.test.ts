@@ -34,7 +34,7 @@ beforeEach(() => {
 afterEach(() => { db.close(); fs.rmSync(root, { recursive: true, force: true }); });
 
 // Issue 60e5e03 — the view shows what the merge gate does, and a repository that holds no rule's anchor costs two Git starts.
-it("marks a clone of a protected repository filed as its own project, and reads an unrelated repository with two Git starts", async () => {
+it("marks a clone of a protected repository filed as its own project, reads every ruled name, and reads an unrelated repository with two Git starts", async () => {
   const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
   const repository = (name: string, make: (dir: string) => void): RepoInfo => {
     const dir = path.join(root, name);
@@ -48,16 +48,22 @@ it("marks a clone of a protected repository filed as its own project, and reads 
     git(dir, "init", "-q", "-b", "main");
     git(dir, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", path.basename(dir));
   };
-  const ruled = repository("ruled", init);
+  const ruled = repository("ruled", (dir) => {
+    init(dir);
+    for (const branch of ["develop", "release"]) git(dir, "branch", branch);
+  });
   const clone = repository("clone", (dir) => git(root, "clone", "-q", ruled.root, dir));
   const unrelated = repository("unrelated", init);
-  db.prepare(`INSERT INTO project_protected_branches (project_id, branch, anchor_sha, repository, created_at)
-    SELECT project_id, 'main', ?, ?, 0 FROM ledger_project_checkouts WHERE root = ?`)
-    .run(git(ruled.root, "rev-parse", "main"), fs.realpathSync.native(path.join(ruled.root, ".git")), ruled.root);
+  // main and develop are anchored at ruled's root; release at a commit ruled holds outside release's history.
+  const rule = db.prepare(`INSERT INTO project_protected_branches (project_id, branch, anchor_sha, repository, created_at)
+    SELECT project_id, ?, ?, ?, 0 FROM ledger_project_checkouts WHERE root = ?`);
+  for (const branch of ["main", "develop"]) rule.run(branch, git(ruled.root, "rev-parse", "main"), fs.realpathSync.native(path.join(ruled.root, ".git")), ruled.root);
+  const orphan = git(ruled.root, "commit-tree", git(ruled.root, "rev-parse", "main^{tree}"), "-m", "orphan");
+  rule.run("release", orphan, fs.realpathSync.native(path.join(ruled.root, ".git")), ruled.root);
   const repos = [ruled, clone, unrelated];
   const scanner = {
     getRepoById: (id: string) => repos.find((repo) => repo.id === id),
-    getBranches: () => [{ branch: "main" }, { branch: "feature" }],
+    getBranches: () => [{ branch: "main" }, { branch: "develop" }, { branch: "release" }, { branch: "feature" }],
   } as unknown as RepoScanner;
   const router = new Router();
   registerRepoRoutes(router, scanner);
@@ -68,10 +74,12 @@ it("marks a clone of a protected repository filed as its own project, and reads 
     const response = await router.invoke({ method: "GET", url: `/api/repos/${repo.id}/protection` });
     answers.push([repo.id, response.body, gitStarts.slice(before)]);
   }
+  // Each repository is read once for all its ruled names. release asks about its own anchor only, twice for a no, and
+  // is listed here; one identity read serves it, and develop in the clone.
   expect(answers).toEqual([
-    ["ruled", { branches: { main: "protected" } }, ["cat-file", "for-each-ref", "merge-base"]],
+    ["ruled", { branches: { main: "protected", develop: "protected", release: "not_confirmed" } }, ["cat-file", "for-each-ref", "merge-base", "merge-base", "merge-base", "rev-parse"]],
     // The ancestry answer for this anchor and tip is already known from the first read.
-    ["clone", { branches: { main: "protected" } }, ["cat-file", "for-each-ref"]],
+    ["clone", { branches: { main: "protected" } }, ["cat-file", "for-each-ref", "rev-parse"]],
     ["unrelated", { branches: {} }, ["cat-file", "rev-parse"]],
   ]);
 });

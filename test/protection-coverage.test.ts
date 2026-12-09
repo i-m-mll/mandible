@@ -13,7 +13,10 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../src/db.js";
 import { addOrUpdateCheckout, addProject, repairRegistry } from "../src/ledger/project-registry.js";
-import { branchCoverage, readBranchAnchors, repositoryIdentity, runGit, type GitRunner } from "../src/protection-anchors.js";
+import { execFileSync } from "node:child_process";
+import {
+  branchCoverage, branchCoverageAsync, readBranchAnchors, repositoryIdentity, runGit, runGitAsync, type AsyncGitRunner, type GitOutcome, type GitRunner,
+} from "../src/protection-anchors.js";
 import { RequestQueue } from "../src/request-queue.js";
 import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { createMigratedDb, git } from "./helpers/request-queue-fixtures.js";
@@ -176,6 +179,37 @@ describe("branch coverage", () => {
       db.prepare("DELETE FROM project_protected_branches WHERE branch = 'main' AND anchor_sha IS NULL").run();
       db.prepare("DELETE FROM ledger_project_checkouts WHERE root = ?").run(repo);
       db.prepare("UPDATE ledger_projects SET project_key = ? WHERE project_key = 'lister'").run(`retired-${name}`);
+    }
+  });
+
+  // Issue 60e5e03 (review 898549de) — a Git read that fails is never read as a no, through either driver.
+  it("is not confirmed when any one of its Git reads fails, read now or later", async () => {
+    const holder = own("holder");
+    const unrelated = repository("unrelated");
+    const failed: GitOutcome = { kind: "failed", detail: "git exited on SIGKILL" };
+    const subcommand = (args: readonly string[]) => args.find((arg) => /^[a-z][a-z-]*$/.test(arg));
+    const cases: Array<[string, string, string]> = [
+      ["merge-base", holder, "the ancestry"],
+      ["cat-file", holder, "the anchors held"],
+      ["for-each-ref", holder, "the branch's value"],
+      ["rev-parse", unrelated, "the identity of a repository holding no anchor"],
+    ];
+    for (const [failing, repo, read] of cases) {
+      const now: GitRunner = (where, args, input) => subcommand(args) === failing ? failed : runGit(where, args, input);
+      const later: AsyncGitRunner = async (where, args, input) => subcommand(args) === failing ? failed : runGitAsync(where, args, input);
+      expect([read, branchCoverage(db, repo, "main", now), await branchCoverageAsync(db, repo, "main", later)])
+        .toEqual([read, { kind: "not_confirmed", reason: "unreadable" }, { kind: "not_confirmed", reason: "unreadable" }]);
+    }
+    // A Git child the asynchronous runner sees killed is a failure, not an exit.
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\ncase "$*" in *merge-base*) kill -9 $$ ;; esac\nexec '${execFileSync("which", ["git"], { encoding: "utf8" }).trim()}' "$@"\n`, { mode: 0o755 });
+    const saved = process.env.PATH;
+    process.env.PATH = `${bin}:${saved}`;
+    try {
+      expect(await branchCoverageAsync(db, own("killed"), "main")).toEqual({ kind: "not_confirmed", reason: "unreadable" });
+    } finally {
+      process.env.PATH = saved;
     }
   });
 
