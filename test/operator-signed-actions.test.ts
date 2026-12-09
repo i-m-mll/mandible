@@ -239,7 +239,7 @@ it("signs, shows and stores the repository's resolved path when the request name
   expect(db.prepare("SELECT repository FROM project_protected_branches WHERE project_id = ?").all(projectId)).toEqual([{ repository: canonical }]);
 });
 
-// Issue 60e5e03 (review 41f0e626 T5) — a signature covers the set it saw.
+// Issue 60e5e03 (review 41f0e626 T5) — a signature covers the rules it saw.
 it("refuses a change whose project's protected branches changed while it was signed, keeping the new name", async () => {
   expect((await enroll()).status).toBe(201);
   expect((await setBranches(["main"])).status).toBe(200);
@@ -250,6 +250,61 @@ it("refuses a change whose project's protected branches changed while it was sig
   };
   expect(await setBranches(["develop", "main"])).toMatchObject({ status: 409, body: { code: "protection_changed" } });
   expect(branches()).toEqual(["main", "release"]);
+});
+
+// Issue 60e5e03 (review d58db8cd U2, U3, U5) — a signature covers the project and the rows its sheet was opened on.
+it("keeps a row merged in under a listed name while a stop-protecting sheet is open, and refuses the change", async () => {
+  expect((await enroll()).status).toBe(201);
+  expect((await setBranches(["main"])).status).toBe(200);
+  const other = repository("other", 1);
+  const source = addProject(db, { project_key: "source" }).id;
+  db.prepare(`INSERT INTO project_protected_branches (project_id, branch, anchor_sha, repository, created_at) VALUES (?, 'main', ?, ?, 0)`)
+    .run(source, run(other, "rev-list", "--max-parents=0", "main"), fs.realpathSync.native(path.join(other, ".git")));
+  const sign = signer.sign.bind(signer);
+  signer.sign = async (request, signal) => {
+    // What the merge's protection handler writes.
+    db.prepare(`INSERT OR IGNORE INTO project_protected_branches (project_id, branch, anchor_sha, protected_tip_sha, repository, created_at)
+      SELECT ?, branch, anchor_sha, protected_tip_sha, repository, created_at FROM project_protected_branches WHERE project_id = ?`).run(projectId, source);
+    db.prepare("DELETE FROM project_protected_branches WHERE project_id = ?").run(source);
+    return sign(request, signal);
+  };
+  expect(await setBranches([])).toMatchObject({ status: 409, body: { code: "protection_changed" } });
+  expect(db.prepare("SELECT repository FROM project_protected_branches WHERE project_id = ? ORDER BY repository").all(projectId))
+    .toEqual([fs.realpathSync.native(path.join(other, ".git")), fs.realpathSync.native(path.join(repo, ".git"))].sort().map((repository) => ({ repository })));
+});
+
+it("files no row for a project merged away while its protect sheet is open", async () => {
+  expect((await enroll()).status).toBe(201);
+  const other = repository("other", 1);
+  const source = addProject(db, { project_key: "source" }).id;
+  addOrUpdateCheckout(db, "source", { root: other });
+  const sign = signer.sign.bind(signer);
+  signer.sign = async (request, signal) => {
+    db.prepare("UPDATE ledger_project_checkouts SET project_id = ? WHERE project_id = ?").run(projectId, source);
+    // The merge moves the source's feed to the target before it deletes the source.
+    for (const table of ["ledger_change_log", "ledger_change_feed_state"]) db.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(source);
+    db.prepare("DELETE FROM ledger_projects WHERE id = ?").run(source);
+    return sign(request, signal);
+  };
+  expect(await asOperator("PUT", "/api/projects/source/protected-branches", { branches: ["main"], repository: other }))
+    .toMatchObject({ status: 409, body: { code: "protection_changed" } });
+  expect(db.prepare("SELECT count(*) AS rows FROM project_protected_branches").get()).toEqual({ rows: 0 });
+});
+
+it("answers protection_changed to a second identical Protect that lands while the first is being signed", async () => {
+  expect((await enroll()).status).toBe(201);
+  // Listed but not in effect here, so the names are the same before and after.
+  db.prepare("INSERT INTO project_protected_branches (project_id, branch, created_at) VALUES (?, 'main', 0)").run(projectId);
+  const sign = signer.sign.bind(signer);
+  signer.sign = async (request, signal) => {
+    // The row the second Protect files: one signing waits for another, so it lands from a second instance.
+    const { added: { main }, repository } = JSON.parse(request.message.toString()).content;
+    db.prepare(`INSERT INTO project_protected_branches (project_id, branch, anchor_sha, protected_tip_sha, repository, created_at)
+      VALUES (?, 'main', ?, ?, ?, 0)`).run(projectId, main.anchor, main.tip, repository);
+    return sign(request, signal);
+  };
+  expect(await setBranches(["main"])).toMatchObject({ status: 409, body: { code: "protection_changed" } });
+  expect(rules()).toHaveLength(2);
 });
 
 // Issue 60e5e03 (review H2) — the owner signs the root the commits record, whatever the repository's grafts or shallow file say.

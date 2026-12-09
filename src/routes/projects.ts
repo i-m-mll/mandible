@@ -20,7 +20,7 @@ import type { LedgerNamespacePolicy } from "../ledger/types.js";
 import type { ResponseLike, RouteRegistrar } from "../server.js";
 import { bodyRecord, sendJson } from "./http.js";
 import { ClientAuthzError, requireOperator } from "../client-auth/authz.js";
-import { isProtectableBranchName, ProtectionChanged, protectedBranchNames, replaceProtectedBranches } from "../protected-branches.js";
+import { isProtectableBranchName, ProtectionChanged, protectedBranchNames, protectionState, replaceProtectedBranches } from "../protected-branches.js";
 import { branchCoverage, describeAnchorRefusal, readBranchAnchors, readBranchValues, repositoryIdentity, type BranchAnchor } from "../protection-anchors.js";
 import * as z from "zod";
 import { backfillHistoricalProjectRoot, HistoricalRootRequestSchema } from '../ledger/historical-roots.js';
@@ -286,6 +286,7 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
         return;
       }
       const project = resolveProject(req.params.ref);
+      const seen = protectionState(db, project.id);
       const from = [...protectedBranchNames(db, project.id)];
       const to = [...new Set(parsed.data.branches)].sort();
       const repository = parsed.data.repository ?? null;
@@ -334,7 +335,7 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
         : `stop protecting ${removed.join(", ")}${where}`;
       const { value } = signedOrThrow(await operatorSigning.authorizeTrustChange("protected_branches",
         { project_id: project.id, project_key: project.project_key, from, to, repository: identity, added: anchors }, reason, req.signal,
-        () => replaceProtectedBranches(db, project.id, from, to, anchors, identity)));
+        () => replaceProtectedBranches(db, project.id, seen, to, anchors, identity)));
       sendJson(res, 200, { branches: value, changed: true });
     } catch (error) {
       handleError(res, error);

@@ -19,7 +19,7 @@ import {
   writeProtectedBranchGuardProjection,
 } from "../src/protected-branch-guard.js";
 import { addCredential, createUser, revokeCredential, setupOperator } from "../src/users/store.js";
-import { replaceProtectedBranches } from "../src/protected-branches.js";
+import { protectionState, replaceProtectedBranches } from "../src/protected-branches.js";
 import { branchCoverage, readBranchAnchors } from "../src/protection-anchors.js";
 import { RequestQueue } from "../src/request-queue.js";
 import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
@@ -184,7 +184,7 @@ beforeEach(() => {
   addOrUpdateCheckout(db, "guarded", { root: work, default_branch: "release" });
   addOrUpdateCheckout(db, "guarded", { root: worktree, default_branch: "" });
   addOrUpdateCheckout(db, "guarded", { root: path.join(tempDir, "missing-checkout"), default_branch: "main" });
-  replaceProtectedBranches(db, projectId, [], ["main", "trunk"], rules("main", "trunk"), commonDirOf(work));
+  replaceProtectedBranches(db, projectId, protectionState(db, projectId), ["main", "trunk"], rules("main", "trunk"), commonDirOf(work));
 });
 
 afterEach(() => {
@@ -211,7 +211,7 @@ describe("protected-branch guard projection", () => {
     const projector = startProtectedBranchGuardProjection({ db, logger: () => undefined, dir: guardDir });
     try {
       revokeCredential(db, secondCredentialId);
-      replaceProtectedBranches(db, projectId, ["main", "trunk"], ["main", "trunk", "release"], rules("release"), commonDirOf(work));
+      replaceProtectedBranches(db, projectId, protectionState(db, projectId), ["main", "trunk", "release"], rules("release"), commonDirOf(work));
       await new Promise((resolve) => setImmediate(resolve));
       expect(fs.readFileSync(path.join(guardDir, ALLOWED_SIGNERS_FILE), "utf8")).not.toContain(secondCredentialId);
       expect(fs.readFileSync(path.join(guardDir, PROTECTED_REFS_FILE), "utf8")).toContain(`${anchor}\trefs/heads/release`);
@@ -529,7 +529,7 @@ describe("protected-branch guard against history files and look-alike names", ()
   it.skipIf(!fs.existsSync(os.tmpdir().toUpperCase()))(
     "checks a ref stored in a protected ref's file as that ref, packed, whatever core.ignorecase says", () => {
       gitOk(work, ["branch", "master", "main"]);
-      replaceProtectedBranches(db, projectId, ["main", "trunk"], ["main", "master", "trunk"], rules("master"), commonDirOf(work));
+      replaceProtectedBranches(db, projectId, protectionState(db, projectId), ["main", "master", "trunk"], rules("master"), commonDirOf(work));
       writeProtectedBranchGuardProjection(guardDir, buildProtectedBranchGuardProjection(db));
       gitOk(work, ["pack-refs", "--all"]);
       const unsigned = unsignedChild(work, "main");
