@@ -411,7 +411,7 @@ export function registerRequestRoutes(
       candidate_acceptance: requestQueue.candidateAcceptanceForRequest(request),
       publication_blocker: await requestQueue.publicationBlockerForRequest(request),
       // Issue 117ba80 — protected-base commits that are neither Mandible merges nor operator-signed.
-      base_audit: requestQueue.baseAuditForRequest(request.id),
+      base_audit: requestQueue.baseAuditForRequest(request),
       ...requestAttributionReadFields(new AttributionReadResolver(db), request),
       action_count: requestQueue.countActions(request.id),
       actions: requestQueue.listActions(request.id),
@@ -953,7 +953,7 @@ export function registerRequestRoutes(
         convergence: requestQueue.convergenceForRequest(r.id),
         candidate_acceptance: requestQueue.candidateAcceptanceForRequest(r),
         publication_blocker: publicationBlockers.get(r.id) ?? null,
-        base_audit: requestQueue.baseAuditForRequest(r.id),
+        base_audit: requestQueue.baseAuditForRequest(r),
         execution_attempts: listRequestExecutionAttempts(db, r.id),
         return_cause: latestRequestReturnCause(db, r.id),
         ...requestAttributionReadFields(attributionResolver, r),

@@ -633,7 +633,7 @@ const MAX_BASE_TRANSITION_COMMITS = 32;
  */
 type BaseTransitionResult =
   | { accounted: true }
-  | { accounted: false; reason: string; detail: Record<string, unknown> };
+  | { accounted: false; protected_target: boolean; reason: string; detail: Record<string, unknown> };
 
 type ClosureWorkUnitCandidate = { id: string; repo_id: string; branch: string | null; request_id: string | null };
 
@@ -4473,7 +4473,7 @@ export class RequestQueue {
    */
   private async prepareMergeApproval(request: MandibleRequest, recompute: boolean): Promise<MandibleRequest> {
     let observed = this.observationToken(request.id, request);
-    const shownBaseAudit = loadProtectedBaseAudit(this.db, request.id);
+    const shownBaseAudit = this.baseAuditForRequest(request);
     this.assertPublication(request);
     this.enforceDependencyReadiness(request);
     if (request.type === "merge" && this.hookManager.selfUpdatesRuntime(request.repo)) {
@@ -5579,13 +5579,13 @@ export class RequestQueue {
     const currentBase = (await this.resolveTargetHeadForCheck(cwd, baseBranch));
     if (!currentBase) refuse("base_head_unresolvable", { base_branch: baseBranch, cwd });
     if (currentBase === request.merge_preflight_base_sha) refuse("base_unchanged", { base_sha: currentBase });
-    // Review F1 — the base transition must be fully accounted for by
-    // signature-verified, queue-recorded merges before any recompute.
+    // Review F1 — the base transition must be accounted for before any
+    // recompute (issue 45570ad: on an unprotected target, by ancestry alone).
     const transition = (await this.baseTransitionAccountedFor(request, request.merge_preflight_base_sha!, currentBase));
     if (!transition.accounted) {
-      refuse("base_transition_unaccounted", {
-        old_base: request.merge_preflight_base_sha, new_base: currentBase, transition_reason: transition.reason, ...transition.detail,
-      });
+      const detail = { old_base: request.merge_preflight_base_sha, new_base: currentBase, ...transition.detail };
+      if (transition.protected_target) refuse("base_transition_unaccounted", { ...detail, transition_reason: transition.reason });
+      refuse(transition.reason, detail);
     }
     const report = preflight ?? (await this.checkMergeIndependence({
       request_id: request.id, repo: request.repo ?? null, base_branch: baseBranch, head_branch: headBranch, cwd,
@@ -5613,10 +5613,17 @@ export class RequestQueue {
   }
 
   /**
-   * Issue 08a5f04 (review F1) — is the protected-base transition
-   * `oldBase..newBase` fully accounted for by authorized queue merges?
+   * Issue 08a5f04 (review F1) — is the base transition `oldBase..newBase`
+   * accounted for?
    *
-   * Verified, all of:
+   * Issue 45570ad — an unprotected target (protection read now) has no
+   * history property to attest: anything may land there. Its transition is
+   * accounted for when `oldBase` is an ancestor of `newBase`; with the
+   * recompute's head, preflight and pin guards, that bounds the re-pinned
+   * merge to the reviewed head's commits. Otherwise `base_not_descendant`.
+   *
+   * A protected target's transition is fully accounted for by recorded
+   * Mandible landings. Verified, all of:
    *  1. `newBase` is reachable from `oldBase` along first parents only: the
    *     first-parent chain from `newBase` ends exactly at `oldBase`, with at
    *     most MAX_BASE_TRANSITION_COMMITS commits (this subsumes the ancestor
@@ -5630,9 +5637,12 @@ export class RequestQueue {
    *     with duplicate SHA claims across requests refused as reuse — and the
    *     commit's second parent is exactly that request's reviewed
    *     `merge_head_sha`.
-   *  3. Every commit on that chain is the approved merge of that request
-   *     (verifyApprovedMerge): the commit its approval signed, verifying
-   *     against the approving credential.
+   *  3. Every commit on that chain verifies under the authority its request
+   *     was published with (publicationAuthority): an approved merge or
+   *     direct commit is the commit its approval signed, verifying against
+   *     the approving credential; an ungated merge, which a protected branch
+   *     holds only from before it was protected, is exactly its admitted
+   *     candidate.
    *
    * Anything else — non-descendant rewrites, unrecorded direct commits to the
    * protected branch, unsigned or unrecorded merges (including legacy multi-source
@@ -5649,19 +5659,26 @@ export class RequestQueue {
     const baseBranch = request.base_branch;
     // Issue 2205073 — the reason and its context are returned, not only
     // logged, so the approval error can name the guard and the human fix.
+    const protectedTarget = this.mergeGated(request.repo, baseBranch, false);
     const refuse = (reason: string, extra: Record<string, unknown> = {}): BaseTransitionResult => {
       requestLog("warn", "request_merge_base_transition_unaccounted", {
         subsystem: "request",
         request_id: request.id,
         old_base: oldBase,
         new_base: newBase,
+        protected_target: protectedTarget,
         reason,
         ...extra,
       });
-      return { accounted: false, reason, detail: extra };
+      return { accounted: false, protected_target: protectedTarget, reason, detail: extra };
     };
     if (!cwd || !baseBranch) {
       return refuse("missing_repo_context");
+    }
+    if (!protectedTarget) {
+      const ancestry = await gitIsAncestor(cwd, oldBase, newBase);
+      if (!ancestry.ok) return refuse("base_history_unresolvable", { base_branch: baseBranch, error: ancestry.error });
+      return ancestry.value ? { accounted: true } : refuse("base_not_descendant", { base_branch: baseBranch });
     }
     const git = async (args: string[]): Promise<string> => (await childOutput("git", args, {
       cwd,
@@ -5725,17 +5742,18 @@ export class RequestQueue {
           recorded_request_id: record.id,
         });
       }
-      // Review F1 — the signature must verify specifically against a signing
-      // credential of the user who approved the matched request that counted
-      // when the merge was recorded, not any registered credential. A recorded merge without an approving user
-      // cannot qualify.
-      if (!record.approved_by_user_id) {
-        return refuse("recorded_merge_missing_approver", {
+      // Review F1 — an approved landing's signature must verify specifically
+      // against a signing credential of the user who approved the matched
+      // request, not any registered credential; an ungated landing must be
+      // exactly its admitted candidate.
+      const signature = (await this.publicationAuthority(record, cwd, commit, record.resolved_at ?? null));
+      if (!signature.verified && record.approval_required === false) {
+        return refuse("ungated_merge_not_admitted_candidate", {
           commit,
           recorded_request_id: record.id,
+          mismatch: signature.reason,
         });
       }
-      const signature = (await verifyApprovedMerge(this.db, cwd, record, commit, record.resolved_at ?? null));
       if (!signature.verified) {
         return refuse("signature_not_authorized", {
           commit,
@@ -5802,20 +5820,26 @@ export class RequestQueue {
     return { recorded, reused, assertCurrent };
   }
 
-  /** Issue 117ba80 — the request's latest protected-base audit, or null when none has run. */
-  baseAuditForRequest(requestId: string): ProtectedBaseAudit | null {
-    return loadProtectedBaseAudit(this.db, requestId);
+  /**
+   * Issue 117ba80 — the request's latest protected-base audit, or null when
+   * none has run or the target is not protected now (issue 45570ad).
+   */
+  baseAuditForRequest(request: Pick<MandibleRequest, "id" | "repo" | "base_branch">): ProtectedBaseAudit | null {
+    if (!this.mergeGated(request.repo, request.base_branch, false)) return null;
+    return loadProtectedBaseAudit(this.db, request.id);
   }
 
   /**
    * Issue 117ba80 — audit the request's current protected base and store the
    * result on the request. Called only where Mandible has just read that base:
    * submission, candidate refresh, and approval. Null when the request has no
-   * local reviewed base to audit.
+   * local reviewed base to audit, or its target is not protected (issue
+   * 45570ad: an unprotected branch has no history property to audit).
    */
   private async refreshBaseAudit(request: MandibleRequest, announce = true): Promise<ProtectedBaseAudit | null> {
     if (!this.allowExternalEffects || request.execution_mode === "remote" || request.type !== "merge" ||
-      !request.cwd || !request.base_branch || !request.merge_preflight_base_sha) return null;
+      !request.cwd || !request.base_branch || !request.merge_preflight_base_sha ||
+      !this.mergeGated(request.repo, request.base_branch, false)) return null;
     const observed = this.observationToken(request.id, request);
     const evidence = await this.recordedQueueMerges(request);
     const recordedMerges = new Map(
@@ -5823,9 +5847,10 @@ export class RequestQueue {
     );
     const audit = (await auditProtectedBase(this.db, {
       cwd: request.cwd, baseSha: request.merge_preflight_base_sha, recordedMerges, now: this.now(),
-      isApprovedMerge: async (sha) => {
+      landing: async (sha) => {
         const record = evidence.recorded.get(sha)!;
-        return (await verifyApprovedMerge(this.db, request.cwd, record, sha, record.resolved_at ?? null)).verified;
+        if (!(await this.publicationAuthority(record, request.cwd!, sha, record.resolved_at ?? null)).verified) return null;
+        return record.approval_required === false ? "ungated" : "approved";
       },
     }));
     this.assertObservation(request.id, observed);

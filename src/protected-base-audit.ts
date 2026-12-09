@@ -2,14 +2,16 @@
  * Issue 117ba80 — protected-base history audit.
  *
  * Runs only where Mandible already reads a protected base for a merge request
- * (submission, candidate refresh, and approval just before execution). It
- * walks the base's first-parent history back to the newest recorded Mandible
- * merge into that repo and branch, the last tip Mandible knows, so it is
- * incremental and needs no state of its own beyond the stored result. A
- * recorded merge is the baseline only when it is the approved merge of the
- * request that recorded it; one that is not is audited like any other commit.
- * Every commit above the baseline must be signed with an operator `ssh_key`
- * (src/protected-branch-signers.ts); anything else is listed on the request.
+ * (submission, candidate refresh, and approval just before execution); an
+ * unprotected target has no audit (issue 45570ad). It walks the base's
+ * first-parent history back to the newest approved Mandible landing into that
+ * repo and branch, since only an approval vouches for the history below it,
+ * so it is incremental and needs no state of its own beyond the stored
+ * result. Above that baseline, a verified ungated landing (one made while the
+ * branch was unprotected) is expected like an approved one; every other
+ * commit must be signed with an operator `ssh_key`
+ * (src/protected-branch-signers.ts), and anything else is listed on the
+ * request.
  */
 
 import { childOutput } from "./child-observation.js";
@@ -23,13 +25,15 @@ export const PROTECTED_BASE_AUDIT_LIMIT = 100;
 /** Newer recorded merges checked for presence in the base's history. */
 const MISSING_MERGE_CHECK_LIMIT = 10;
 
+export type ProtectedBaseLanding = "approved" | "ungated";
+
 export interface ProtectedBaseAuditInput {
   cwd: string;
   baseSha: string;
   /** Recorded Mandible merge commits into this repo and branch, with their completion times. */
   recordedMerges: ReadonlyMap<string, number>;
-  /** Whether a recorded merge commit is the approved merge of the request that recorded it. */
-  isApprovedMerge(sha: string): Promise<boolean>;
+  /** How a commit was published as a recorded Mandible landing that verifies under its authority, or null when it was not. */
+  landing(sha: string): Promise<ProtectedBaseLanding | null>;
   now: number;
 }
 
@@ -56,18 +60,20 @@ export async function auditProtectedBase(db: Db, input: ProtectedBaseAuditInput)
   try {
     const history = (await git(["rev-list", "--first-parent", "-n", String(PROTECTED_BASE_AUDIT_LIMIT + 1), input.baseSha]))
       .split(/\s+/).filter(Boolean);
-    const above: string[] = [];
+    const above: Array<{ sha: string; landing: ProtectedBaseLanding | null }> = [];
     for (const sha of history) {
-      if (input.recordedMerges.has(sha) && await input.isApprovedMerge(sha)) {
+      const landing = input.recordedMerges.has(sha) ? await input.landing(sha) : null;
+      if (landing === "approved") {
         audit.baseline_sha = sha;
         break;
       }
-      above.push(sha);
+      above.push({ sha, landing });
     }
     audit.truncated = !audit.baseline_sha && above.length > PROTECTED_BASE_AUDIT_LIMIT;
     const checked = above.slice(0, PROTECTED_BASE_AUDIT_LIMIT);
     audit.checked_commits = checked.length;
-    audit.unexpected = (await readCommitSignatures(db, input.cwd, checked)).flatMap((commit): ProtectedBaseAuditCommit[] =>
+    const unlanded = checked.flatMap((commit) => commit.landing === null ? [commit.sha] : []);
+    audit.unexpected = (await readCommitSignatures(db, input.cwd, unlanded)).flatMap((commit): ProtectedBaseAuditCommit[] =>
       commit.status === "operator" ? [] : [{
         sha: commit.sha,
         subject: commit.subject,

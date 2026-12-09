@@ -531,6 +531,35 @@ export function advanceMainViaAuthorizedMerge(
   return mergeSha;
 }
 
+/**
+ * A base advance recorded as a completed merge that needed no approval
+ * (issue 672154b): an unsigned commit of the admitted candidate's tree,
+ * parents and message. `message` overrides the commit's message only, to
+ * model a commit that is not the admitted candidate.
+ */
+export function advanceMainViaUngatedMerge(
+  db: InstanceType<typeof SqliteDatabase>,
+  repo: string,
+  sourceBranch: string,
+  requestId: string,
+  message?: string,
+): string {
+  insertSiblingMergeRequest(db, repo, requestId, sourceBranch, "completed");
+  git(repo, ["checkout", "main"]);
+  const base = git(repo, ["rev-parse", "main"]);
+  const head = git(repo, ["rev-parse", sourceBranch]);
+  const tree = git(repo, ["merge-tree", "--write-tree", base, head]);
+  const admitted = `Merge ${sourceBranch}`;
+  const mergeSha = git(repo, ["-c", "commit.gpgsign=false", "commit-tree", tree, "-p", base, "-p", head, "-m", message ?? admitted]);
+  git(repo, ["merge", "--ff-only", mergeSha]);
+  db.prepare(
+    `UPDATE requests SET approval_required = 0, approved_by_user_id = NULL, requested_by_user_id = ?, commit_message = ?,
+       merge_preflight_base_sha = ?, merge_candidate_tree_sha = ?, exit_code = 0, resolved_at = 100, merge_finalized_at = 100, output = ?
+     WHERE id = ?`,
+  ).run(getOperator(db)?.id ?? null, `${admitted}\n`, base, tree, mergeResultOutput(mergeSha), requestId);
+  return mergeSha;
+}
+
 // --- sessions and work units -----------------------------------------------
 
 /** Model an installed service state without inspecting the host's launchd jobs. */

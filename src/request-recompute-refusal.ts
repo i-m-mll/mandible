@@ -82,6 +82,17 @@ function explain(refusal: RecomputeRefusal): string {
         "The base branch has not moved, so the retained candidate is stale for some other reason: the pin " +
         `or preflight record no longer matches the reviewed inputs. ${REQUEUE}`
       );
+    case "base_not_descendant":
+      return (
+        `${text(detail.base_branch) ?? "The base branch"} was rewritten: the reviewed base ` +
+        `${shortSha(detail.old_base)} is no longer in its history. ${REQUEUE}`
+      );
+    case "base_history_unresolvable":
+      return (
+        `Git could not compare the reviewed base ${shortSha(detail.old_base)} with the current base ` +
+        `${shortSha(detail.new_base)}${text(detail.error) ? ` (${text(detail.error)})` : ""}. ` +
+        "Retry the approval; if it persists, check repo and daemon health."
+      );
     case "base_transition_unaccounted":
       return explainBaseTransition(detail);
     case "recomputed_preflight_unavailable":
@@ -110,7 +121,7 @@ function explainBaseTransition(detail: Record<string, unknown>): string {
   const commit = shortSha(detail.commit);
   const range =
     `The protected base advanced from ${shortSha(detail.old_base)} to ${shortSha(detail.new_base)}, but that ` +
-    "transition is not fully accounted for by recorded, signature-verified queue merges";
+    "transition is not fully accounted for by recorded, verified queue merges";
   switch (reason) {
     case "signature_not_authorized": {
       const signatureReason = text(detail.signature_reason) ?? "unknown";
@@ -161,8 +172,13 @@ function explainBaseTransition(detail: Record<string, unknown>): string {
         `${range}: merge commit ${commit} is claimed by more than one completed request, which is reuse ` +
         `evidence. ${REQUEUE}`
       );
+    case "ungated_merge_not_admitted_candidate":
+      return (
+        `${range}: merge commit ${commit} is recorded as a merge that needed no approval, but it is not the ` +
+        `candidate that request admitted${text(detail.mismatch) ? ` (${text(detail.mismatch)})` : ""}. ` +
+        `Verify how that commit reached the branch before re-approving.`
+      );
     case "recorded_merge_missing_reviewed_head":
-    case "recorded_merge_missing_approver":
       return (
         `${range}: the completed request recorded for merge commit ${commit} is missing the provenance ` +
         `fields needed to attest it (${reason}). ${REQUEUE}`
