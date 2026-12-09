@@ -115,7 +115,7 @@ function parseEntry(key, argv, commands = loadCommands()) {
       const values = [];
       for (let v = 0; v < spec.length; v++) {
         const value = equal >= 0 ? token.slice(equal + 1) : argv[++index];
-        if (value === undefined || (value.startsWith('-') && value !== '-')) throw new CommandArgumentError(`Missing value for ${name}`);
+        if (value === undefined) throw new CommandArgumentError(`Missing value for ${name}`);
         if (!validValue(spec[v].value, value)) throw new CommandArgumentError(`Invalid value for ${name}: ${value}`);
         values.push(value);
       }
