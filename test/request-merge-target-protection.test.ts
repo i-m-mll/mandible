@@ -15,7 +15,7 @@ import { RequestQueue } from "../src/request-queue.js";
 import { composeMergeMessage } from "../src/request-change-message.js";
 import type { RequestLifecycleActor } from "../src/types.js";
 import {
-  REQUEST_MERGE_REVIEW, advanceMainViaAuthorizedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential,
+  REQUEST_COMMAND_REVIEW, REQUEST_MERGE_REVIEW, advanceMainViaAuthorizedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential,
   createLedgerProject, createMigratedDb, createRequestCheckRepo, git, registerWorkRepo, writeFile,
 } from "./helpers/request-queue-fixtures.js";
 import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
@@ -69,6 +69,20 @@ describe("merge target protection", () => {
         await expect(f.submit("feature/topic", f.decoyKey, approval)).rejects.toThrow(/is not the project of the repository/);
       }
       expect(f.db.prepare("SELECT COUNT(*) AS n FROM requests").get()).toEqual({ n: 0 });
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("refuses an update that makes a request a merge whose repo names another project", async () => {
+    const f = fixture();
+    try {
+      commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
+      const request = await f.queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "config-change", command: "git config core.autocrlf false",
+        title: "Set a repository option", repo: f.decoyKey, cwd: f.repo });
+      await expect(f.queue.update(request.id, { type: "merge", base_branch: "main", head_branch: "feature/topic" }))
+        .rejects.toThrow(/is not the project of the repository/);
+      expect((await f.queue.getRequest(request.id))?.type).toBe("config-change");
     } finally {
       await f.cleanup();
     }

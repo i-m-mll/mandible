@@ -3,6 +3,8 @@
  * protected branch has no commits, receives its first history only through an
  * request. The reviewed result is an approval-signed commit whose only
  * parent is the reviewed head, and its publication creates the branch.
+ * Issue 45570ad: on an unprotected target, a candidate reviewed on the unborn
+ * base is not carried onto history the branch gains later.
  */
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -22,7 +24,7 @@ import { Router } from "../src/server.js";
 import { getOperator } from "../src/users/store.js";
 import { RepoScanner } from "../src/repo-scanner.js";
 import { MERGE_CHANGE_MESSAGE } from "./helpers/request-delivery-fixtures.js";
-import { configureSigningCredential, createLedgerIssue, createMigratedDb, git } from "./helpers/request-queue-fixtures.js";
+import { REQUEST_MERGE_REVIEW, approveFixtureRequest, configureSigningCredential, createLedgerIssue, createLedgerProject, createMigratedDb, git, registerWorkRepo } from "./helpers/request-queue-fixtures.js";
 import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { approveAsFixtureOperator } from "./helpers/operator-signing-fixtures.js";
 import { waitUntil } from "./helpers/wait-until.js";
@@ -143,4 +145,25 @@ it("creates the target branch of a newly registered unborn repository from the a
   const settled = (await queue.getRequest(id))!;
   expect(settled.status, `${settled.error}\n${settled.output}`).toBe("completed");
   await waitUntil(async () => (await queue!.getRequest(id))?.merge_finalized_at, "the merge to finalize");
+});
+
+it("refuses to carry a candidate reviewed on an unborn unprotected base onto history it later gained", async () => {
+  const project = createLedgerProject(db, repo).project;
+  registerWorkRepo(db, repo);
+  db.prepare("DELETE FROM project_protected_branches WHERE project_id = ?").run(project.id);
+  configureSigningCredential(db, repo);
+  const head = commitFeature("feature/first", "first.txt", "first history\n");
+  const calls: unknown[] = [];
+  queue = new RequestQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false, broadcast: () => {},
+    executor: async (options) => {
+      calls.push(options.env);
+      return { exit_code: 1, signal: null, stdout: "", stderr: "fixture stop\n", output: "fixture stop\n", started_at: Date.now(), finished_at: Date.now() };
+    } });
+  const request = await queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", title: "Merge feature/first", command: "mandible auth merge feature/first --into main",
+    repo: project.project_key, cwd: repo, base_branch: "main", head_branch: "feature/first", merge_head_sha: head });
+  expect(request.merge_preflight_base_sha).toMatch(/^0+$/);
+
+  git(repo, ["update-ref", "refs/heads/main", commitFeature("feature/other", "other.txt", "other history\n")]);
+  await expect(approveFixtureRequest(queue, request.id)).rejects.toThrow(/Refusal: reviewed_base_unborn\./);
+  expect(calls).toHaveLength(0);
 });

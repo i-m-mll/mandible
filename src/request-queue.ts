@@ -3024,7 +3024,7 @@ export class RequestQueue {
    * registered target checkout's (issue 45570ad). A name that resolves to no
    * project is the submission route's refusal (validateRequestProject).
    */
-  private assertRepoNamesTarget(target: MergeTarget): void {
+  assertRepoNamesTarget(target: MergeTarget): void {
     if (target.execution_mode === "remote" || !target.repo) return;
     const root = target.target_repo_root ?? target.cwd;
     const checkout = root ? mergeBaseBranches(this.db, root) : null;
