@@ -10,11 +10,14 @@ import { ledgerRequestNames } from './ledger-request-names.mjs';
 import { acceptedReleaseFilesystemReferences, applicationIdentity, readImmutableAcceptedRelease } from './accepted-release.mjs';
 import { acceptedReleaseDatabaseReferences, acceptedReleaseProducerReferences } from './accepted-release-retention.mjs';
 import { purgeQuarantinedRelease } from './restored-release-purge.mjs';
+import { durableIdentity, isDurableIdentity, sameDurableIdentity } from './durable-identity.mjs';
 import { generatedOwnerIdle } from './generated-scratch.mjs';
 import { assertLifecycleLockHeld, withInstallationGatewayLock } from './lifecycle-lock.mjs';
 import { inspectRunConsumers, OWNED_RUN_SCHEMA, ownedRunReceipt, saveOwnedMetadata, withOwnedRunLock } from './owned-run.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const intentBinding = ({ rootIdentity, ...intent }) => JSON.stringify([intent, rootIdentity?.ino]);
+const recoveryToken = (plan, rootIdentity, metadataDigest, outcomeDigest) => digest(JSON.stringify([plan, rootIdentity?.ino, metadataDigest, outcomeDigest]));
 const sha256 = /^[a-f0-9]{64}$/;
 const historicalRecoverySchema = 'mandible-restored-accepted-release-quarantine@1';
 const recoverySchema = 'mandible-restored-accepted-release-quarantine@2';
@@ -58,7 +61,7 @@ function readDisposition(handle, receipt) {
       || !outcome.summary?.trim()
       || !Number.isFinite(Date.parse(outcome.finalizedAt)) || !sha256.test(outcome.manifestDigest ?? '')
       || !outcome.instanceId || outcome.project !== receipt.retention.project || outcome.workUnit !== receipt.retention.work_unit
-      || !Number.isSafeInteger(outcome.rootIdentity?.dev) || !Number.isSafeInteger(outcome.rootIdentity?.ino)) {
+      || !isDurableIdentity(outcome.rootIdentity)) {
     throw new Error('Recorded discard outcome does not bind this release owner.');
   }
   if (outcome.generatedRecovery && !onlyApp(outcome.generatedRecovery.outputs)) {
@@ -74,9 +77,8 @@ function readRestoredOwner(location, outcome, receipt) {
   const run = metadata.ownership;
   if (run?.schema !== OWNED_RUN_SCHEMA || run.root !== receipt.package.handle.root || run.runId !== receipt.package.handle.runId
       || !run.instanceId || run.project !== receipt.retention.project || run.workUnit !== receipt.retention.work_unit
-      || !Number.isSafeInteger(run.rootIdentity?.dev) || !Number.isSafeInteger(run.rootIdentity?.ino)
-      || outcome && (run.instanceId !== outcome.instanceId
-        || run.rootIdentity.dev !== outcome.rootIdentity.dev || run.rootIdentity.ino !== outcome.rootIdentity.ino)) {
+      || !isDurableIdentity(run.rootIdentity)
+      || outcome && (run.instanceId !== outcome.instanceId || !sameDurableIdentity(outcome.rootIdentity, run.rootIdentity))) {
     throw new Error('Restored metadata does not name the original release owner and root identity.');
   }
   const output = run.outputs?.length === 1 ? run.outputs[0] : null;
@@ -228,14 +230,14 @@ export async function recoverRestoredAcceptedRelease(db, home, runId, { applyTok
       const intentBytes = existingIntent;
       const intent = JSON.parse(intentBytes);
       const quarantinePlan = { root, destination, reference, packageSha256: receipt.package.sha256, authority, recoveryReceipt };
-      const expectedToken = digest(JSON.stringify([quarantinePlan, intent.rootIdentity?.dev, intent.rootIdentity?.ino, intent.metadataDigest, outcomeDigest]));
+      const expectedToken = recoveryToken(quarantinePlan, intent.rootIdentity, intent.metadataDigest, outcomeDigest);
       if (Object.entries(quarantinePlan).some(([key, value]) => JSON.stringify(intent[key]) !== JSON.stringify(value))
           || intent.outcomeDigest !== outcomeDigest || intent.applyToken !== expectedToken || !sha256.test(intent.metadataDigest ?? '')) {
         throw new Error('Quarantine intent does not bind the historical release and restored inode.');
       }
       if (statIfPresent(destination)) {
         const stat = ownedDirectory(destination);
-        if (stat.dev !== intent.rootIdentity.dev || stat.ino !== intent.rootIdentity.ino) throw new Error('Quarantine destination changed.');
+        if (!sameDurableIdentity(intent.rootIdentity, stat)) throw new Error('Quarantine destination changed.');
       }
       checkProducers({ ownership: {} }, outcome);
       return purgeQuarantinedRelease({
@@ -277,14 +279,15 @@ export async function recoverRestoredAcceptedRelease(db, home, runId, { applyTok
       throw new Error('Restored application differs from the sealed whole-app digest.');
     }
     const plan = { root, destination, reference, packageSha256: receipt.package.sha256, authority, recoveryReceipt };
-    const token = digest(JSON.stringify([plan, rootStat.dev, rootStat.ino, metadataDigest, outcomeDigest]));
+    const rootIdentity = durableIdentity(rootStat);
+    const token = recoveryToken(plan, rootIdentity, metadataDigest, outcomeDigest);
     if (applyToken !== undefined && token !== applyToken) throw new Error('Recovery evidence changed since the dry run.');
-    const intent = { schema, ...plan, rootIdentity: { dev: rootStat.dev, ino: rootStat.ino },
+    const intent = { schema, ...plan, rootIdentity,
       metadataDigest, outcomeDigest, applyToken: token };
     const inspectIntent = () => {
       if (!statIfPresent(recoveryReceipt)) return false;
       const prior = JSON.parse(ownedFile(recoveryReceipt).bytes);
-      if (JSON.stringify(prior) !== JSON.stringify(intent)) throw new Error('Quarantine receipt conflicts with this recovery.');
+      if (intentBinding(prior) !== intentBinding(intent)) throw new Error('Quarantine receipt conflicts with this recovery.');
       return true;
     };
     if (alreadyMoved) {

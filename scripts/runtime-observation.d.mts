@@ -20,7 +20,7 @@ export interface RuntimeTerminalReceipt {
   bindingDigest: string;
   attemptId: string;
   approved: { reference: string; packageSha256: string; publicationEvidence: { evidenceId: string; digest: string } };
-  installed: { root: string; identity: { dev: number; ino: number } };
+  installed: { root: string; identity: { dev?: number; ino: number } };
   services: { backend: RuntimeProcessIdentity; gateway: RuntimeProcessIdentity };
   startup: { epoch: string; generation: string; database: string };
   desktop: { required?: boolean; identity?: { pid: number; startedAt: string; [key: string]: unknown }; [key: string]: unknown };

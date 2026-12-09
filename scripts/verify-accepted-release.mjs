@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { resolveAcceptedRelease, applicationIdentity, disposeAcceptedRelease, readAcceptedReleaseReceipt } from './accepted-release.mjs';
 import { ownedRunReceipt, inspectRunConsumers } from './owned-run.mjs';
 import { applicationRootIdentity } from './accepted-app-install.mjs';
+import { sameDurableIdentity } from './durable-identity.mjs';
 
 const [reference, candidateJson, installed, previous, previousIdentityJson, superseded, mode = 'verify'] = process.argv.slice(2);
 if (!['verify', 'cleanup'].includes(mode)) throw new Error('Unknown accepted-release operation.');
@@ -14,7 +15,7 @@ if (mode === 'verify' && installed && applicationIdentity(installed) !== accepte
 if (previous && fs.existsSync(previous)) {
   const identity = applicationRootIdentity(previous);
   const expected = JSON.parse(previousIdentityJson);
-  if (!expected || identity.dev !== expected.dev || identity.ino !== expected.ino) throw new Error('Previous application custody changed.');
+  if (!sameDurableIdentity(expected, identity)) throw new Error('Previous application custody changed.');
   const consumers = inspectRunConsumers(previous);
   if (!consumers.idle) throw new Error(consumers.reason);
   fs.rmSync(previous, { recursive: true });

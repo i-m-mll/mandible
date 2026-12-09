@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 /**
  * `bun run test:provisioned [file...]`: the suite that needs a real browser,
- * macOS `lockf` and launchd, a daemon fleet, or a `python3` (test/README.md).
+ * macOS `lockf` and launchd, a daemon fleet, a Cargo build, or a `python3`
+ * (test/README.md).
  *
  * Each unit runs in its own supervised Vitest process tree under a per-unit
  * RSS cap, a pool of units at a time, with output buffered per unit so
@@ -46,6 +47,8 @@ const RESOURCES = {
   chromium: { rssLimitKiB: 4_000_000 },
   // Fixture launchd jobs share the operator's GUI domain.
   launchd: { rssLimitKiB: 4_000_000 },
+  // A release Cargo build of the native service helper runs rustc in parallel.
+  cargo: { rssLimitKiB: 4_000_000 },
 };
 
 function declaredResource(file) {
@@ -57,7 +60,7 @@ function declaredResource(file) {
 }
 
 /** macOS lockf, launchd and native descriptor inspection. */
-const DARWIN_ONLY = new Set(["local-ca-lockf.test.ts", "service-definition-reconciliation.test.ts", "sqlite-close-lifetime.test.ts", "accepted-app-install.test.ts"]);
+const DARWIN_ONLY = new Set(["local-ca-lockf.test.ts", "service-definition-reconciliation.test.ts", "sqlite-close-lifetime.test.ts", "accepted-app-install.test.ts", "service-helper-receipt.test.ts"]);
 
 function suiteFiles() {
   return readdirSync(path.join(root, SUITE_DIR))

@@ -5,7 +5,7 @@ import { assertLifecycleLockHeld, processIdentity } from './lifecycle-lock.mjs';
 import { runRuntimeCommand, runtimeObservationTimeout } from './runtime-observation.mjs';
 import { inspectServiceDefinitionsSync, assertBundleServiceIdentity } from './service-definitions.mjs';
 import { readServiceConfiguration, publishServiceConfiguration } from './service-configuration.mjs';
-import { applicationRootIdentity, assertInstalledApplicationVerification, readInstalledRelease, releaseFile, verifyApplicationRelease } from './installed-release.mjs';
+import { applicationRootIdentity, assertInstalledApplicationVerification, installationReceipt, installedApplicationVerificationHolds, readInstalledRelease, releaseFile, verifyApplicationRelease } from './installed-release.mjs';
 import { reconcileBundleServiceStart, BUNDLE_SERVICE_START_TIMEOUT_MS } from './bundle-service-start.mjs';
 import { observationPending } from './runtime-observation.mjs';
 
@@ -154,15 +154,16 @@ export async function bundleRuntimeCommand(command, { context, release, launchMo
   if ((command === 'remove' || relocating) && previews > 0) throw new Error('Registered previews still use the shared gateway; stop them before removing or relocating the app.');
   const startsServices = ['start', 'restart', 'install', 'repair', 'configure-launch-mode', 'reload-gateway'].includes(command);
   const resources = path.join(context.bundleRoot, 'Contents/Resources');
+  const receipt = installationReceipt(admission.owner?.verification);
   let verification = admission.owner?.verification;
   if (startsServices) {
-    if (verification && !relocating) assertInstalledApplicationVerification(resources, verification);
-    else {
-      if (admission.owner && !['install', 'repair'].includes(command)) {
+    // A receipt that no longer matches cheaply (a restored or copied app) is re-proven against its recorded package digest.
+    if (relocating || !receipt || !installedApplicationVerificationHolds(resources, receipt)) {
+      if (admission.owner && !receipt && !['install', 'repair'].includes(command)) {
         throw new Error('Existing bundle owner has no verified installation receipt. Install or repair the owned app before starting its services.');
       }
       const verified = verifyInstallation(context.bundleRoot, { until: registrationUntil });
-      let expectedDigest = verification?.packageSha256;
+      let expectedDigest = receipt?.packageSha256;
       if (!expectedDigest && admission.owner?.acceptedRelease) {
         const { readAcceptedReleaseReceipt } = await import('./accepted-release.mjs');
         expectedDigest = readAcceptedReleaseReceipt(admission.owner.acceptedRelease).package.sha256;

@@ -17,6 +17,7 @@ import { prepareAcceptedApplication, installAcceptedApplication } from './accept
 import { activationDatabase, installStagedApplication, preparedApplicationContext, stagedInstallPaths, validatePreparedDaemon } from './staged-app-install.mjs';
 import { serviceInstallationContext, inspectServiceDefinitionsSync, matchingServiceDefinitions, parseLoadedService } from './service-definitions.mjs';
 import { admitBundleOwner, readBundleOwner } from './bundle-services.mjs';
+import { sameDurableIdentity } from './durable-identity.mjs';
 import { applicationRootIdentity, assertInstalledApplicationVerification, installedResourceRoot, installedRuntimeEnvironment, installedFileIdentity, readInstalledRelease, releaseFile } from './installed-release.mjs';
 import { assertApprovedRuntimePackage, readAcceptedReleaseReceipt, readAcceptedInstalledRelease, readImmutableAcceptedRelease, disposeAcceptedRelease } from './accepted-release.mjs';
 import { inspectRunConsumersAsync } from './owned-run.mjs';
@@ -114,12 +115,9 @@ function inUse(subject, pids) {
     : `${subject} was in use by processes that have since exited.`;
   return Object.assign(new Error(message), { processes });
 }
-function sameApplicationRoot(a, b) {
-  return Number.isSafeInteger(a?.dev) && Number.isSafeInteger(a?.ino) && a.dev === b?.dev && a.ino === b?.ino;
-}
 async function inspectObsoleteBundle(journal, kind, target, identity) {
   const b = journal.binding;
-  if (!sameApplicationRoot(applicationRootIdentity(target), identity)) throw new Error(`The ${kind} app root differs from its recorded custody.`);
+  if (!sameDurableIdentity(identity, applicationRootIdentity(target))) throw new Error(`The ${kind} app root differs from its recorded custody.`);
   const captured = kind === 'previous' ? [b.oldProcess, ...Object.values(journal.attempt?.effects.drain?.processes ?? {})] : [];
   const owned = live(captured).map(identity => identity.pid);
   const consumers = owned.length ? { idle: false, pids: owned } : await inspectRunConsumersAsync(target);
@@ -140,7 +138,7 @@ async function removeObsoleteBundle(journal, kind, target, identity, recheck) {
   await inspectObsoleteBundle(journal, kind, target, identity);
   recheck();
   assertObservationLease(journal);
-  if (!sameApplicationRoot(applicationRootIdentity(target), identity)) throw new Error(`The ${kind} app root changed during cleanup.`);
+  if (!sameDurableIdentity(identity, applicationRootIdentity(target))) throw new Error(`The ${kind} app root changed during cleanup.`);
   await fs.promises.rm(target, { recursive: true });
 }
 async function disposeSupersededRelease(journal) {
@@ -920,7 +918,7 @@ export async function verifyRuntimeHandoffReceipt(journal, { probe = true } = {}
         || receipt.installed.root !== journal.binding.nativeApp || receipt.startup.database !== path.resolve(journal.database)) throw new Error('Terminal runtime receipt binding changed.');
     assertApprovedRuntimePackage(readAcceptedReleaseReceipt(receipt.approved.reference), receipt.approved.packageSha256, receipt.startup.generation);
     const identity = applicationRootIdentity(receipt.installed.root);
-    if (identity.dev !== receipt.installed.identity.dev || identity.ino !== receipt.installed.identity.ino) throw new Error('Terminal installed root changed.');
+    if (!sameDurableIdentity(receipt.installed.identity, identity)) throw new Error('Terminal installed root changed.');
     if (probe) {
       const api = await import('./local-runtime.mjs');
       const context = api.createHandoffContext({ home: journal.binding.home, root: journal.binding.root,
@@ -1066,7 +1064,7 @@ function bundleCleanupIdentity(journal, target, kind, installation) {
     }
     const receipt = currentReceipt(journal);
     if (receipt.schema !== 'mandible-runtime-receipt@2' || receipt.installed?.root !== b.nativeApp
-        || !sameApplicationRoot(receipt.installed.identity, prepare?.stageIdentity)
+        || !sameDurableIdentity(receipt.installed.identity, prepare?.stageIdentity)
         || receipt.approved?.reference !== b.acceptedRelease?.reference
         || !/^[a-f0-9]{64}$/.test(receipt.approved?.packageSha256 ?? '')
         || receipt.approved.packageSha256 !== replace?.packageSha256
@@ -1081,7 +1079,7 @@ function bundleCleanupIdentity(journal, target, kind, installation) {
   }
   if (kind === 'staging' && prepare?.stagePath !== target) throw new Error('The staging app has no exact recorded path.');
   const identity = kind === 'previous' ? b.priorAppIdentity : prepare.stageIdentity;
-  if (sameApplicationRoot(identity, installation.verification.identity)) throw new Error('The obsolete path names the current installed app.');
+  if (sameDurableIdentity(identity, installation.verification.identity)) throw new Error('The obsolete path names the current installed app.');
   return identity;
 }
 

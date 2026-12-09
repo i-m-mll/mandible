@@ -31,7 +31,6 @@ fn read_verified_manifest(root: &Path, home: &Path) -> Result<serde_json::Value,
         || verification["schema"] != "mandible-installed-verification@1"
         || !root_identity.is_dir()
         || fs::canonicalize(root).map_err(|error| error.to_string())? != root
-        || verification["identity"]["dev"].as_u64() != Some(root_identity.dev())
         || verification["identity"]["ino"].as_u64() != Some(root_identity.ino())
         || digest.len() != 64
         || !digest
