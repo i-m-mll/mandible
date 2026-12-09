@@ -147,6 +147,23 @@ describe("merge target protection", () => {
     }
   });
 
+  it("reports a pending merge's target coverage and registered repository on the detail read only", async () => {
+    const f = fixture();
+    try {
+      f.setMainProtected(false);
+      f.listMainUnanchored();
+      commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
+      const request = await f.submit("feature/topic", "", true);
+      const work_repo_id = path.basename(f.repo);
+      expect(f.queue.baseCoverageForRequest(request)).toEqual({ kind: "not_confirmed", repo: work_repo_id });
+      f.setMainProtected(true);
+      expect(f.queue.baseCoverageForRequest(request)).toEqual({ kind: "protected", repo: work_repo_id });
+      expect(f.queue.baseCoverageForRequest({ ...request, status: "completed" })).toBeNull();
+    } finally {
+      await f.cleanup();
+    }
+  });
+
   it("reads protection from the target repository, not the request's working directory", async () => {
     const f = fixture();
     try {

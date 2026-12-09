@@ -5886,6 +5886,20 @@ export class RequestQueue {
     return audit && this.mergeGated(request, false, coverage(request)) ? audit : null;
   }
 
+  /**
+   * Issue 60e5e03 — a pending merge's target protection, and the target's work repository when it is a registered
+   * checkout, so the request page can point at a branch whose protection is not confirmed. Null for anything else.
+   */
+  baseCoverageForRequest(request: MandibleRequest): { kind: BranchCoverage["kind"]; repo: string | null } | null {
+    if (request.type !== "merge" || request.status !== "pending" || !request.base_branch) return null;
+    const root = request.target_repo_root ?? request.cwd;
+    const repo = root
+      ? this.db.prepare(`SELECT w.id FROM ledger_project_checkouts c JOIN work_repos w ON w.root = c.root
+          WHERE c.root = ? AND w.excluded = 0`).get(root) as { id: string } | undefined
+      : undefined;
+    return { kind: this.coverage(request).kind, repo: repo?.id ?? null };
+  }
+
   /** Coverage for many requests read at once: one read per distinct repository and branch. */
   coverageReader(): (target: MergeTarget) => BranchCoverage {
     const read = new Map<string, BranchCoverage>();

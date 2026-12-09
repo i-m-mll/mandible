@@ -414,6 +414,8 @@ export function registerRequestRoutes(
       publication_blocker: await requestQueue.publicationBlockerForRequest(request),
       // Issue 117ba80 — protected-base commits that are neither Mandible merges nor operator-signed.
       base_audit: requestQueue.baseAuditForRequest(request),
+      // Issue 60e5e03 — whether a pending merge's target branch is protected in its repository.
+      base_coverage: requestQueue.baseCoverageForRequest(request),
       ...requestAttributionReadFields(new AttributionReadResolver(db), request),
       action_count: requestQueue.countActions(request.id),
       actions: requestQueue.listActions(request.id),
