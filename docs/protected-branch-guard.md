@@ -14,7 +14,7 @@ The operator adds or removes protection from the project's menu in the app, with
 
 A protected branch may point only at a commit signed by an active `ssh_key` credential of the configured operator: the enrolled approval key, which signs each approved merge and each direct commit (`mandible commit`) after a Touch ID match. Agent users hold none. Enrolling the key and changing which branches are protected are themselves signed actions; see [Approvals and the Touch ID gate](approvals.md).
 
-The rule lives in [`src/protected-branch-signers.ts`](../src/protected-branch-signers.ts), the one implementation shared with the protected-base history audit. The audit has Mandible's record of its merges and direct commits, so a recorded one passes when it verifies under the authority it was published with (see [Approvals](approvals.md#one-touch-merge-approval)), while a commit Mandible did not record passes only with an operator `ssh_key`.
+The rule lives in [`src/protected-branch-signers.ts`](../src/protected-branch-signers.ts), the one implementation shared with the protected-base history audit. The audit has Mandible's record of its merges and direct commits, so a recorded one passes whatever key signed it, while a commit Mandible did not record passes only with an operator `ssh_key`.
 
 ## Hook decisions
 

@@ -161,7 +161,8 @@ export function registerRequestRoutes(
       res.status(200).json({
         check: report,
         narrative_problems: narrativeProblems,
-        gated: requestQueue.mergeGated(resolved.repo, resolved.base_branch, body.approval_required === true),
+        gated: requestQueue.mergeGated({ ...resolved, target_repo_root: resolved.cwd ? (await probeRepoRootFromGitCommonDir(resolved.cwd)).root : null },
+          body.approval_required === true),
         issue_accounting: preview?.issue_accounting ?? null,
         issue_accounting_refusal: preview && !preview.ok ? { message: preview.message, refusals: preview.refusals } : null,
       });

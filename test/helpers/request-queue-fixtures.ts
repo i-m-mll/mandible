@@ -270,8 +270,9 @@ export function verifyTemplateIntegrity(): void {
  * mutate it however they like — the template is never handed out and never
  * mutated.
  */
+/** A private copy of the fixture repository, at its real path as Git and the registry record it. */
 export function createRequestCheckRepo(): string {
-  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-request-check-"));
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mandible-request-check-")));
   fs.cpSync(pristineRepo(), repo, { recursive: true });
   return trackTempPath(repo);
 }
@@ -342,9 +343,12 @@ export function createMigratedDb(): Db {
   });
 }
 
+/** The repository's project, registered at its real path so it is the project of the checkout merges run in. */
 export function createLedgerProject(db: Db, root: string) {
-  const project = createSharedLedgerProject(db, root, { mkdir: true, defaultBranch: "main", remoteUrl: "" });
-  registerFixtureCheckout(db, root);
+  fs.mkdirSync(root, { recursive: true });
+  const real = fs.realpathSync(root);
+  const project = createSharedLedgerProject(db, real, { defaultBranch: "main", remoteUrl: "" });
+  registerFixtureCheckout(db, real);
   return project;
 }
 
@@ -382,7 +386,7 @@ export function registerWorkRepo(
   registerFixtureCheckout(db, repoRoot, defaultBranch);
 }
 
-/** The repository's project checkout, whose project protects its default branch. */
+/** The repository's project checkout, named for its directory as a request's `repo` names it, whose project protects its default branch. */
 export function registerFixtureCheckout(db: Db, repoRoot: string, defaultBranch = "main"): void {
   const root = fs.realpathSync(repoRoot);
   let existing = db.prepare("SELECT project_id FROM ledger_project_checkouts WHERE root = ?").get(root) as { project_id: string } | undefined;
@@ -391,7 +395,7 @@ export function registerFixtureCheckout(db: Db, repoRoot: string, defaultBranch 
   } else {
     const key = `fixture-${createHash("sha256").update(root).digest("hex").slice(0, 12)}`;
     if (!resolveProjectRef(db, key).ok) addProject(db, { project_key: key });
-    existing = { project_id: addOrUpdateCheckout(db, key, { root, default_branch: defaultBranch }).checkout.project_id };
+    existing = { project_id: addOrUpdateCheckout(db, key, { root, name: path.basename(root), default_branch: defaultBranch }).checkout.project_id };
   }
   db.prepare("INSERT OR IGNORE INTO project_protected_branches (project_id, branch, created_at) VALUES (?, ?, 0)").run(existing.project_id, defaultBranch);
 }

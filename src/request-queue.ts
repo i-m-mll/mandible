@@ -81,6 +81,7 @@ import {
   resolveBranchHeadSha,
   resolveTargetBranchSha,
   isUnbornBase,
+  mergeBaseBranches,
   mergeParents,
   baseTree,
   type CommitRefReader,
@@ -634,6 +635,15 @@ const MAX_BASE_TRANSITION_COMMITS = 32;
 type BaseTransitionResult =
   | { accounted: true }
   | { accounted: false; protected_target: boolean; reason: string; detail: Record<string, unknown> };
+
+/** What decides where a merge lands: its repository and branch. */
+type MergeTarget = {
+  repo?: string | null;
+  cwd?: string | null;
+  target_repo_root?: string | null;
+  execution_mode?: string | null;
+  base_branch?: string | null;
+};
 
 type ClosureWorkUnitCandidate = { id: string; repo_id: string; branch: string | null; request_id: string | null };
 
@@ -2310,6 +2320,7 @@ export class RequestQueue {
       }
       if (payload.type === "custody-transfer") throw new RequestQueueError("invalid_command", "Custody-transfer approval is retired; explicitly assume responsibility instead.");
       if (payload.type === "commit") throw new RequestQueueError("invalid_command", "Direct commits are made by the operator with mandible commit, not submitted.");
+      if ((payload.type ?? "merge") === "merge") this.assertRepoNamesTarget(payload);
       const requesterUserId = this.resolveRequesterUserId(payload, requestedByUserId);
       const requester: RequestLifecycleActor = {
         user_id: requesterUserId,
@@ -2425,7 +2436,7 @@ export class RequestQueue {
 
       const accounted = await this.accountSubmissionIssues(payload, mergeCheck, custody);
       const approvalRequired = (payload.type ?? "merge") !== "merge" ||
-        this.mergeGated(payload.repo, payload.base_branch, payload.approval_required === true);
+        this.mergeGated(payload, payload.approval_required === true);
       if (!approvalRequired && (mergeCheck.status !== "clean" || !candidateTreeSha || !payload.merge_head_sha || !canonical.digest)) {
         throw new RequestQueueError(
           "merge_check_failed",
@@ -2986,11 +2997,41 @@ export class RequestQueue {
     }));
   }
 
-  /** Whether a merge into `base` of project `repo` waits for approval: asked for, or the target is protected; an unresolvable target does. */
-  mergeGated(repo: string | null | undefined, base: string | null | undefined, asked: boolean): boolean {
-    if (asked || !repo || !base) return true;
-    const project = resolveProjectRef(this.db, repo);
-    return !project.ok || protectedBranchNames(this.db, project.project.id).has(base);
+  /**
+   * Whether a merge waits for approval: asked for, or its target branch is
+   * protected. Protection belongs to the repository the merge runs in, the
+   * project of its target checkout (issue 45570ad), never to the `repo` name a
+   * submitter gives; a remote merge names no local checkout and keeps its
+   * project reference. A target that resolves to no project is protected.
+   */
+  mergeGated(target: MergeTarget, asked: boolean): boolean {
+    if (asked || !target.base_branch) return true;
+    const projectId = this.mergeTargetProjectId(target);
+    return !projectId || protectedBranchNames(this.db, projectId).has(target.base_branch);
+  }
+
+  private mergeTargetProjectId(target: MergeTarget): string | null {
+    if (target.execution_mode === "remote") {
+      const project = target.repo ? resolveProjectRef(this.db, target.repo) : null;
+      return project?.ok ? project.project.id : null;
+    }
+    const root = target.target_repo_root ?? target.cwd;
+    return root ? mergeBaseBranches(this.db, root)?.projectId ?? null : null;
+  }
+
+  /**
+   * Refuse a local merge whose `repo` names a project other than its
+   * registered target checkout's (issue 45570ad). A name that resolves to no
+   * project is the submission route's refusal (validateRequestProject).
+   */
+  private assertRepoNamesTarget(target: MergeTarget): void {
+    if (target.execution_mode === "remote" || !target.repo) return;
+    const root = target.target_repo_root ?? target.cwd;
+    const checkout = root ? mergeBaseBranches(this.db, root) : null;
+    if (!checkout) return;
+    const named = resolveProjectRef(this.db, target.repo);
+    if (!named.ok || named.project.id === checkout.projectId) return;
+    throw new RequestQueueError("target_mismatch", `Request project '${target.repo}' is not the project of the repository at ${root}.`);
   }
 
   private resolveSubmissionCustody(payload: RequestInput, actor: RequestLifecycleActor): AuthorizedCustody {
@@ -4033,6 +4074,10 @@ export class RequestQueue {
         }
       }
 
+      if (effectiveType === "merge" && ["repo", "cwd", "type"].some((field) => payload[field] !== undefined)) {
+        this.assertRepoNamesTarget({ ...request, ...(payload as Partial<RequestInput>) });
+      }
+
       if (effectiveType === "merge" && ("title" in payload || "type" in payload)) {
         const titleError = commitSubjectRequirement(payload.title ?? request.title, "A merge request title");
         if (titleError) throw { status: 400, message: titleError };
@@ -4502,7 +4547,7 @@ export class RequestQueue {
       if (request.merge_effective_head_sha && recompute) {
         const refreshed = await this.recomputeStaleCandidate(request, "approve");
         this.broadcast({ event: DOMAIN_EVENTS.REQUEST_UPDATED, data: { request: refreshed } });
-        throw new RequestQueueError("lifecycle_conflict", "The protected base advanced. Review the refreshed candidate before approving.");
+        throw new RequestQueueError("lifecycle_conflict", `${request.base_branch ?? "The base branch"} advanced. Review the refreshed candidate before approving.`);
       }
       // Issue 08a5f04 — when only the base advanced, the reviewed content is
       // unchanged, so the candidate is recomputed against the current base
@@ -4925,7 +4970,7 @@ export class RequestQueue {
       const gated = this.db.transaction(() => {
         this.assertLifecycleCas(request, custody, expectedRevision, expectedGeneration);
         this.enforceDependencyReadiness(request);
-        if (this.mergeGated(request.repo, request.base_branch, false)) {
+        if (this.mergeGated(request, false)) {
           const priorSnapshot = this.currentLifecycleSnapshot(request.id);
           this.db.prepare("UPDATE requests SET approval_required = 1, updated_at = ? WHERE id = ? AND status = 'pending'").run(now, request.id);
           this.appendLifecycleEvent({
@@ -5637,12 +5682,9 @@ export class RequestQueue {
    *     with duplicate SHA claims across requests refused as reuse — and the
    *     commit's second parent is exactly that request's reviewed
    *     `merge_head_sha`.
-   *  3. Every commit on that chain verifies under the authority its request
-   *     was published with (publicationAuthority): an approved merge or
-   *     direct commit is the commit its approval signed, verifying against
-   *     the approving credential; an ungated merge, which a protected branch
-   *     holds only from before it was protected, is exactly its admitted
-   *     candidate.
+   *  3. Every commit on that chain is the approved merge of that request
+   *     (verifyApprovedMerge): the commit its approval signed, verifying
+   *     against the approving credential.
    *
    * Anything else — non-descendant rewrites, unrecorded direct commits to the
    * protected branch, unsigned or unrecorded merges (including legacy multi-source
@@ -5659,7 +5701,7 @@ export class RequestQueue {
     const baseBranch = request.base_branch;
     // Issue 2205073 — the reason and its context are returned, not only
     // logged, so the approval error can name the guard and the human fix.
-    const protectedTarget = this.mergeGated(request.repo, baseBranch, false);
+    const protectedTarget = this.mergeGated(request, false);
     const refuse = (reason: string, extra: Record<string, unknown> = {}): BaseTransitionResult => {
       requestLog("warn", "request_merge_base_transition_unaccounted", {
         subsystem: "request",
@@ -5676,6 +5718,7 @@ export class RequestQueue {
       return refuse("missing_repo_context");
     }
     if (!protectedTarget) {
+      if (isUnbornBase(oldBase)) return refuse("reviewed_base_unborn", { base_branch: baseBranch });
       const ancestry = await gitIsAncestor(cwd, oldBase, newBase);
       if (!ancestry.ok) return refuse("base_history_unresolvable", { base_branch: baseBranch, error: ancestry.error });
       return ancestry.value ? { accounted: true } : refuse("base_not_descendant", { base_branch: baseBranch });
@@ -5742,18 +5785,17 @@ export class RequestQueue {
           recorded_request_id: record.id,
         });
       }
-      // Review F1 — an approved landing's signature must verify specifically
-      // against a signing credential of the user who approved the matched
-      // request, not any registered credential; an ungated landing must be
-      // exactly its admitted candidate.
-      const signature = (await this.publicationAuthority(record, cwd, commit, record.resolved_at ?? null));
-      if (!signature.verified && record.approval_required === false) {
-        return refuse("ungated_merge_not_admitted_candidate", {
+      // Review F1 — the signature must verify specifically against a signing
+      // credential of the user who approved the matched request that counted
+      // when the merge was recorded, not any registered credential. A recorded merge without an approving user
+      // cannot qualify.
+      if (!record.approved_by_user_id) {
+        return refuse("recorded_merge_missing_approver", {
           commit,
           recorded_request_id: record.id,
-          mismatch: signature.reason,
         });
       }
+      const signature = (await verifyApprovedMerge(this.db, cwd, record, commit, record.resolved_at ?? null));
       if (!signature.verified) {
         return refuse("signature_not_authorized", {
           commit,
@@ -5824,8 +5866,8 @@ export class RequestQueue {
    * Issue 117ba80 — the request's latest protected-base audit, or null when
    * none has run or the target is not protected now (issue 45570ad).
    */
-  baseAuditForRequest(request: Pick<MandibleRequest, "id" | "repo" | "base_branch">): ProtectedBaseAudit | null {
-    if (!this.mergeGated(request.repo, request.base_branch, false)) return null;
+  baseAuditForRequest(request: MergeTarget & Pick<MandibleRequest, "id">): ProtectedBaseAudit | null {
+    if (!this.mergeGated(request, false)) return null;
     return loadProtectedBaseAudit(this.db, request.id);
   }
 
@@ -5839,7 +5881,7 @@ export class RequestQueue {
   private async refreshBaseAudit(request: MandibleRequest, announce = true): Promise<ProtectedBaseAudit | null> {
     if (!this.allowExternalEffects || request.execution_mode === "remote" || request.type !== "merge" ||
       !request.cwd || !request.base_branch || !request.merge_preflight_base_sha ||
-      !this.mergeGated(request.repo, request.base_branch, false)) return null;
+      !this.mergeGated(request, false)) return null;
     const observed = this.observationToken(request.id, request);
     const evidence = await this.recordedQueueMerges(request);
     const recordedMerges = new Map(
@@ -5847,10 +5889,9 @@ export class RequestQueue {
     );
     const audit = (await auditProtectedBase(this.db, {
       cwd: request.cwd, baseSha: request.merge_preflight_base_sha, recordedMerges, now: this.now(),
-      landing: async (sha) => {
+      isApprovedMerge: async (sha) => {
         const record = evidence.recorded.get(sha)!;
-        if (!(await this.publicationAuthority(record, request.cwd!, sha, record.resolved_at ?? null)).verified) return null;
-        return record.approval_required === false ? "ungated" : "approved";
+        return (await verifyApprovedMerge(this.db, request.cwd, record, sha, record.resolved_at ?? null)).verified;
       },
     }));
     this.assertObservation(request.id, observed);

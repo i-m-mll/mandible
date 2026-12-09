@@ -4,8 +4,7 @@ import { approveFixtureRequest } from "./helpers/request-queue-fixtures.js";
  * @vitest-environment node
  *
  * Base-transition merge provenance: signature evidence, octopus merges, commit-DAG depth.
- * Issue 45570ad: an unprotected target needs only ancestry; a protected one
- * accepts an ungated landing that is exactly its admitted candidate.
+ * Issue 45570ad: an unprotected target needs only ancestry.
  *
  */
 import { execFileSync } from "node:child_process";
@@ -316,7 +315,7 @@ describe("request queue", () => {
       }
     });
     it("approves on an unprotected target whatever history the base gained, as long as it descends from the reviewed base", async () => {
-      const repo = fs.realpathSync(createRequestCheckRepo());
+      const repo = createRequestCheckRepo();
       const db = createMigratedDb();
       const calls: Array<NodeJS.ProcessEnv | undefined> = [];
       const queue = createGuardQueue(db, calls);
@@ -352,7 +351,7 @@ describe("request queue", () => {
     });
 
     it("refuses approval on an unprotected target whose base no longer contains the reviewed base", async () => {
-      const repo = fs.realpathSync(createRequestCheckRepo());
+      const repo = createRequestCheckRepo();
       const db = createMigratedDb();
       const calls: Array<NodeJS.ProcessEnv | undefined> = [];
       const queue = createGuardQueue(db, calls);
@@ -373,42 +372,6 @@ describe("request queue", () => {
         expect((await queue.getRequest(request.id))?.status).toBe("pending");
         expect(git(repo, ["rev-parse", "main"])).toBe(rewritten);
         expect(calls).toHaveLength(0);
-      } finally {
-        (await queue.dispose());
-        db.close();
-        fs.rmSync(repo, { recursive: true, force: true });
-      }
-    });
-
-    it("accounts on a protected target for an ungated landing only when it is its admitted candidate", async () => {
-      const repo = fs.realpathSync(createRequestCheckRepo());
-      const db = createMigratedDb();
-      const calls: Array<NodeJS.ProcessEnv | undefined> = [];
-      const queue = createGuardQueue(db, calls);
-      try {
-        for (const branch of ["feature/approved", "feature/first", "feature/second", "feature/genuine", "feature/altered"]) {
-          commitOnBranch(repo, branch, { [`${branch.slice(8)}.txt`]: `${branch}\n` });
-        }
-        createLedgerProject(db, repo);
-        registerWorkRepo(db, repo);
-        git(repo, ["config", "core.hooksPath", ".git/hooks"]);
-        configureSigningCredential(db, repo);
-        advanceMainViaAuthorizedMerge(db, repo, "feature/approved", "merge-approved");
-
-        const first = (await submitPinnedRequest(queue, repo, "feature/first"));
-        const second = (await submitPinnedRequest(queue, repo, "feature/second"));
-        const genuine = advanceMainViaUngatedMerge(db, repo, "feature/genuine", "merge-genuine");
-
-        await approveFixtureRequest(queue, first.id);
-        await waitForStatus(queue, first.id, "failed");
-        expect(calls).toHaveLength(1);
-        expect(calls[0]!.MANDIBLE_REQUEST_CANDIDATE_BASE_SHA).toBe(genuine);
-
-        advanceMainViaUngatedMerge(db, repo, "feature/altered", "merge-altered", "Not the admitted message");
-        const refusal = approveFixtureRequest(queue, second.id);
-        await expect(refusal).rejects.toThrow(/is not the candidate that request admitted/);
-        expect((await queue.getRequest(second.id))?.status).toBe("pending");
-        expect(calls).toHaveLength(1);
       } finally {
         (await queue.dispose());
         db.close();

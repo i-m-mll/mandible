@@ -7,9 +7,8 @@ import { waitUntil } from "./helpers/wait-until.js";
  * a merge request's protected base since the newest recorded Mandible merge
  * must be signed with an operator `ssh_key` credential; anything else is
  * listed on the request. A human approval refuses only findings it had not
- * shown; an approval with no human reviewer refuses any finding. A verified
- * ungated landing above the last approved one is expected, and an unprotected
- * target has no audit (issue 45570ad).
+ * shown; an approval with no human reviewer refuses any finding. An
+ * unprotected target has no audit (issue 45570ad).
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -17,7 +16,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { RequestQueue } from "../src/request-queue.js";
 import type { Db } from "../src/db.js";
-import { advanceMainViaAuthorizedMerge, advanceMainViaUngatedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential, createLedgerProject, createRequestCheckRepo, createMigratedDb, git, registerWorkRepo, writeFile } from "./helpers/request-queue-fixtures.js";
+import { advanceMainViaAuthorizedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential, createLedgerProject, createRequestCheckRepo, createMigratedDb, git, registerWorkRepo, writeFile } from "./helpers/request-queue-fixtures.js";
 import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 
 function directCommit(repo: string, file: string, message: string, sign: "operator" | "none" | string): string {
@@ -30,7 +29,7 @@ function directCommit(repo: string, file: string, message: string, sign: "operat
 }
 
 function fixture() {
-  const repo = fs.realpathSync(createRequestCheckRepo());
+  const repo = createRequestCheckRepo();
   const db = createMigratedDb();
   const projectId = createLedgerProject(db, repo).project.id;
   const calls: unknown[] = [];
@@ -152,25 +151,6 @@ describe("protected-base history audit", () => {
       expect(f.queue.baseAuditForRequest(request)).toMatchObject({
         status: "unexpected", baseline_sha: first, unexpected: [], missing_merges: [second],
       });
-    } finally {
-      await f.cleanup();
-    }
-  });
-
-  it("expects a verified ungated landing above the last approved merge, and lists only what Mandible did not land", async () => {
-    const f = fixture();
-    try {
-      for (const branch of ["feature/landed", "feature/ungated", "feature/topic", "feature/later"]) {
-        commitOnBranch(f.repo, branch, { [`${branch.slice(8)}.txt`]: `${branch}\n` });
-      }
-      advanceMainViaAuthorizedMerge(f.db, f.repo, "feature/landed", "merge-landed");
-      advanceMainViaUngatedMerge(f.db, f.repo, "feature/ungated", "merge-ungated");
-      const clean = await f.submit("feature/topic");
-      expect(f.queue.baseAuditForRequest(clean)).toMatchObject({ status: "clean", unexpected: [], missing_merges: [] });
-
-      const unsigned = directCommit(f.repo, "unsigned.txt", "Unsigned direct commit", "none");
-      const later = await f.submit("feature/later");
-      expect(f.queue.baseAuditForRequest(later)?.unexpected.map((commit) => commit.sha)).toEqual([unsigned]);
     } finally {
       await f.cleanup();
     }
