@@ -7,7 +7,8 @@
  */
 import { expect, it, vi } from 'vitest';
 import type { EmbedIdentity, InterfaceNote } from '../src/interface-notes/contract';
-import { createBridge, type BridgeAccess, type BridgeDeps } from '../ui/src/annotation/bridge';
+import { createBridge, type BridgeDeps } from '../ui/src/annotation/bridge';
+import type { BridgeAccess } from '../ui/src/annotation/bridgeProtocol';
 import { BRIDGE_MESSAGE } from '../ui/src/annotation/bridgeProtocol';
 import type { InterfaceNotesTransport } from '../ui/src/annotation/notesTransport';
 
@@ -72,7 +73,7 @@ it('answers only the parent that said hello first, at its origin, and only with 
 it('performs nothing for an origin the operator has not allowed, and says the request is pending', async () => {
   const bridge = setup({ kind: 'pending' });
   await bridge.hello();
-  expect(bridge.sent[0]!.message).toMatchObject({ type: 'identity', identity: null, pending: true });
+  expect(bridge.sent[0]!.message).toMatchObject({ type: 'identity', access: { kind: 'pending' } });
   expect(await bridge.call('listUnfiled')).toBeUndefined();
   expect(bridge.transport.listUnfiled).not.toHaveBeenCalled();
 });

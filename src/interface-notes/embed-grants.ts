@@ -1,4 +1,6 @@
+import { getDaemonLogger } from "../daemon-log.js";
 import type { Db } from "../db.js";
+import type { Logger } from "../types.js";
 import type { EmbedGrant, EmbedIdentity } from "./contract.js";
 import { resolveEmbedPage, systemEmbedProbe, type EmbedProcessProbe } from "./embed-identity.js";
 
@@ -43,11 +45,25 @@ function grantFromRow(row: GrantRow): EmbedGrant {
 }
 
 export class EmbedGrants {
-  constructor(private readonly db: Db, private readonly probe: EmbedProcessProbe = systemEmbedProbe) {}
+  /** The refusal last logged for each origin, so a page that keeps asking is logged once per reason. */
+  private readonly refusals = new Map<string, string>();
+
+  constructor(
+    private readonly db: Db,
+    private readonly probe: EmbedProcessProbe = systemEmbedProbe,
+    private readonly log: Logger = (...entry) => getDaemonLogger()(...entry),
+  ) {}
 
   async access(origin: string, now: number = Date.now()): Promise<EmbedAccess> {
     const page = await resolveEmbedPage(this.db, this.probe, origin);
-    if (!page.ok) return page;
+    if (!page.ok) {
+      if (this.refusals.get(origin) !== page.reason) {
+        this.refusals.set(origin, page.reason);
+        this.log("warn", `Interface notes refused ${origin}: ${page.reason}`, { origin, error: page.error });
+      }
+      return { ok: false, error: page.error };
+    }
+    this.refusals.delete(origin);
     const { directory, ...identity } = page.value;
     const key = { project_id: identity.project.id, app: identity.app };
     if (this.get(key)?.state === "granted") {

@@ -7,15 +7,17 @@ const HANDSHAKE_TIMEOUT_MS = 10_000;
 type EmbedConnection =
   | { kind: 'granted'; identity: EmbedIdentity; transport: InterfaceNotesTransport; close(): void }
   /** The operator has not allowed this origin yet. */
-  | { kind: 'pending' };
+  | { kind: 'pending' }
+  /** The daemon names no app for this origin; `code` is its error. */
+  | { kind: 'refused'; code: string }
+  /** The bridge did not load or did not answer. */
+  | { kind: 'unreachable' };
 
 /**
  * Opens the bridge on the daemon's origin and asks it which app this page is.
- * Resolves null when the origin serves no registered project or the bridge does not
- * answer, and pending when the operator has not allowed the origin; in both cases
- * the frame is removed.
+ * Unless the bridge grants the page an identity, the frame is removed.
  */
-export function connectToBridge(daemonOrigin: string): Promise<EmbedConnection | null> {
+export function connectToBridge(daemonOrigin: string): Promise<EmbedConnection> {
   const frame = document.createElement('iframe');
   frame.src = new URL(INTERFACE_NOTES_EMBED.bridge, daemonOrigin).href;
   frame.title = 'Mandible interface notes';
@@ -61,18 +63,19 @@ export function connectToBridge(daemonOrigin: string): Promise<EmbedConnection |
 
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (connection: EmbedConnection | null) => {
+    const finish = (connection: EmbedConnection) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (connection?.kind !== 'granted') close();
+      if (connection.kind !== 'granted') close();
       resolve(connection);
     };
     onMessage = (event: MessageEvent) => {
       if (event.source !== frame.contentWindow || event.origin !== daemonOrigin || !isBridgeMessage(event.data)) return;
       const message = event.data as BridgeToEmbed;
       if (message.type === 'identity') {
-        finish(message.identity ? { kind: 'granted', identity: message.identity, transport, close } : message.pending ? { kind: 'pending' } : null);
+        const { access } = message;
+        finish(access.kind === 'granted' ? { kind: 'granted', identity: access.identity, transport, close } : access);
       }
       else if (message.type === 'result') {
         const waiting = pending.get(message.id);
@@ -85,11 +88,11 @@ export function connectToBridge(daemonOrigin: string): Promise<EmbedConnection |
     };
     const timer = setTimeout(() => {
       console.error('The Mandible interface-notes bridge did not answer; the toolbar is not shown.');
-      finish(null);
+      finish({ kind: 'unreachable' });
     }, HANDSHAKE_TIMEOUT_MS);
     window.addEventListener('message', onMessage);
     frame.addEventListener('load', () => post({ kind: BRIDGE_MESSAGE, type: 'hello' }), { once: true });
-    frame.addEventListener('error', () => finish(null), { once: true });
+    frame.addEventListener('error', () => finish({ kind: 'unreachable' }), { once: true });
     document.body.appendChild(frame);
   });
 }

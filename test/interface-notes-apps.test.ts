@@ -32,6 +32,8 @@ let router: Router;
 let machine: {
   listeners: Map<number, Array<{ pid: number; cwd: string | null; executable?: string }>>;
   checkouts: Map<string, { root: string; remote: string }>;
+  /** Each process's parent, for listeners that hand their socket to children. */
+  parents: Map<number, number>;
 };
 const listener = (pid: number) => [...machine.listeners.values()].flat().find((entry) => entry.pid === pid);
 
@@ -41,6 +43,7 @@ const probe: EmbedProcessProbe = {
   checkoutRoot: async (directory) => [...machine.checkouts].find(([dir]) => dir === directory)?.[1].root ?? null,
   originRemote: async (checkout) => [...machine.checkouts.values()].find((entry) => entry.root === checkout)?.remote ?? "",
   executable: async (pid) => listener(pid)?.executable ?? null,
+  parents: async () => machine.parents,
 };
 
 beforeEach(() => {
@@ -57,7 +60,7 @@ beforeEach(() => {
   router = authenticatedTestRouter(setupOperator(db, { display_name: "Operator" }));
   registerIssueRoutes(router, { getRepos: () => repos, getRepoById: (id: string) => repos.find((repo) => repo.id === id), getBranches: () => [] } as never, undefined, inlineLedgerReader());
   registerInterfaceNoteRoutes(router, db, { kind: "local" }, { kind: "release", repository: "github.com/example/mandible" }, probe);
-  machine = { listeners: new Map(), checkouts: new Map() };
+  machine = { listeners: new Map(), checkouts: new Map(), parents: new Map() };
 });
 
 afterEach(() => {
@@ -235,6 +238,8 @@ it("names an installed app served from outside any checkout as the app its bundl
     ["a malformed declaration", [{ pid: 34, cwd: workspace, executable: bundle("Broken.app", "{\"remote\":") }]],
     ["an executable outside any bundle", [{ pid: 35, cwd: workspace, executable: path.join(root, "bin", "python3") }]],
     ["listeners from two bundles", [{ pid: 36, cwd: workspace, executable: studio }, { pid: 37, cwd: workspace, executable: bundle("Copy.app", { remote: STUDIO_REMOTE, commit, path: "web" }) }]],
+    // The service died and its backend kept the socket: the backend is the root, in the project's environment.
+    ["an orphaned backend", [{ pid: 38, cwd: workspace, executable: path.join(root, "project", ".venv", "bin", "python") }]],
   ];
   let port = 56000;
   for (const [, listeners] of refusals) {
@@ -303,4 +308,37 @@ it("keeps an unanswered request for a week, and an allowed app for good", async 
   await grants.access("http://localhost:5174", 0);
   grants.allow({ project_id: projectId("feedbax"), app: "feedbax:web" });
   expect(grants.list(PENDING_GRANT_TTL_MS + 1).map((grant) => grant.app)).toEqual(["feedbax:web"]);
+});
+
+it("names a page by its root listeners: a listener descended from another on the port does not vote", async () => {
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  const web = path.join(root, "feedbax", "web");
+  const project = path.join(root, "project");
+  machine.checkouts.set(web, { root: path.join(root, "feedbax"), remote: STUDIO_REMOTE });
+  machine.checkouts.set(project, { root: project, remote: "git@github.com:example/project.git" });
+  machine.listeners.set(5173, [{ pid: 11, cwd: web }]);
+  await identity(EMBED_ORIGIN);
+  await allow("feedbax:web");
+
+  // An installed app's service binds the socket in its workspace and hands it to the project's backend, which serves the page from the project.
+  const studio = bundle("Feedbax Studio.app", { remote: STUDIO_REMOTE, commit, path: "web" });
+  const venv = path.join(project, ".venv", "bin", "python");
+  machine.parents = new Map([[21, 1], [22, 21], [23, 22], [24, 21]]);
+  machine.listeners.set(55129, [
+    { pid: 21, cwd: path.join(root, "workspace"), executable: studio },
+    { pid: 22, cwd: project, executable: venv },
+    { pid: 23, cwd: project, executable: venv },
+  ]);
+  expect(await identity("http://127.0.0.1:55129")).toMatchObject({ status: 200, body: { app: "feedbax:web" } });
+
+  // A dev server whose workers all listen, and prefork siblings whose parent closed its socket.
+  machine.parents.set(31, 1).set(32, 31).set(33, 30).set(34, 30);
+  machine.listeners.set(6001, [{ pid: 31, cwd: web }, { pid: 32, cwd: web }]);
+  machine.listeners.set(6002, [{ pid: 33, cwd: web }, { pid: 34, cwd: web }]);
+  for (const port of [6001, 6002]) expect(await identity(`http://127.0.0.1:${port}`)).toMatchObject({ status: 200, body: { app: "feedbax:web" } });
+
+  // An unrelated process on the same port is a second root that disagrees.
+  machine.parents.set(41, 1).set(42, 1);
+  machine.listeners.set(6003, [{ pid: 41, cwd: web }, { pid: 42, cwd: project }]);
+  expect(await identity("http://127.0.0.1:6003")).toMatchObject({ status: 404, body: { error: "origin_not_registered" } });
 });
