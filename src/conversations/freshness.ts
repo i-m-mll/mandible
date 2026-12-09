@@ -12,10 +12,10 @@ import {
   observeStableSourceAliasExtent,
   SourceObservationError,
   type SourceReadInstrumentation,
-  type SourceFilesystemIdentity,
   type StableSourceObservation,
   type StableSourceExtentObservation,
 } from "./source-observer.js";
+import { sameSourceFilesystemIdentity, type SourceFilesystemIdentity } from "./logical-source.js";
 import { readExactCodexTitleAuthority } from "./codex-title-authority.js";
 import { getConversationStructureCache } from "./structure-cache.js";
 import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from "./source-types.js";
@@ -202,7 +202,7 @@ function currentFacts(db: Db, pinned: PinnedConversationSource, sourcePath: stri
            s.current_version_id, s.position_space_id, v.availability AS version_availability,
            v.byte_length AS version_byte_length, v.file_mtime_ms AS version_mtime_ms,
            v.content_sha256 AS version_hash,
-           v.filesystem_device, v.filesystem_inode, v.filesystem_ctime_ns,
+           v.filesystem_inode, v.filesystem_ctime_ns,
            state.byte_offset AS ingest_byte_offset, state.tail_hash AS ingest_tail_hash,
            c.block_count AS actual_block_count
       FROM conversations c
@@ -235,11 +235,9 @@ function currentFacts(db: Db, pinned: PinnedConversationSource, sourcePath: stri
         normalizedBlockCount,
       ),
     title: String(row.title),
-    filesystemIdentity: row.filesystem_device == null || row.filesystem_inode == null
-      || row.filesystem_ctime_ns == null
+    filesystemIdentity: row.filesystem_inode == null || row.filesystem_ctime_ns == null
       ? null
       : {
-          device: String(row.filesystem_device),
           inode: String(row.filesystem_inode),
           ctimeNs: String(row.filesystem_ctime_ns),
         },
@@ -251,9 +249,7 @@ function matchesFilesystemIdentity(
   observed: StableSourceExtentObservation | StableSourceObservation,
 ): boolean {
   return facts.filesystemIdentity !== null
-    && facts.filesystemIdentity.device === observed.filesystemIdentity.device
-    && facts.filesystemIdentity.inode === observed.filesystemIdentity.inode
-    && facts.filesystemIdentity.ctimeNs === observed.filesystemIdentity.ctimeNs;
+    && sameSourceFilesystemIdentity(facts.filesystemIdentity, observed.filesystemIdentity);
 }
 
 function matchesIndexedExtent(facts: CurrentFacts, observed: StableSourceExtentObservation): boolean {
@@ -293,9 +289,7 @@ function matchesIndexed(facts: CurrentFacts, observed: StableSourceObservation):
 function sameObservation(a: StableSourceObservation, b: StableSourceObservation): boolean {
   return a.path === b.path && a.byteLength === b.byteLength && a.fileMtimeMs === b.fileMtimeMs
     && a.contentSha256 === b.contentSha256 && a.tailHash === b.tailHash
-    && a.filesystemIdentity.device === b.filesystemIdentity.device
-    && a.filesystemIdentity.inode === b.filesystemIdentity.inode
-    && a.filesystemIdentity.ctimeNs === b.filesystemIdentity.ctimeNs;
+    && sameSourceFilesystemIdentity(a.filesystemIdentity, b.filesystemIdentity);
 }
 
 async function observePinned(

@@ -1,6 +1,9 @@
 import { blockRevision, deriveDisplayFragments } from './display-indexing.js';
 import { preparePositionSpace, type PositionSpacePublication } from './position-space.js';
-import { openLogicalSource, canonicalSourcePath, type LogicalSourceHandle } from "./logical-source.js";
+import {
+  openLogicalSource, canonicalSourcePath, sameSourceFilesystemIdentity, sourceFilesystemIdentity,
+  type LogicalSourceHandle, type SourceFilesystemIdentity,
+} from "./logical-source.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import type { Db } from "../db.js";
@@ -17,9 +20,6 @@ import {
   ConversationSourceChangedError,
   observeStableSourceAliasRanges,
   numericSourceExtent,
-  sameSourceFilesystemIdentity,
-  sourceFilesystemIdentity,
-  type SourceFilesystemIdentity,
 } from "./source-observer.js";
 export { ConversationSourceChangedError } from "./source-observer.js";
 import { getConversationStructureCache, parseSparseConversationBlockId } from "./structure-cache.js";
@@ -164,8 +164,7 @@ async function snapshotJsonl(
       }
     }
     const beforeIdentity = sourceFilesystemIdentity(before);
-    if (expected && (beforeIdentity.device !== expected.filesystemDevice
-      || beforeIdentity.inode !== expected.filesystemInode)) {
+    if (expected && beforeIdentity.inode !== expected.filesystemInode) {
       throw new ConversationSourceChangedError("conversation source file changed after parser snapshot");
     }
 
@@ -224,10 +223,8 @@ async function snapshotJsonl(
       const pathAfter = await handle.stat({ bigint: true });
       if (
         total !== size || afterSize < size
-        || beforeIdentity.device !== afterIdentity.device
         || beforeIdentity.inode !== afterIdentity.inode
         || !pathAfter.isFile()
-        || pathAfter.dev.toString(10) !== beforeIdentity.device
         || pathAfter.ino.toString(10) !== beforeIdentity.inode
       ) {
         throw new ConversationSourceChangedError("conversation source changed while being indexed");
@@ -294,7 +291,6 @@ function sourceVersion(row:Record<string,unknown>):ConversationSourceVersion {
       contentSha256: String(row.content_sha256),
       byteLength: Number(row.byte_length),
       fileMtimeMs: row.file_mtime_ms == null ? null : Number(row.file_mtime_ms),
-      filesystemDevice: row.filesystem_device == null ? null : String(row.filesystem_device),
       filesystemInode: row.filesystem_inode == null ? null : String(row.filesystem_inode),
       filesystemCtimeNs: row.filesystem_ctime_ns == null ? null : String(row.filesystem_ctime_ns),
       availability: row.availability as ConversationSourceVersion["availability"],
@@ -351,7 +347,7 @@ export class ConversationSourceStore {
   resolveVersions(versionIds:readonly string[]):Map<string,ConversationSourceVersion> {
     if(versionIds.length===0)return new Map();
     const rows=this.db.prepare(`SELECT id, source_id, content_sha256, byte_length, file_mtime_ms,
-             filesystem_device, filesystem_inode, filesystem_ctime_ns,
+             filesystem_inode, filesystem_ctime_ns,
              availability, custody_state, generation, parser_format,
              parser_version, normalization_version, redaction_epoch FROM conversation_source_versions WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(versionIds)) as Array<Record<string,unknown>>;
     return new Map(rows.map(row=>[String(row.id),sourceVersion(row)]));
@@ -723,14 +719,13 @@ export class ConversationSourceStore {
       this.db.prepare(`
         INSERT INTO conversation_source_versions (
           id, source_id, content_sha256, byte_length, file_mtime_ms,
-          filesystem_device, filesystem_inode, filesystem_ctime_ns, generation,
+          filesystem_inode, filesystem_ctime_ns, generation,
           parser_format, parser_version, normalization_version, redaction_epoch,
           availability, custody_state, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sealed_sha256', ?, ?, ?, ?, 'available', 'provider', ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'sealed_sha256', ?, ?, ?, ?, 'available', 'provider', ?)
         ON CONFLICT(source_id, content_sha256) DO UPDATE SET
           byte_length = excluded.byte_length,
           file_mtime_ms = excluded.file_mtime_ms,
-          filesystem_device = excluded.filesystem_device,
           filesystem_inode = excluded.filesystem_inode,
           filesystem_ctime_ns = excluded.filesystem_ctime_ns,
           generation = 'sealed_sha256',
@@ -741,7 +736,7 @@ export class ConversationSourceStore {
           availability = 'available'
       `).run(
         versionId, sourceId, snapshot.contentHash, snapshot.size, snapshot.mtimeMs,
-        snapshot.filesystemIdentity.device, snapshot.filesystemIdentity.inode,
+        snapshot.filesystemIdentity.inode,
         snapshot.filesystemIdentity.ctimeNs,
         input.parserFormat, input.parserVersion, input.normalizationVersion,
         input.redactionEpoch, now,

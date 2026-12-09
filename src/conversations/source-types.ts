@@ -72,7 +72,6 @@ export interface ConversationSourceVersion extends ConversationSourceEpochs {
   byteLength: number;
   fileMtimeMs: number | null;
   /** Physical provider generation, independent of logical byteLength/contentSha256. */
-  filesystemDevice: string | null;
   filesystemInode: string | null;
   filesystemCtimeNs: string | null;
   availability: ConversationSourceAvailability;

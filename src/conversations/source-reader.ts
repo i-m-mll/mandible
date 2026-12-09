@@ -104,7 +104,6 @@ interface VersionRow {
   parser_version: string;
   normalization_version: string;
   redaction_epoch: number;
-  filesystem_device: string | null;
   filesystem_inode: string | null;
   filesystem_ctime_ns: string | null;
 }
@@ -767,7 +766,7 @@ export class ConversationSourceReader {
       if (source.availability !== "available") return { ok: false, kind: "unavailable", reason: source.unavailableReason ?? source.availability };
       const version = this.db.prepare(`
         SELECT id, source_id, content_sha256, byte_length, parser_format, parser_version,
-               normalization_version, redaction_epoch, filesystem_device, filesystem_inode, filesystem_ctime_ns
+               normalization_version, redaction_epoch, filesystem_inode, filesystem_ctime_ns
           FROM conversation_source_versions WHERE id = ? AND availability = 'available'
       `).get(versionId) as VersionRow | undefined;
       if (!version) return { ok: false, kind: "unavailable", reason: "source version is unavailable" };
@@ -777,7 +776,7 @@ export class ConversationSourceReader {
         return { ok: false, kind: "unsupported", reason: "source parser epoch is unavailable" };
       }
       if (version.source_id !== source.sourceId) return { ok: false, kind: "stale", reason: "source version belongs to a different source" };
-      if (!version.filesystem_device || !version.filesystem_inode || !version.filesystem_ctime_ns) {
+      if (!version.filesystem_inode || !version.filesystem_ctime_ns) {
         return { ok: false, kind: "stale", reason: "source version predates exact filesystem identity" };
       }
 
@@ -787,7 +786,7 @@ export class ConversationSourceReader {
           const lease = await VerifiedSourceLease.open(alias, {
             byteLength: version.byte_length,
             contentSha256: version.content_sha256,
-            filesystemIdentity: { device: version.filesystem_device, inode: version.filesystem_inode, ctimeNs: version.filesystem_ctime_ns },
+            filesystemIdentity: { inode: version.filesystem_inode, ctimeNs: version.filesystem_ctime_ns },
           }, { signal: session.signal, instrumentation: this.instrumentation, onVerification: session.onVerification ?? this.onVerification });
           session.snapshot = { version, provider: source.provider, nativeSessionId: source.nativeSessionId, aliasPath: alias.path, lease };
           break;
