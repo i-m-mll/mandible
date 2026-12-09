@@ -21,7 +21,7 @@ import type { ResponseLike, RouteRegistrar } from "../server.js";
 import { bodyRecord, sendJson } from "./http.js";
 import { ClientAuthzError, requireOperator } from "../client-auth/authz.js";
 import { isProtectableBranchName, ProtectionChanged, protectedBranchNames, protectionState, replaceProtectedBranches } from "../protected-branches.js";
-import { branchCoverageAsync, describeAnchorRefusal, readBranchAnchorsAsync, readBranchValuesAsync, repositoryIdentityAsync, type BranchAnchor } from "../protection-anchors.js";
+import { describeAnchorRefusal, repositoryCoverageAsync, readBranchAnchorsAsync, readBranchValuesAsync, repositoryIdentityAsync, type BranchAnchor } from "../protection-anchors.js";
 import * as z from "zod";
 import { backfillHistoricalProjectRoot, HistoricalRootRequestSchema } from '../ledger/historical-roots.js';
 
@@ -61,8 +61,8 @@ async function unheldBranches(db: Db, projectId: string, branches: readonly stri
 async function notInEffect(db: Db, repository: string, branches: readonly string[]): Promise<string[]> {
   const held = await readBranchValuesAsync(repository, branches);
   const candidates = branches.filter((branch) => held?.get(branch)?.type === "commit");
-  const coverage = await Promise.all(candidates.map((branch) => branchCoverageAsync(db, repository, branch)));
-  return candidates.filter((_, index) => coverage[index]!.kind !== "protected");
+  const coverage = candidates.length ? await repositoryCoverageAsync(db, repository, candidates) : new Map();
+  return candidates.filter((branch) => coverage.get(branch)?.kind !== "protected");
 }
 
 function optionalString(body: Record<string, unknown>, key: string): string | undefined {

@@ -226,18 +226,28 @@ function* ancestry(repository: string, anchor: string, sha: string): GitRead<Anc
 }
 
 export function branchCoverage(db: Reader, repository: string, branch: string, run: GitRunner = runGit): BranchCoverage {
-  return readNow(coverageRead(db, repository, branch), run);
+  return readNow(coverageRead(db, repository, [branch]), run).get(branch)!;
 }
 
 /** `branchCoverage` without occupying the daemon's event loop while Git runs. */
-export function branchCoverageAsync(db: Reader, repository: string, branch: string, run: AsyncGitRunner = runGitAsync): Promise<BranchCoverage> {
-  return readLater(coverageRead(db, repository, branch), run);
+export async function branchCoverageAsync(db: Reader, repository: string, branch: string, run: AsyncGitRunner = runGitAsync): Promise<BranchCoverage> {
+  return (await readLater(coverageRead(db, repository, [branch]), run)).get(branch)!;
 }
 
-function* coverageRead(db: Reader, repository: string, branch: string): GitRead<BranchCoverage> {
-  const rules = (db.prepare(`SELECT project_id, anchor_sha AS anchor, protected_tip_sha AS tip, created_at
-    FROM project_protected_branches WHERE branch = ? AND anchor_sha IS NOT NULL ORDER BY project_id, anchor_sha`)
-    .all(branch) as ProtectionRule[]);
+/**
+ * Each branch's coverage in one repository, from one read of the anchors it
+ * holds, at most one of its identity and one of its branch values: an
+ * unrelated repository costs the anchor read and the identity read.
+ */
+export function repositoryCoverageAsync(db: Reader, repository: string, branches: readonly string[], run: AsyncGitRunner = runGitAsync): Promise<Map<string, BranchCoverage>> {
+  return readLater(coverageRead(db, repository, branches), run);
+}
+
+function* coverageRead(db: Reader, repository: string, branches: readonly string[]): GitRead<Map<string, BranchCoverage>> {
+  const ruleRows = db.prepare(`SELECT branch, project_id, anchor_sha AS anchor, protected_tip_sha AS tip, created_at
+    FROM project_protected_branches WHERE anchor_sha IS NOT NULL ORDER BY project_id, anchor_sha`).all() as Array<ProtectionRule & { branch: string }>;
+  const rulesOf = (branch: string): ProtectionRule[] => ruleRows.filter((rule) => rule.branch === branch)
+    .map(({ project_id, anchor, tip, created_at }) => ({ project_id, anchor, tip, created_at }));
   const unreadable: BranchCoverage = { kind: "not_confirmed", reason: "unreadable" };
   let identity: string | null | undefined;
   function* here(): GitRead<string | null> {
@@ -245,37 +255,55 @@ function* coverageRead(db: Reader, repository: string, branch: string): GitRead<
     return identity;
   }
   // A branch is listed in the repositories its rule rows carry; a repository Git cannot name is not confirmed.
-  const listedIn = (id: string) => db.prepare("SELECT 1 FROM project_protected_branches WHERE branch = ? AND repository = ? LIMIT 1").all(branch, id).length > 0;
-  function* otherwise(): GitRead<BranchCoverage> {
+  const listedIn = (branch: string, id: string) => db.prepare("SELECT 1 FROM project_protected_branches WHERE branch = ? AND repository = ? LIMIT 1").all(branch, id).length > 0;
+  function* otherwise(branch: string): GitRead<BranchCoverage> {
     if (db.prepare("SELECT 1 FROM project_protected_branches WHERE branch = ? AND repository IS NOT NULL LIMIT 1").all(branch).length === 0) return { kind: "unprotected" };
     const id = yield* here();
     if (id === null) return unreadable;
-    return listedIn(id) ? { kind: "not_confirmed", reason: "listed" } : { kind: "unprotected" };
+    return listedIn(branch, id) ? { kind: "not_confirmed", reason: "listed" } : { kind: "unprotected" };
   }
-  if (rules.length === 0) return yield* otherwise();
-  const anchors = [...new Set(rules.map((rule) => rule.anchor))];
-  const objects = yield { repository, args: ["cat-file", "--batch-check=%(objecttype)"], input: anchors.join("\n") + "\n" };
-  if (objects.kind === "failed" || objects.code !== 0) return unreadable;
-  const types = objects.stdout.split("\n");
-  const present = anchors.filter((_, index) => types[index] === "commit");
-  if (present.length === 0) {
-    const id = yield* here();
-    if (id === null) return unreadable;
-    if (listedIn(id)) return { kind: "not_confirmed", reason: "listed" };
-    return isShallow(id) ? { kind: "not_confirmed", reason: "incomplete_history" } : { kind: "unprotected" };
+  const wanted = [...new Set(branches)];
+  const anchors = [...new Set(ruleRows.filter((rule) => wanted.includes(rule.branch)).map((rule) => rule.anchor))];
+  let held: Set<string> | null = new Set();
+  if (anchors.length) {
+    const objects = yield { repository, args: ["cat-file", "--batch-check=%(objecttype)"], input: anchors.join("\n") + "\n" };
+    if (objects.kind === "failed" || objects.code !== 0) held = null;
+    else {
+      const types = objects.stdout.split("\n");
+      held = new Set(anchors.filter((_, index) => types[index] === "commit"));
+    }
   }
-  const values = yield* branchValuesRead(repository, [branch]);
-  if (!values) return unreadable;
-  const value = values.get(branch);
-  if (!value) return yield* otherwise();
-  const answers = new Map<string, Ancestry>();
-  for (const anchor of present) answers.set(anchor, yield* ancestry(repository, anchor, value.sha));
-  const covering = present.filter((anchor) => answers.get(anchor) === "yes");
-  if (covering.length) return { kind: "protected", rules: rules.filter((rule) => covering.includes(rule.anchor)) };
-  const seen = [...answers.values()];
-  if (seen.includes("unreadable")) return unreadable;
-  if (seen.includes("incomplete")) return { kind: "not_confirmed", reason: "incomplete_history" };
-  return yield* otherwise();
+  const answers = new Map<string, BranchCoverage>();
+  let values: Map<string, { sha: string; type: string }> | null | undefined;
+  for (const branch of wanted) {
+    const rules = rulesOf(branch);
+    if (rules.length === 0) { answers.set(branch, yield* otherwise(branch)); continue; }
+    if (held === null) { answers.set(branch, unreadable); continue; }
+    const present = [...new Set(rules.map((rule) => rule.anchor))].filter((anchor) => held!.has(anchor));
+    if (present.length === 0) {
+      const id = yield* here();
+      if (id === null) answers.set(branch, unreadable);
+      else if (listedIn(branch, id)) answers.set(branch, { kind: "not_confirmed", reason: "listed" });
+      else answers.set(branch, isShallow(id) ? { kind: "not_confirmed", reason: "incomplete_history" } : { kind: "unprotected" });
+      continue;
+    }
+    if (values === undefined) {
+      const needed = wanted.filter((name) => rulesOf(name).some((rule) => held!.has(rule.anchor)));
+      values = yield* branchValuesRead(repository, needed);
+    }
+    if (!values) { answers.set(branch, unreadable); continue; }
+    const value = values.get(branch);
+    if (!value) { answers.set(branch, yield* otherwise(branch)); continue; }
+    const seen = new Map<string, Ancestry>();
+    for (const anchor of present) seen.set(anchor, yield* ancestry(repository, anchor, value.sha));
+    const covering = present.filter((anchor) => seen.get(anchor) === "yes");
+    if (covering.length) { answers.set(branch, { kind: "protected", rules: rules.filter((rule) => covering.includes(rule.anchor)) }); continue; }
+    const outcomes = [...seen.values()];
+    if (outcomes.includes("unreadable")) answers.set(branch, unreadable);
+    else if (outcomes.includes("incomplete")) answers.set(branch, { kind: "not_confirmed", reason: "incomplete_history" });
+    else answers.set(branch, yield* otherwise(branch));
+  }
+  return answers;
 }
 
 function isShallow(commonDir: string): boolean {

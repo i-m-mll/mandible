@@ -23,16 +23,6 @@ export function protectedBranchNames(db: Reader, projectId: string): Set<string>
   return new Set(rows.map((row) => row.branch));
 }
 
-/**
- * The registered checkout roots whose project lists a protected branch. A
- * repository elsewhere shows no protection, so the projects view reads it
- * without Git (issue 60e5e03).
- */
-export function rootsWithRules(db: Reader): Set<string> {
-  return new Set((db.prepare(`SELECT DISTINCT root FROM ledger_project_checkouts c
-    WHERE EXISTS (SELECT 1 FROM project_protected_branches r WHERE r.project_id = c.project_id)`).all() as Array<{ root: string }>).map((row) => row.root));
-}
-
 /** What the signatures of the rules covering a branch accepted, or null when no rule covers it. */
 export function coverageProtection(coverage: BranchCoverage): BranchProtection | null {
   if (coverage.kind !== "protected") return null;

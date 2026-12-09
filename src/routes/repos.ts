@@ -6,8 +6,7 @@ import { queryString, sendJson } from "./http.js";
 import { parseCheckoutRelocation } from "../checkout-relocation.js";
 import { ClientAuthzError, requireIdentity, requireOperator } from "../client-auth/authz.js";
 import { getDb } from "../db.js";
-import { rootsWithRules } from "../protected-branches.js";
-import { branchCoverageAsync } from "../protection-anchors.js";
+import { repositoryCoverageAsync } from "../protection-anchors.js";
 import { chooseProjectFolder } from "../project-folder-dialog.js";
 import * as z from "zod";
 import { isGitObjectId, readGitFilePair } from "../git-change-review.js";
@@ -109,8 +108,7 @@ export function registerRepoRoutes(
     }
     const visible = repos;
     const filtered = includeExcluded ? visible : visible.filter((r) => !r.excluded);
-    const ruled = rootsWithRules(getDb());
-    sendJson(res, 200, filtered.map((repo) => ({ ...repo, lists_protected_branches: ruled.has(repo.root) })));
+    sendJson(res, 200, filtered);
   }, { operation: { id: "get:/api/repos", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   server.get("/api/repos/links", (_req, res) => {
@@ -194,7 +192,7 @@ export function registerRepoRoutes(
   }, { operation: { id: "get:/api/repos/:id/branches", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   // Issue 60e5e03 — each branch's protection in this repository, for the branches whose name some rule uses.
-  // A repository whose project lists no protected branch answers from the database.
+  // A repository that holds no rule's anchor costs one read of the anchors and one of its identity.
   server.get("/api/repos/:id/protection", async (req, res) => {
     const repo = resolveRepo(req.params.id ?? "");
     if (!repo) {
@@ -202,18 +200,14 @@ export function registerRepoRoutes(
       return;
     }
     const db = getDb();
-    if (!rootsWithRules(db).has(repo.root)) {
-      sendJson(res, 200, { branches: {} });
-      return;
-    }
     const ruled = new Set((db.prepare("SELECT DISTINCT branch FROM project_protected_branches").all() as Array<{ branch: string }>).map((row) => row.branch));
     const named = repoScanner.getBranches(repo.root).map(({ branch }) => branch).filter((branch) => ruled.has(branch));
-    const coverage = await Promise.all(named.map((branch) => branchCoverageAsync(db, repo.root, branch)));
     const branches: Record<string, "protected" | "not_confirmed"> = {};
-    named.forEach((branch, index) => {
-      const kind = coverage[index]!.kind;
-      if (kind !== "unprotected") branches[branch] = kind;
-    });
+    if (named.length) {
+      for (const [branch, coverage] of await repositoryCoverageAsync(db, repo.root, named)) {
+        if (coverage.kind !== "unprotected") branches[branch] = coverage.kind;
+      }
+    }
     sendJson(res, 200, { branches });
   }, { operation: { id: "get:/api/repos/:id/protection", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 

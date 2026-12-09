@@ -10,7 +10,8 @@ vi.mock("../src/child-observation.js", async (importOriginal) => {
   return {
     ...actual,
     observeChild: (program: string, args: readonly string[], options: Parameters<typeof actual.observeChild>[2]) => {
-      if (program === "git") gitStarts.push(String(args[1]));
+      // The subcommand, after `-C <repository>` and any `-c` settings.
+      if (program === "git") gitStarts.push(args.slice(2).find((arg) => /^[a-z][a-z-]*$/.test(arg)) ?? "");
       return actual.observeChild(program, args, options);
     },
   };
@@ -32,44 +33,45 @@ beforeEach(() => {
 });
 afterEach(() => { db.close(); fs.rmSync(root, { recursive: true, force: true }); });
 
-// Issue 60e5e03 — the projects view's protection reads cost Git only for repositories whose project lists a protected branch.
-it("reads protection with no Git for the repositories whose project lists no protected branch", async () => {
+// Issue 60e5e03 — the view shows what the merge gate does, and a repository that holds no rule's anchor costs two Git starts.
+it("marks a clone of a protected repository filed as its own project, and reads an unrelated repository with two Git starts", async () => {
   const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-  const repos: RepoInfo[] = ["a", "b", "c", "d", "e"].map((name, index) => {
+  const repository = (name: string, make: (dir: string) => void): RepoInfo => {
     const dir = path.join(root, name);
-    fs.mkdirSync(dir);
-    git(dir, "init", "-q", "-b", "main");
-    git(dir, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", name);
+    make(dir);
     addProject(db, { project_key: name });
     addOrUpdateCheckout(db, name, { root: dir });
-    return { id: String(index), name, root: dir, exists: true, default_branch: "main", excluded: false, user_modified: false, last_scanned_at: null };
-  });
-  const ruled = repos.slice(0, 2);
-  for (const repo of ruled) {
-    db.prepare(`INSERT INTO project_protected_branches (project_id, branch, anchor_sha, repository, created_at)
-      SELECT project_id, 'main', ?, ?, 0 FROM ledger_project_checkouts WHERE root = ?`)
-      .run(git(repo.root, "rev-parse", "main"), fs.realpathSync.native(path.join(repo.root, ".git")), repo.root);
-  }
+    return { id: name, name, root: dir, exists: true, default_branch: "main", excluded: false, user_modified: false, last_scanned_at: null };
+  };
+  const init = (dir: string) => {
+    fs.mkdirSync(dir);
+    git(dir, "init", "-q", "-b", "main");
+    git(dir, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", path.basename(dir));
+  };
+  const ruled = repository("ruled", init);
+  const clone = repository("clone", (dir) => git(root, "clone", "-q", ruled.root, dir));
+  const unrelated = repository("unrelated", init);
+  db.prepare(`INSERT INTO project_protected_branches (project_id, branch, anchor_sha, repository, created_at)
+    SELECT project_id, 'main', ?, ?, 0 FROM ledger_project_checkouts WHERE root = ?`)
+    .run(git(ruled.root, "rev-parse", "main"), fs.realpathSync.native(path.join(ruled.root, ".git")), ruled.root);
+  const repos = [ruled, clone, unrelated];
   const scanner = {
-    getCachedRepos: () => repos,
-    getRepoDiscoveryStatus: () => "ready",
     getRepoById: (id: string) => repos.find((repo) => repo.id === id),
-    getBranches: () => [{ branch: "main" }],
+    getBranches: () => [{ branch: "main" }, { branch: "feature" }],
   } as unknown as RepoScanner;
   const router = new Router();
   registerRepoRoutes(router, scanner);
 
-  const listed = await router.invoke({ method: "GET", url: "/api/repos" });
-  expect((listed.body as Array<{ lists_protected_branches: boolean }>).map((repo) => repo.lists_protected_branches)).toEqual([true, true, false, false, false]);
-  const answers = [];
+  const answers: Array<[string, unknown, string[]]> = [];
   for (const repo of repos) {
     const before = gitStarts.length;
     const response = await router.invoke({ method: "GET", url: `/api/repos/${repo.id}/protection` });
-    answers.push([response.body, gitStarts.length - before > 0]);
+    answers.push([repo.id, response.body, gitStarts.slice(before)]);
   }
   expect(answers).toEqual([
-    [{ branches: { main: "protected" } }, true],
-    [{ branches: { main: "protected" } }, true],
-    ...repos.slice(2).map(() => [{ branches: {} }, false]),
+    ["ruled", { branches: { main: "protected" } }, ["cat-file", "for-each-ref", "merge-base"]],
+    // The ancestry answer for this anchor and tip is already known from the first read.
+    ["clone", { branches: { main: "protected" } }, ["cat-file", "for-each-ref"]],
+    ["unrelated", { branches: {} }, ["cat-file", "rev-parse"]],
   ]);
 });

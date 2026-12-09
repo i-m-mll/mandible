@@ -22,12 +22,9 @@ export type RepoProtection = {
 export function useRepoProtection(repos: readonly Repo[], branchesByRepo: Readonly<Record<string, readonly RepoBranch[]>>): RepoProtection {
   const [read, setRead] = useState<ReadonlyMap<string, { key: string; branches: Record<string, BranchProtection> }>>(new Map());
   const [generation, setGeneration] = useState<ReadonlyMap<string, number>>(new Map());
-  // A repository whose project lists no protected branch has none, until a change to its protection says otherwise.
   const wanted = useMemo(() => repos.flatMap((repo) => {
     const branches = branchesByRepo[repo.id];
-    const changed = generation.get(repo.id);
-    if (!branches || (repo.lists_protected_branches === false && changed === undefined)) return [];
-    return [{ repoId: repo.id, key: `${changed ?? 0}\n${readKey(branches)}` }];
+    return branches ? [{ repoId: repo.id, key: `${generation.get(repo.id) ?? 0}\n${readKey(branches)}` }] : [];
   }), [branchesByRepo, generation, repos]);
 
   // The key each repository was last asked for, so a read already under way is not asked for again.
