@@ -10,8 +10,9 @@ import { attributionForRequest } from "../src/client-auth/authz.js";
 import { Router } from "../src/server.js";
 import { registerUserRoutes } from "../src/routes/users.js";
 import { registerProjectRoutes } from "../src/routes/projects.js";
-import { addProject } from "../src/ledger/project-registry.js";
-import { protectedBranchNames } from "../src/protected-branches.js";
+import { execFileSync } from "node:child_process";
+import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
+import { branchProtection, protectedBranchNames } from "../src/protected-branches.js";
 import { OPERATOR_STATEMENT_NAMESPACE, OperatorSigningAuthority, listTrustChanges, verifySshSignature } from "../src/operator-signing/authority.js";
 import { addBinding, createUser, listCredentials, setupOperator } from "../src/users/store.js";
 import { SoftwareOperatorSigner } from "./helpers/operator-signing-fixtures.js";
@@ -75,6 +76,35 @@ it("refuses a signed action without an enrolled key, then bootstraps enrollment 
   const [change] = listTrustChanges(db).filter((entry) => entry.kind === "protected_branches");
   expect(change).toMatchObject({ authorization: "signed", signatures: [{ credential_id: enclaveKey().id, role: "approval_key" }] });
   expect(await verifySshSignature(enclaveKey().public_material!, OPERATOR_STATEMENT_NAMESPACE, change!.statement, change!.signatures[0]!.signature)).toBe(true);
+});
+
+it("signs the tips each newly protected branch holds in every repository of the project, and names them on the sheet", async () => {
+  const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  const repository = (name: string, commits: number) => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(root, `${name}-`)));
+    run(dir, "init", "-q", "-b", "main");
+    for (let i = 0; i < commits; i += 1) run(dir, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", `c${i}`);
+    return dir;
+  };
+  const first = repository("first", 1);
+  const second = repository("second", 2);
+  const worktree = path.join(root, "first-worktree");
+  run(first, "worktree", "add", "-q", "-b", "side", worktree);
+  for (const checkout of [first, second, worktree]) addOrUpdateCheckout(db, "demo", { root: checkout });
+  const tips = [run(first, "rev-parse", "main"), run(second, "rev-parse", "main")].sort();
+  expect((await enroll()).status).toBe(201);
+
+  expect((await setBranches(["main", "unborn"])).status).toBe(200);
+  expect(branchProtection(db, projectId, "main")?.tips).toEqual(tips);
+  expect(branchProtection(db, projectId, "unborn")?.tips).toEqual([]);
+  const change = listTrustChanges(db).find((entry) => entry.kind === "protected_branches")!;
+  expect(JSON.parse(change.statement).content).toMatchObject({ change: "protected_branches", tips: { main: tips, unborn: [] } });
+  for (const sha of tips) expect(signer.touches.at(-1)!.reason).toContain(sha.slice(0, 10));
+
+  // A branch that stays protected keeps the tips its signature recorded.
+  run(second, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "later");
+  expect((await setBranches(["main"])).status).toBe(200);
+  expect(branchProtection(db, projectId, "main")?.tips).toEqual(tips);
 });
 
 it("refuses forged, foreign, cancelled and failed helper output without changing state", async () => {

@@ -18,6 +18,7 @@ import { RequestQueue } from "../src/request-queue.js";
 import type { Db } from "../src/db.js";
 import { advanceMainViaAuthorizedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential, createLedgerProject, createRequestCheckRepo, createMigratedDb, git, registerWorkRepo, writeFile } from "./helpers/request-queue-fixtures.js";
 import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
+import { replaceProtectedBranches } from "../src/protected-branches.js";
 
 function directCommit(repo: string, file: string, message: string, sign: "operator" | "none" | string): string {
   writeFile(repo, file, `${message}\n`);
@@ -25,6 +26,13 @@ function directCommit(repo: string, file: string, message: string, sign: "operat
   if (sign === "none") git(repo, ["commit", "-m", message]);
   else if (sign === "operator") git(repo, ["commit", "-S", "-m", message]);
   else git(repo, ["-c", `user.signingkey=${sign}`, "commit", "-S", "-m", message]);
+  return git(repo, ["rev-parse", "HEAD"]);
+}
+
+/** What `wt merge` lands: an unsigned two-parent merge with no Mandible record. */
+function ungatedMerge(repo: string, branch: string): string {
+  commitOnBranch(repo, branch, { [`${branch.replace("/", "-")}.txt`]: `${branch}\n` });
+  git(repo, ["-c", "commit.gpgsign=false", "merge", "--no-ff", "-m", `Merge ${branch}`, branch]);
   return git(repo, ["rev-parse", "HEAD"]);
 }
 
@@ -52,7 +60,12 @@ function fixture() {
     unprotect() {
       db.prepare("DELETE FROM project_protected_branches WHERE project_id = ?").run(projectId);
     },
-    submit(branch: string) {
+    /** What the signed protect action stores: `main` with these tips. */
+    protect(tips: string[]) {
+      replaceProtectedBranches(db, projectId, []);
+      replaceProtectedBranches(db, projectId, ["main"], { main: tips });
+    },
+    submit(branch: string, extra: { approval_required?: boolean } = {}) {
       return queue.submit({ ...REQUEST_MERGE_REVIEW,
         type: "merge",
         command: `mandible auth merge ${branch} --into main`,
@@ -62,6 +75,7 @@ function fixture() {
         head_branch: branch,
         merge_head_sha: git(repo, ["rev-parse", branch]),
         cwd: repo,
+        ...extra,
       });
     },
     async cleanup() {
@@ -176,6 +190,99 @@ describe("protected-base history audit", () => {
       directCommit(f.repo, "later.txt", "Later unsigned commit", "none");
       await approveFixtureRequest(f.queue, request.id);
       await waitUntil(() => f.calls.length === 1, "the merge executor to run");
+    } finally {
+      await f.cleanup();
+    }
+  });
+});
+
+describe("protected-base history at or below a signed tip (issue 2ee4a7a)", () => {
+  it("does not list history the owner protected, and still lists and refuses an unsigned commit above the tip", async () => {
+    const f = fixture();
+    try {
+      commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
+      commitOnBranch(f.repo, "feature/later", { "later.txt": "later\n" });
+      commitOnBranch(f.repo, "feature/landed-early", { "early.txt": "early\n" });
+      advanceMainViaAuthorizedMerge(f.db, f.repo, "feature/landed-early", "merge-early");
+      directCommit(f.repo, "unsigned.txt", "Unsigned direct commit", "none");
+      ungatedMerge(f.repo, "feature/wt-merged");
+      directCommit(f.repo, "stranger.txt", "Commit signed by another key", f.strangerKey);
+      const tip = git(f.repo, ["rev-parse", "main"]);
+      f.protect([tip]);
+
+      const request = await f.submit("feature/topic");
+      expect(f.queue.baseAuditForRequest(request)).toMatchObject({
+        status: "clean", base_sha: tip, baseline_sha: tip, checked_commits: 0, unexpected: [], missing_merges: [],
+      });
+
+      const rogue = directCommit(f.repo, "rogue.txt", "Unsigned commit above the tip", "none");
+      const later = await f.submit("feature/later");
+      expect(f.queue.baseAuditForRequest(later)).toMatchObject({
+        status: "unexpected", baseline_sha: tip, unexpected: [{ sha: rogue, reason: "unsigned" }],
+      });
+      await expect(approveFixtureRequest(f.queue, request.id)).rejects.toThrow(/Refusal: base_transition_unaccounted/);
+      expect(f.calls).toHaveLength(0);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("approves a request pending across the protect action when everything that landed meanwhile is below the tip", async () => {
+    const f = fixture();
+    try {
+      commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
+      f.unprotect();
+      const request = await f.submit("feature/topic", { approval_required: true });
+      directCommit(f.repo, "unsigned.txt", "Unsigned direct commit", "none");
+      ungatedMerge(f.repo, "feature/wt-merged");
+      f.protect([git(f.repo, ["rev-parse", "main"])]);
+
+      await approveFixtureRequest(f.queue, request.id);
+      await waitUntil(() => f.calls.length === 1, "the merge executor to run");
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("lists a commit that was below an earlier tip and is re-added above the current one", async () => {
+    const f = fixture();
+    try {
+      commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
+      const before = git(f.repo, ["rev-parse", "main"]);
+      const readded = directCommit(f.repo, "unsigned.txt", "Unsigned direct commit", "none");
+      f.protect([readded]);
+      git(f.repo, ["reset", "--hard", before]);
+      f.protect([before]);
+      git(f.repo, ["reset", "--hard", readded]);
+
+      const request = await f.submit("feature/topic");
+      expect(f.queue.baseAuditForRequest(request)).toMatchObject({
+        status: "unexpected", baseline_sha: before, unexpected: [{ sha: readded, reason: "unsigned" }],
+      });
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("accepts history below any of several tips, and treats a tip the repository lacks as none", async () => {
+    const f = fixture();
+    try {
+      commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
+      const first = directCommit(f.repo, "first.txt", "Unsigned commit at one checkout's tip", "none");
+      const second = directCommit(f.repo, "second.txt", "Unsigned commit at another checkout's tip", "none");
+      const absent = "0".repeat(40);
+
+      f.protect([absent, first]);
+      const one = await f.submit("feature/topic");
+      expect(f.queue.baseAuditForRequest(one)).toMatchObject({ status: "unexpected", baseline_sha: first, unexpected: [{ sha: second }] });
+
+      f.protect([absent, first, second]);
+      const both = await f.submit("feature/topic");
+      expect(f.queue.baseAuditForRequest(both)).toMatchObject({ status: "clean", baseline_sha: second, unexpected: [] });
+
+      f.protect([absent]);
+      const none = await f.submit("feature/topic");
+      expect(f.queue.baseAuditForRequest(none)).toMatchObject({ status: "no_baseline", baseline_sha: null });
     } finally {
       await f.cleanup();
     }

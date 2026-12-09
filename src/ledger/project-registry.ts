@@ -1138,8 +1138,8 @@ function executeMerge(db: Db, plan: MergePlan, repositories: ProjectRepositoryOb
         }
         case "protection": {
           // The merged project protects every branch either project protected.
-          db.prepare(`INSERT OR IGNORE INTO project_protected_branches (project_id, branch, created_at)
-            SELECT ?, branch, created_at FROM project_protected_branches WHERE project_id=?`).run(targetId, sourceId);
+          db.prepare(`INSERT OR IGNORE INTO project_protected_branches (project_id, branch, tips_json, created_at)
+            SELECT ?, branch, tips_json, created_at FROM project_protected_branches WHERE project_id=?`).run(targetId, sourceId);
           const moved = db.prepare("DELETE FROM project_protected_branches WHERE project_id=?").run(sourceId).changes;
           if (moved) db.afterCommit(() => notifyProtectionInputsChanged("project:protected_branches"));
           break;

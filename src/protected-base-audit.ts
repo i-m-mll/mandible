@@ -11,13 +11,19 @@
  * request that recorded it; one that is not is audited like any other commit.
  * Every commit above the baseline must be signed with an operator `ssh_key`
  * (src/protected-branch-signers.ts); anything else is listed on the request.
+ *
+ * Issue 2ee4a7a — history at or below a tip the owner signed when protecting
+ * the branch is what the owner protected. The walk stops there too, so the
+ * baseline is the newer of the tip boundary and the newest approved merge
+ * above it. A tip this repository does not hold counts as no tip.
  */
 
-import { childOutput } from "./child-observation.js";
+import { childOutput, observeChild } from "./child-observation.js";
 
 import type { ProtectedBaseAudit, ProtectedBaseAuditCommit } from "./contracts.js";
 import type { Db } from "./db.js";
 import { readCommitSignatures } from "./protected-branch-signers.js";
+import type { BranchProtection } from "./protected-branches.js";
 
 /** First-parent commits examined above the last known tip before the audit stops. */
 export const PROTECTED_BASE_AUDIT_LIMIT = 100;
@@ -31,6 +37,8 @@ export interface ProtectedBaseAuditInput {
   recordedMerges: ReadonlyMap<string, number>;
   /** Whether a recorded merge commit is the approved merge of the request that recorded it. */
   isApprovedMerge(sha: string): Promise<boolean>;
+  /** The branch's signed protection, or null for a row recorded without tips. */
+  protection: BranchProtection | null;
   now: number;
 }
 
@@ -46,7 +54,6 @@ export async function auditProtectedBase(db: Db, input: ProtectedBaseAuditInput)
     error: null,
     checked_at: input.now,
   };
-  if (input.recordedMerges.size === 0) return { ...audit, status: "no_baseline" };
   const git = async (args: string[]): Promise<string> => (await childOutput("git", args, {
     cwd: input.cwd,
     encoding: "utf8",
@@ -55,15 +62,29 @@ export async function auditProtectedBase(db: Db, input: ProtectedBaseAuditInput)
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
   })).trim();
   try {
-    const history = (await git(["rev-list", "--first-parent", "-n", String(PROTECTED_BASE_AUDIT_LIMIT + 1), input.baseSha]))
-      .split(/\s+/).filter(Boolean);
+    const tips = await heldCommits(input.cwd, input.protection?.tips ?? []);
+    if (input.recordedMerges.size === 0 && tips.length === 0) return { ...audit, status: "no_baseline" };
+    const history = (await git(["rev-list", "--first-parent", "--parents", "-n", String(PROTECTED_BASE_AUDIT_LIMIT + 1), input.baseSha,
+      ...(tips.length ? ["--not", ...tips] : [])]))
+      .split("\n").filter(Boolean).map((line) => line.split(" "));
     const above: string[] = [];
-    for (const sha of history) {
-      if (input.recordedMerges.has(sha) && await input.isApprovedMerge(sha)) {
-        audit.baseline_sha = sha;
+    let baselineAt = -Infinity;
+    for (const [sha] of history) {
+      if (input.recordedMerges.has(sha!) && await input.isApprovedMerge(sha!)) {
+        audit.baseline_sha = sha!;
+        baselineAt = input.recordedMerges.get(sha!)!;
         break;
       }
-      above.push(sha);
+      above.push(sha!);
+    }
+    // The walk ended at a commit at or below a signed tip: the first parent of
+    // the last commit above it, or the base itself.
+    if (!audit.baseline_sha && tips.length && history.length <= PROTECTED_BASE_AUDIT_LIMIT) {
+      const boundary = history.length ? history.at(-1)![1] : input.baseSha;
+      if (boundary) {
+        audit.baseline_sha = boundary;
+        baselineAt = input.protection!.protected_at;
+      }
     }
     audit.truncated = !audit.baseline_sha && above.length > PROTECTED_BASE_AUDIT_LIMIT;
     const checked = above.slice(0, PROTECTED_BASE_AUDIT_LIMIT);
@@ -75,7 +96,6 @@ export async function auditProtectedBase(db: Db, input: ProtectedBaseAuditInput)
         signer: commit.fingerprint,
         reason: commit.status === "invalid" ? "invalid_signature" : commit.status,
       }]);
-    const baselineAt = audit.baseline_sha ? input.recordedMerges.get(audit.baseline_sha)! : -Infinity;
     const newer = [...input.recordedMerges]
       .filter(([, resolvedAt]) => resolvedAt > baselineAt)
       .sort((a, b) => b[1] - a[1])
@@ -92,6 +112,20 @@ export async function auditProtectedBase(db: Db, input: ProtectedBaseAuditInput)
   }
   audit.status = audit.unexpected.length || audit.missing_merges.length ? "unexpected" : "clean";
   return audit;
+}
+
+/** The commits among `shas` that the repository at `cwd` holds. */
+export async function heldCommits(cwd: string, shas: readonly string[]): Promise<string[]> {
+  if (shas.length === 0) return [];
+  const result = await observeChild("git", ["cat-file", "--batch-check=%(objectname) %(objecttype)"], {
+    cwd, encoding: "utf8", timeout: 10_000, input: shas.map((sha) => `${sha}\n`).join(""),
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+  });
+  if (result.status !== 0 || result.error) throw result.error ?? new Error(`git cat-file exited ${result.status}: ${result.stderr.trim()}`);
+  return result.stdout.split("\n").flatMap((line) => {
+    const [sha, type] = line.split(" ");
+    return type === "commit" && sha ? [sha] : [];
+  });
 }
 
 export function saveProtectedBaseAudit(db: Db, requestId: string, audit: ProtectedBaseAudit): void {

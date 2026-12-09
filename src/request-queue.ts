@@ -130,6 +130,7 @@ import { branchHasOwnCommits } from "./trash-service.js";
 import {
   auditProtectedBase,
   describeBaseAuditFindings,
+  heldCommits,
   loadProtectedBaseAudit,
   saveProtectedBaseAudit,
   unseenBaseAuditFindings,
@@ -152,7 +153,7 @@ import {
 } from "./ledger/operational-links.js";
 import { getLedgerIssueContentDigest } from "./ledger/issue-heads.js";
 import { resolveProjectRef } from "./ledger/project-registry.js";
-import { protectedBranchNames } from "./protected-branches.js";
+import { branchProtection, protectedBranchNames, type BranchProtection } from "./protected-branches.js";
 import {
   SUBMISSION_DECISION_SYNTAX, accountLandedIssues, branchTip, currentHolds, describeAccountingRefusals,
   type DecisionSyntax, type IssueAccounting, type IssueAccountingRefusal,
@@ -3010,6 +3011,12 @@ export class RequestQueue {
     return !projectId || protectedBranchNames(this.db, projectId).has(target.base_branch);
   }
 
+  /** The signed protection of the merge target's branch, or null when it is not protected. */
+  private branchProtection(target: MergeTarget): BranchProtection | null {
+    const projectId = this.mergeTargetProjectId(target);
+    return projectId && target.base_branch ? branchProtection(this.db, projectId, target.base_branch) : null;
+  }
+
   private mergeTargetProjectId(target: MergeTarget): string | null {
     if (target.execution_mode === "remote") {
       const project = target.repo ? resolveProjectRef(this.db, target.repo) : null;
@@ -5668,12 +5675,15 @@ export class RequestQueue {
    * merge to the reviewed head's commits. Otherwise `base_not_descendant`.
    *
    * A protected target's transition is fully accounted for by recorded
-   * Mandible landings. Verified, all of:
+   * Mandible landings and by the owner's protection signature. Verified, all of:
    *  1. `newBase` is reachable from `oldBase` along first parents only: the
    *     first-parent chain from `newBase` ends exactly at `oldBase`, with at
-   *     most MAX_BASE_TRANSITION_COMMITS commits (this subsumes the ancestor
-   *     check and refuses history rewrites and merged-away bases).
-   *  2. Every commit on that chain is a two-parent merge commit recorded by a
+   *     most MAX_BASE_TRANSITION_COMMITS commits above the signed tips (this
+   *     subsumes the ancestor check and refuses history rewrites and
+   *     merged-away bases).
+   *  2. A chain commit at or below a tip signed when the branch was protected
+   *     (issue 2ee4a7a) is history the owner protected and needs nothing more.
+   *     Every other commit on that chain is a two-parent merge commit recorded by a
    *     distinct successfully completed merge request for this repo and
    *     base branch, or a one-parent commit recorded by a completed direct
    *     commit (issue a7cc881) — matched against non-forgeable recorded provenance
@@ -5682,7 +5692,7 @@ export class RequestQueue {
    *     with duplicate SHA claims across requests refused as reuse — and the
    *     commit's second parent is exactly that request's reviewed
    *     `merge_head_sha`.
-   *  3. Every commit on that chain is the approved merge of that request
+   *  3. Every such commit is the approved merge of that request
    *     (verifyApprovedMerge): the commit its approval signed, verifying
    *     against the approving credential.
    *
@@ -5728,19 +5738,26 @@ export class RequestQueue {
       encoding: "utf8",
       env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     })).trim();
-    let chain: string[];
+    let chainParents: string[][];
+    let aboveTips: Set<string>;
     try {
-      chain = (await git(["rev-list", "--first-parent", newBase, "--not", oldBase]))
-        .split(/\s+/)
-        .filter(Boolean);
+      chainParents = (await git(["rev-list", "--first-parent", "--parents", newBase, "--not", oldBase]))
+        .split("\n").filter(Boolean).map((line) => line.split(" "));
+      // Issue 2ee4a7a — chain commits at or below a tip the owner signed when
+      // protecting the branch are history the owner protected.
+      const tips = await heldCommits(cwd, this.branchProtection(request)?.tips ?? []);
+      aboveTips = new Set(tips.length
+        ? (await git(["rev-list", "--first-parent", newBase, "--not", oldBase, ...tips])).split(/\s+/).filter(Boolean)
+        : chainParents.map(([sha]) => sha!));
     } catch {
       return refuse("first_parent_chain_unresolvable");
     }
+    const chain = chainParents.map(([sha]) => sha!);
     if (chain.length === 0) {
       return refuse("empty_transition");
     }
-    if (chain.length > MAX_BASE_TRANSITION_COMMITS) {
-      return refuse("transition_too_long", { commits: chain.length });
+    if (aboveTips.size > MAX_BASE_TRANSITION_COMMITS) {
+      return refuse("transition_too_long", { commits: aboveTips.size });
     }
     if (chain[0] !== newBase) {
       return refuse("first_parent_chain_mismatch");
@@ -5749,6 +5766,10 @@ export class RequestQueue {
     for (let index = 0; index < chain.length; index += 1) {
       const commit = chain[index]!;
       const expectedFirstParent = chain[index + 1] ?? oldBase;
+      if (!aboveTips.has(commit)) {
+        if (chainParents[index]![1] !== expectedFirstParent) return refuse("first_parent_chain_broken", { commit });
+        continue;
+      }
       let parents: string[];
       try {
         parents = [...(await readGitCommitFacts(cwd, commit, { timeout: 5_000, env: requestGitEnv() })).parents];
@@ -5889,6 +5910,7 @@ export class RequestQueue {
     );
     const audit = (await auditProtectedBase(this.db, {
       cwd: request.cwd, baseSha: request.merge_preflight_base_sha, recordedMerges, now: this.now(),
+      protection: this.branchProtection(request),
       isApprovedMerge: async (sha) => {
         const record = evidence.recorded.get(sha)!;
         return (await verifyApprovedMerge(this.db, request.cwd, record, sha, record.resolved_at ?? null)).verified;

@@ -187,6 +187,15 @@ export const MIGRATIONS: readonly Migration[] = [
       REQUEST_NARRATIVE_REVISIONS_TABLE,
     ],
   },
+  {
+    version: 290,
+    name: "protected_branch_tips",
+    backup: "protected-branch-tips",
+    // Existing protections keep no tips: only a signed change records what history it accepted.
+    statements: [
+      "ALTER TABLE project_protected_branches ADD COLUMN tips_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tips_json) AND json_type(tips_json) = 'array')",
+    ],
+  },
 ];
 
 /**

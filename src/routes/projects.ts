@@ -19,7 +19,7 @@ import type { LedgerNamespacePolicy } from "../ledger/types.js";
 import type { ResponseLike, RouteRegistrar } from "../server.js";
 import { bodyRecord, sendJson } from "./http.js";
 import { ClientAuthzError, requireOperator } from "../client-auth/authz.js";
-import { isProtectableBranchName, protectedBranchNames, replaceProtectedBranches } from "../protected-branches.js";
+import { isProtectableBranchName, protectedBranchNames, readProtectionTips, replaceProtectedBranches } from "../protected-branches.js";
 import * as z from "zod";
 import { backfillHistoricalProjectRoot, HistoricalRootRequestSchema } from '../ledger/historical-roots.js';
 
@@ -223,7 +223,10 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
     }
   }, { operation: { id: "get:/api/projects/:ref/protected-branches", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
-  /** Replace the project's protected set. Adding and removing protection are both operator-signed trust changes. */
+  /**
+   * Replace the project's protected set. Adding and removing protection are both operator-signed trust changes;
+   * the signature also covers the commits each added branch holds now, which the sheet names.
+   */
   router.put("/api/projects/:ref/protected-branches", async (req, res) => {
     try {
       const db = getDb();
@@ -243,13 +246,16 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
       if (!operatorSigning) throw new SignedActionRefused({ code: "signing_failed", detail: "This instance has no approval signer." });
       const added = to.filter((branch) => !from.includes(branch));
       const removed = from.filter((branch) => !to.includes(branch));
+      const tips = await readProtectionTips(db, project.id, added);
+      const describeAdded = (branch: string) => tips[branch]!.length
+        ? `${branch} at ${tips[branch]!.map((sha) => sha.slice(0, 10)).join(", ")}` : branch;
       const reason = [
-        added.length ? `protect ${added.join(", ")}` : "",
+        added.length ? `protect ${added.map(describeAdded).join(", ")}` : "",
         removed.length ? `stop protecting ${removed.join(", ")}` : "",
       ].filter(Boolean).join(" and ") + ` in ${project.project_key || project.display_name}`;
       const { value } = signedOrThrow(await operatorSigning.authorizeTrustChange("protected_branches",
-        { project_id: project.id, project_key: project.project_key, from, to }, reason, req.signal,
-        () => replaceProtectedBranches(db, project.id, to)));
+        { project_id: project.id, project_key: project.project_key, from, to, tips }, reason, req.signal,
+        () => replaceProtectedBranches(db, project.id, to, tips)));
       sendJson(res, 200, { branches: value });
     } catch (error) {
       handleError(res, error);
