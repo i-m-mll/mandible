@@ -15,7 +15,8 @@ import { STATES } from '../../components/shared/status';
 import { BRANCH_DECLARATION, type BranchRow } from '../../types/entity-metadata';
 import { VIEW_SIDEBAR_GEOMETRY } from '../../view-sidebar-geometry';
 import type { ProjectsLinks } from './projects-links';
-import { isProtectedBranch, repoTitle, unpushedCount, type Repo, type RepoBranch } from './projects-model';
+import { repoTitle, unpushedCount, type Repo, type RepoBranch } from './projects-model';
+import type { RepoProtection } from './useRepoProtection';
 import { branchCommands, projectCommands, type ProjectDialogKind } from './projects-commands';
 import type { CompareBase, ProjectsActions, ProjectsSelection } from './projects-state';
 
@@ -39,6 +40,7 @@ export type ProjectsSidebarProps = {
   instance: InstanceInfo | null;
   repos: readonly Repo[];
   branchesByRepo: Readonly<Record<string, readonly RepoBranch[]>>;
+  protection: RepoProtection;
   rows: readonly BranchRow[];
   query: EntityQueryState<BranchRow>;
   queryText: string;
@@ -58,17 +60,14 @@ export type ProjectsSidebarProps = {
   onProjectDialog(repo: string, dialog: ProjectDialogKind): void;
 };
 
-/** Within each node, protected branches first, keeping the arrangement's order otherwise. */
+/** Within each node, branches whose merges are gated first, keeping the arrangement's order otherwise. */
 function protectedFirst(
   sections: readonly SidebarArrangedSection<BranchRow>[],
-  branchOf: (row: BranchRow) => RepoBranch | undefined,
+  protection: RepoProtection,
 ): SidebarArrangedSection<BranchRow>[] {
   return mapSidebarSectionRows(sections, (section) => {
     if (section.kind !== 'group' && section.kind !== 'rest') return section.rows;
-    const protectedRows = section.rows.filter((row) => {
-      const branch = branchOf(row);
-      return branch !== undefined && isProtectedBranch(branch);
-    });
+    const protectedRows = section.rows.filter((row) => protection.of(row.repoId, row.branch) !== undefined);
     return [...protectedRows, ...section.rows.filter((row) => !protectedRows.includes(row))];
   });
 }
@@ -108,8 +107,8 @@ export function ProjectsSidebar(props: ProjectsSidebarProps): JSX.Element {
     filtered: searching || query.constrained > 0,
   });
   const arranged = useMemo(
-    () => ({ ...arrangement, sections: protectedFirst(arrangement.sections, (row) => branchById.get(row.id)) }),
-    [arrangement, branchById],
+    () => ({ ...arrangement, sections: protectedFirst(arrangement.sections, props.protection) }),
+    [arrangement, props.protection],
   );
 
   const canAddProject = canPerformOperation(instance, 'POST', '/api/repos/add');

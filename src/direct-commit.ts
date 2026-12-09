@@ -15,7 +15,7 @@ import { observeChild } from "./child-observation.js";
 import type { Db } from "./db.js";
 import { collectRequestMergeReview } from "./request-change-report.js";
 import type { RequestChangeReport } from "./contracts.js";
-import { buildProtectedBranchGuardProjection } from "./protected-branch-guard.js";
+import { branchCoverage } from "./protection-anchors.js";
 
 /** A checkout on a protected branch whose index differs from the branch tip. */
 export interface StagedCommit {
@@ -57,9 +57,7 @@ export async function readStagedCommit(db: Db, cwd: string): Promise<StagedCommi
   const ref = head.stdout.trim();
   const branch = ref.slice("refs/heads/".length);
   const realCommonDir = fs.realpathSync.native(commonDir);
-  const protectedRef = buildProtectedBranchGuardProjection(db).protectedRefs
-    .some(([dir, protectedName]) => dir === realCommonDir && protectedName === ref);
-  if (!protectedRef) return refuse(`${branch} is not a protected branch here; use git commit.`);
+  if (branchCoverage(db, checkout, branch).kind === "unprotected") return refuse(`${branch} is not a protected branch here; use git commit.`);
   const parent = await git(checkout, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]);
   if (!parent.ok) return refuse(`${branch} has no commits yet.`);
   const tree = await git(checkout, ["write-tree"]);

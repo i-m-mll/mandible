@@ -62,7 +62,7 @@ beforeEach(() => {
 });
 afterEach(async () => { await queue.dispose(); db.close(); });
 
-const submit = (session: string, title = "Reviewed command") => queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "command", command: "printf reviewed",
+const submit = (session: string, title = "Reviewed command") => queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "config-change", command: "printf reviewed",
   title, repo, session_id: session, requester_evidence_method: "session_claim" }, user.id);
 const operator = { user_id: "", evidence_method: "operator" };
 const texts = (provider: "claude" | "codex", session: string) => queue.notices!.collect({ provider, session_id: session }).map((notice) => notice.text);
@@ -70,7 +70,7 @@ const texts = (provider: "claude" | "codex", session: string) => queue.notices!.
 it("tells the root session of the responsible agent once, and only that session", async () => {
   const request = await submit("agent:claude:s1:a1");
   await queue.reject(request.id, "Not this week", { ...operator, user_id: user.id });
-  const line = `Mandible: command request ${request.id.slice(0, 8)} rejected: Not this week. (submitted by agent a1)`;
+  const line = `Mandible: config-change request ${request.id.slice(0, 8)} rejected: Not this week. (submitted by agent a1)`;
   expect(texts("claude", "a1")).toEqual([]);
   expect(texts("codex", "s1")).toEqual([]);
   expect(texts("claude", "s1")).toEqual([line]);
@@ -87,10 +87,10 @@ it("finds a Codex thread's root session from its recorded origin and follows a h
   const request = await withRequestOrigin({ provider: "codex", agent_id: "t2", session_id: "r2" }, () => submit("agent:codex:t2"));
   await queue.reject(request.id, "No", { ...operator, user_id: user.id });
   expect(texts("codex", "t2")).toEqual([]);
-  expect(texts("codex", "r2")).toEqual([`Mandible: command request ${request.id.slice(0, 8)} rejected: No. (submitted by agent t2)`]);
+  expect(texts("codex", "r2")).toEqual([`Mandible: config-change request ${request.id.slice(0, 8)} rejected: No. (submitted by agent t2)`]);
   queue.assumeRequestResponsibility(request.id, { kind: "agent", user_id: user.id, session_id: "agent:claude:s3:s3" }, "Hand off", 2, 0);
   expect(texts("codex", "r2")).toEqual([]);
-  expect(texts("claude", "s3")).toEqual([`Mandible: command request ${request.id.slice(0, 8)} rejected: No.`]);
+  expect(texts("claude", "s3")).toEqual([`Mandible: config-change request ${request.id.slice(0, 8)} rejected: No.`]);
 });
 
 it("tells a session nothing about the request it withdrew itself", async () => {

@@ -335,7 +335,7 @@ describe("metadata backup coverage", () => {
           JSON.stringify({ schema: "mandible-chat-identity-repair@1", shell: { id: "creation-shell" }, canonical: { id: "indexed-transcript" } }), 1000);
 
       const queue = new RequestQueue({ db });
-      const request = await queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "command", command: "printf reviewed",
+      const request = await queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "config-change", command: "printf reviewed",
         title: "Backup responsibility", repo: process.cwd(), session_id: "author",
         requester_evidence_method: "session_claim" }, operator.id);
       queue.assumeRequestResponsibility(request.id, { kind: "agent", user_id: peer.id, session_id: "successor" },

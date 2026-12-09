@@ -84,6 +84,8 @@ it("first-run setup does not adopt a user that already has signing keys", async 
 it("a project's protected branches change only by a signed trust change, and its default branch protects nothing", async () => {
   const repo = path.join(root, "repo");
   fs.mkdirSync(repo); execFileSync("git", ["init", "-q", "-b", "trunk", repo]);
+  execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "base"], { cwd: repo });
+  execFileSync("git", ["branch", "develop"], { cwd: repo });
   expect((await asOperator("POST", "/api/projects", { project_key: "demo", display_name: "Demo" })).status).toBe(201);
   expect((await asOperator("POST", "/api/projects/demo/checkouts", { root: repo, default_branch: "trunk" })).status).toBe(200);
   const refs = () => buildProtectedBranchGuardProjection(db).protectedRefs.map(([, ref]) => ref);
@@ -92,7 +94,7 @@ it("a project's protected branches change only by a signed trust change, and its
   expect(signer.touches).toHaveLength(0);
 
   const put = (branches: unknown, credential = operatorToken) =>
-    router.invoke({ method: "PUT", url: "/api/projects/demo/protected-branches", body: { branches }, credential, transport: "http" });
+    router.invoke({ method: "PUT", url: "/api/projects/demo/protected-branches", body: { branches, repository: repo }, credential, transport: "http" });
   expect((await put(["trunk"], agentToken)).status).toBe(403);
   expect((await put(["bad branch"])).status).toBe(400);
   signer.next.push({ result: "cancelled" });

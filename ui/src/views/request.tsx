@@ -43,7 +43,7 @@ import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../componen
 import type { MarkdownPreviewPolicy } from '../components/markdown/preview';
 
 import { linkifyResourceRefs as linkifyArtifactRefs } from '../resource-refs';
-import { shortRouteId } from '../routing';
+import { routeWithParams, shortRouteId } from '../routing';
 import { SignedActionNotice, signedActionTip, submissionEvidence, useSignedActions, type SignedActions } from '../components/shared/SignedAction';
 import { formatRelativeTime } from '../lib/format';
 import { createCoalescedRefresh } from '../lib/coalesced-refresh';
@@ -232,6 +232,8 @@ export type MandibleRequest = {
   publication_blocker?: RequestPublicationBlocker | null;
   // Issue 117ba80 — protected-base commits that are neither Mandible merges nor operator-signed.
   base_audit?: ProtectedBaseAudit | null;
+  // Issue 60e5e03 — a pending merge's target protection; `repo` is the target's registered work repository.
+  base_coverage?: { kind: 'protected' | 'not_confirmed' | 'unprotected'; repo: string | null } | null;
   action_count?: number;
   actions?: RequestAction[];
   convergence?: RequestConvergence | null;
@@ -1330,7 +1332,7 @@ function RequestDetail({
     <span className="request-detail__branch-meta">
       {requestKindName(requestType)}
       {headBranch ? (
-        <>{' · '}<code>{headBranch}</code>{baseBranch ? <>{' \u2192 '}<code>{baseBranch}</code></> : null}</>
+        <>{' · '}<code>{headBranch}</code>{baseBranch ? <>{' \u2192 '}<BaseBranchName request={request} branch={baseBranch} /></> : null}</>
       ) : null}
       {request.merge_effective_head_sha && request.merge_head_sha ? (
         <>{' · verification at '}<code>{request.merge_head_sha.slice(0, 12)}</code></>
@@ -3119,4 +3121,17 @@ export function RequestQueueView({
       </div>
     </div>
   );
+}
+
+/**
+ * Issue 60e5e03 — the target branch of a pending merge, marked "Not in effect" when its protection there is not
+ * confirmed, and linked to that branch in the projects view when the target is a registered checkout.
+ */
+export function BaseBranchName({ request, branch }: { request: MandibleRequest; branch: string }): JSX.Element {
+  const coverage = request.status === 'pending' ? request.base_coverage : null;
+  if (coverage?.kind !== 'not_confirmed') return <code>{branch}</code>;
+  const mark = <span className="request-detail__base-warning" aria-label="Not in effect" {...appTip('Not in effect')}><Icon name="warning" size={12} /></span>;
+  return coverage.repo ? (
+    <a href={routeWithParams({ kind: 'view', tab: 'projects' }, { repo: coverage.repo, branch }, [], '')}><code>{branch}</code>{mark}</a>
+  ) : <><code>{branch}</code>{mark}</>;
 }

@@ -12,7 +12,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { LedgerStore } from "../src/ledger/store.js";
 import { MERGE_CHANGE_MESSAGE_FLAGS } from "./helpers/request-delivery-fixtures.js";
-import { commitOnBranch, git, trackTempPath } from "./helpers/request-queue-fixtures.js";
+import { commitOnBranch, git, trackTempPath, protectFixtureBranch } from "./helpers/request-queue-fixtures.js";
 import { createLedgerIssue, SYSTEM_ACTOR } from "./helpers/ledger-fixtures.js";
 import { operatorCliRig, type OperatorCliRig } from "./helpers/operator-cli-rig.js";
 
@@ -24,7 +24,7 @@ beforeEach(async () => {
   harness = await operatorCliRig();
   const { db, repo } = harness.r;
   projectId = (db.prepare("SELECT project_id FROM ledger_project_checkouts").get() as { project_id: string }).project_id;
-  db.prepare("DELETE FROM project_protected_branches WHERE project_id = ?").run(projectId);
+  db.prepare("DELETE FROM project_protected_branches").run();
   const globalConfig = path.join(trackTempPath(fs.mkdtempSync(path.join(os.tmpdir(), "ungated-cli-git-"))), "config");
   fs.writeFileSync(globalConfig, "");
   gitEnv = { GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" };
@@ -95,7 +95,7 @@ it("targets the parent branch recorded on the work unit when no target is named"
   const developTree = trackTempPath(fs.mkdtempSync(path.join(os.tmpdir(), "ungated-cli-develop-")));
   fs.rmSync(developTree, { recursive: true });
   git(r.repo, ["worktree", "add", developTree, "develop"]);
-  r.db.prepare("INSERT INTO project_protected_branches (project_id, branch, created_at) VALUES (?, 'develop', 0)").run(projectId);
+  protectFixtureBranch(r.db, projectId, r.repo, "develop");
   const issue = await workOn("feature/lane", "develop", "develop");
   expect(await approvalLine("feature/lane")).toBe("Approval: required (into develop)");
   const main = git(r.repo, ["rev-parse", "main"]);

@@ -75,6 +75,7 @@ it("rolls back keys, checkout history, both feeds, and notifications after a lat
   const { source, target, merge } = pair();
   const checkout = addOrUpdateCheckout(db, source.id, { root: path.join(root, "source"), work_repo_id: "repair-source", default_branch: "main" });
   issue(source.id, "Source"); issue(target.id, "Destination");
+  db.prepare("INSERT INTO project_protected_branches (project_id, branch, anchor_sha, created_at) VALUES (?, 'main', ?, 1)").run(source.id, "a".repeat(40));
   const user = createUser(db, { slug: "rollback", kind: "agent", display_name: "Rollback" });
 
   db.prepare("UPDATE ledger_projects SET project_key='' WHERE id=?").run(source.id);

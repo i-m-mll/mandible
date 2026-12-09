@@ -16,8 +16,7 @@ import type { Db } from "../src/db.js";
 import { LedgerStore } from "../src/ledger/store.js";
 import type { RequestLifecycleActor, MandibleRequest } from "../src/types.js";
 import {
-  REQUEST_MERGE_REVIEW, commitOnBranch, createRequestCheckRepo, createLedgerProject, createMigratedDb, git, registerWorkRepo,
-} from "./helpers/request-queue-fixtures.js";
+  REQUEST_MERGE_REVIEW, commitOnBranch, createRequestCheckRepo, createLedgerProject, createMigratedDb, git, registerWorkRepo, protectFixtureBranch } from "./helpers/request-queue-fixtures.js";
 import { createLedgerIssue, SYSTEM_ACTOR } from "./helpers/ledger-fixtures.js";
 import { createOutcomeReporter } from "../src/notices/report.js";
 import { renderNotice } from "../src/notices/render.js";
@@ -142,7 +141,7 @@ describe("ungated merge", () => {
     deliverable("feature/late");
     const request = await submit("feature/late");
     const base = git(repo, ["rev-parse", "main"]);
-    db.prepare("INSERT INTO project_protected_branches (project_id, branch, created_at) VALUES (?, 'main', 0)").run(projectId);
+    protectFixtureBranch(db, projectId, repo, "main");
     await expect(execute(request, commitCandidate(request))).rejects.toThrow("became protected");
     expect(git(repo, ["rev-parse", "main"])).toBe(base);
     expect(await queue.getRequest(request.id)).toMatchObject({ status: "pending", approval_required: true });

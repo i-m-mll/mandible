@@ -24,6 +24,7 @@ import {
   type RepoPushState,
 } from './projects-model';
 import { baseOf, moveTo, useProjectsNavigation, type CompareBase, type ProjectsActions, type RepoPatch } from './projects-state';
+import { useRepoProtection } from './useRepoProtection';
 
 type ProjectsViewProps = {
   repos: Repo[];
@@ -113,6 +114,7 @@ export function ProjectsView({
   onRescanRef.current = onRescan;
 
   const { links, error: linksError } = useProjectsLinks({ instance, active: viewActive, scanGeneration });
+  const protection = useRepoProtection(repos, branchesByRepo);
   const [queryText, setQueryText] = useState('');
   const query = useDebounced(queryText, QUERY_DEBOUNCE_MS);
 
@@ -338,6 +340,7 @@ export function ProjectsView({
           repo={selectedRepo}
           branches={selectedBranches ?? []}
           links={repoLinks}
+          protection={protection}
           push={push}
           actions={actions}
           instance={instance}
@@ -408,6 +411,7 @@ export function ProjectsView({
           instance={instance}
           repos={repos}
           branchesByRepo={branchesByRepo}
+          protection={protection}
           rows={filteredRows}
           query={repoQuery}
           queryText={queryText}

@@ -2,6 +2,7 @@ import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline, REQUEST_NARRATIVE_R
 import { ISSUE_TAG_MIGRATIONS } from "./db-migrations-issue-tags.js";
 import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
 import { OVERVIEW_ITEM_MIGRATIONS } from "./db-migrations-overview-items.js";
+import { PROTECTION_ANCHOR_MIGRATIONS } from "./db-migrations-protection-anchors.js";
 import type { Db } from "./db.js";
 import { takeLedgerBackup } from "./ledger-backups.js";
 import { applyMaintenanceIssueRepair, planMaintenanceIssueRepair } from "./ledger/maintenance-issue-repair.js";
@@ -187,6 +188,7 @@ export const MIGRATIONS: readonly Migration[] = [
       REQUEST_NARRATIVE_REVISIONS_TABLE,
     ],
   },
+  ...PROTECTION_ANCHOR_MIGRATIONS,
 ];
 
 /**

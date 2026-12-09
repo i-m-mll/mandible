@@ -265,73 +265,100 @@ export function resolveProjectForCheckout(
     });
 
     project = db.prepare("SELECT * FROM ledger_projects WHERE id = ?").get(projectId) as LedgerProject;
-    let checkout = db
-      .prepare("SELECT * FROM ledger_project_checkouts WHERE root = ?")
-      .get(root) as LedgerProjectCheckout | undefined;
-    const workRepoId = canonicalizeCheckoutWorkRepoId(
+    const written = upsertCheckout(db, project, {
       root,
-      (project as LedgerProject & { project_key?: string }).project_key,
-      input.workRepoId ?? checkout?.work_repo_id,
-    );
-
-    const checkoutId = checkout?.id ?? createLedgerId("chk", { now });
-    mutateLedgerRecord(db, {
-      entity_type: "checkout", entity_id: checkoutId, project_id: project.id,
-      snapshot: () => {
-        const row = db.prepare("SELECT * FROM ledger_project_checkouts WHERE id = ?").get(checkoutId);
-        if (!row) return null;
-        const { created_at, updated_at, ...canonical } = row;
-        return canonical;
-      },
-    }, () => {
-      if (!checkout) {
-        const id = checkoutId;
-        db.prepare(
-          `INSERT INTO ledger_project_checkouts (
-            id, project_id, work_repo_id, root, name, default_branch,
-            remote_url, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(
-          id,
-          projectId,
-          workRepoId,
-          root,
-          displayName,
-          input.defaultBranch ?? "",
-          remoteUrl ?? "",
-          now,
-          now,
-        );
-        checkout = db
-          .prepare("SELECT * FROM ledger_project_checkouts WHERE id = ?")
-          .get(id) as LedgerProjectCheckout;
-        db.afterCommit(() => notifyProtectionInputsChanged("checkout:add"));
-      } else {
-        db.prepare(
-          `UPDATE ledger_project_checkouts
-           SET project_id = ?, work_repo_id = ?, name = ?, default_branch = ?,
-               remote_url = ?, updated_at = ?
-           WHERE id = ?`,
-        ).run(
-          projectId,
-          workRepoId,
-          displayName,
-          input.defaultBranch ?? checkout.default_branch,
-          remoteUrl ?? checkout.remote_url,
-          now,
-          checkout.id,
-        );
-        checkout = db
-          .prepare("SELECT * FROM ledger_project_checkouts WHERE id = ?")
-          .get(checkout.id) as LedgerProjectCheckout;
-      }
-    });
-    checkout = db.prepare("SELECT * FROM ledger_project_checkouts WHERE id = ?").get(checkoutId) as LedgerProjectCheckout;
+      work_repo_id: input.workRepoId,
+      name: displayName,
+      default_branch: input.defaultBranch,
+      remote_url: remoteUrl,
+    }, now);
+    const checkout = db.prepare("SELECT * FROM ledger_project_checkouts WHERE id = ?").get(written.id) as LedgerProjectCheckout;
 
     return { project, checkout };
   });
 
   return transaction();
+}
+
+export interface CheckoutWriteInput {
+  /** Absolute and resolved. */
+  root: string;
+  work_repo_id?: string | null;
+  name?: string;
+  default_branch?: string;
+  remote_url?: string | null;
+}
+
+export type CheckoutRow = {
+  id: string;
+  project_id: string;
+  work_repo_id: string | null;
+  root: string;
+  name: string;
+  default_branch: string;
+  remote_url: string;
+};
+
+/** Register a checkout under `project`, or update the one at its root. */
+export function upsertCheckout(
+  db: Db,
+  project: { id: string; project_key?: string | null; display_name: string },
+  input: CheckoutWriteInput,
+  now = Date.now(),
+): CheckoutRow {
+  const { root } = input;
+  const existing = db
+    .prepare("SELECT * FROM ledger_project_checkouts WHERE root = ?")
+    .get(root) as LedgerProjectCheckout | undefined;
+  const workRepoId = canonicalizeCheckoutWorkRepoId(root, project.project_key ?? undefined, input.work_repo_id ?? existing?.work_repo_id);
+  const checkoutId = existing?.id ?? createLedgerId("chk", { now });
+  const select = () => db.prepare(
+    "SELECT id, project_id, work_repo_id, root, name, default_branch, remote_url FROM ledger_project_checkouts WHERE id = ?",
+  ).get(checkoutId) as CheckoutRow | undefined;
+  return mutateLedgerRecord(db, {
+    entity_type: "checkout",
+    entity_id: checkoutId,
+    project_id: project.id,
+    snapshot: () => select() ?? null,
+  }, () => {
+    if (existing) {
+      db.prepare(
+        `UPDATE ledger_project_checkouts
+         SET project_id = ?, work_repo_id = ?, name = ?, default_branch = ?, remote_url = ?, updated_at = ?
+         WHERE id = ?`,
+      ).run(
+        project.id,
+        workRepoId,
+        input.name?.trim() || existing.name,
+        input.default_branch ?? existing.default_branch,
+        input.remote_url ?? existing.remote_url,
+        now,
+        existing.id,
+      );
+      // The guard projection reads a checkout's root and default branch, never its project (issue 60e5e03).
+      if ((input.default_branch ?? existing.default_branch) !== existing.default_branch) {
+        db.afterCommit(() => notifyProtectionInputsChanged("checkout:default_branch"));
+      }
+    } else {
+      db.prepare(
+        `INSERT INTO ledger_project_checkouts (
+           id, project_id, work_repo_id, root, name, default_branch, remote_url, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        checkoutId,
+        project.id,
+        workRepoId,
+        root,
+        input.name?.trim() || project.display_name,
+        input.default_branch ?? "",
+        input.remote_url ?? "",
+        now,
+        now,
+      );
+      db.afterCommit(() => notifyProtectionInputsChanged("checkout:add"));
+    }
+    return select()!;
+  });
 }
 
 function normalizeHostPath(host: string, rawPath: string): string {

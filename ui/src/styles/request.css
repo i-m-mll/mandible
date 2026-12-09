@@ -209,6 +209,13 @@
   font-size: 0.95em;
 }
 
+.request-detail__base-warning {
+  display: inline-flex;
+  margin-inline-start: 3px;
+  vertical-align: -1px;
+  color: var(--status-warning-fg);
+}
+
 .request-detail__attribution {
   display: inline-flex;
   align-items: center;
