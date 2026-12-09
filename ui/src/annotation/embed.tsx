@@ -131,10 +131,13 @@ function createHost(current: Mounted): ShadowRoot {
   return root;
 }
 
-const control: EmbedControl = { mount: () => queue(mount), unmount: () => queue(unmount) };
-(window as unknown as Record<string, EmbedControl>)[INTERFACE_NOTES_EMBED.control] = control;
+const mountOnLoad = () => queue(mount);
+const loaded = document.body
+  ? mountOnLoad()
+  : new Promise<EmbedMountOutcome>((resolve, reject) =>
+    document.addEventListener('DOMContentLoaded', () => mountOnLoad().then(resolve, reject), { once: true }));
+// The queue has logged a mount that threw; a host that awaits `loaded` still sees the rejection.
+loaded.catch(() => undefined);
 
-// The queue has logged a mount that threw.
-const mountOnLoad = () => void control.mount().catch(() => undefined);
-if (document.body) mountOnLoad();
-else document.addEventListener('DOMContentLoaded', mountOnLoad, { once: true });
+const control: EmbedControl = { mount: () => queue(mount), unmount: () => queue(unmount), loaded };
+(window as unknown as Record<string, EmbedControl>)[INTERFACE_NOTES_EMBED.control] = control;

@@ -217,6 +217,11 @@ export interface EmbedControl {
   mount(): Promise<EmbedMountOutcome>;
   /** Removes everything the embed added to the page; resolves once its pending note writes have settled. */
   unmount(): Promise<void>;
+  /**
+   * The outcome of the mount the script makes when it loads. A host that loads the script awaits
+   * this rather than calling `mount()`, which would ask the bridge again after a refusal.
+   */
+  readonly loaded: Promise<EmbedMountOutcome>;
 }
 
 /** The app a loopback origin serves: the registered project whose checkout the listening process runs in, or whose source a packaged app's bundle declares. */

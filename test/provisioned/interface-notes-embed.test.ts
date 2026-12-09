@@ -184,6 +184,9 @@ it('removes everything it added when the host unmounts it, and works again once 
     .map((selector) => document.querySelectorAll(selector).length));
   const listeners = () => tab.evaluate(() => (window as unknown as { testListeners: number }).testListeners);
   const mountedListeners = await listeners();
+  // The mount the script made when it loaded.
+  expect(await tab.evaluate(() => (window as unknown as Record<string, { loaded: Promise<unknown> }>).mandibleInterfaceNotes.loaded))
+    .toEqual({ kind: 'mounted' });
   const control = (call: 'mount' | 'unmount') => tab.evaluate((name) =>
     (window as unknown as Record<string, Record<string, () => Promise<void>>>).mandibleInterfaceNotes[name](), call);
   await control('unmount');
