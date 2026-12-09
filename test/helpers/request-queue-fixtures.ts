@@ -37,6 +37,7 @@ import { assessServiceObservation, serviceInstallationContext, type inspectServi
 
 import { RequestHookManager } from "../../src/request-hooks.js";
 import { RequestQueue } from "../../src/request-queue.js";
+import { repositoryIdentity } from "../../src/protection-anchors.js";
 import type { SseEvent } from "../../src/contracts.js";
 import type { Db } from "../../src/db.js";
 import {
@@ -408,7 +409,8 @@ export function registerFixtureCheckout(db: Db, repoRoot: string, defaultBranch 
 export function protectFixtureBranch(db: Db, projectId: string, repoRoot: string, branch: string): void {
   const root = spawnSync("git", ["-C", repoRoot, "rev-list", "--first-parent", "--max-parents=0", `refs/heads/${branch}`], { encoding: "utf8" });
   const anchor = root.status === 0 ? root.stdout.trim() : null;
-  db.prepare("INSERT OR IGNORE INTO project_protected_branches (project_id, branch, anchor_sha, created_at) VALUES (?, ?, ?, 0)").run(projectId, branch, anchor || null);
+  db.prepare("INSERT OR IGNORE INTO project_protected_branches (project_id, branch, anchor_sha, repository, created_at) VALUES (?, ?, ?, ?, 0)")
+    .run(projectId, branch, anchor || null, repositoryIdentity(repoRoot));
 }
 
 // --- users, credentials, evidence -----------------------------------------

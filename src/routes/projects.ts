@@ -21,13 +21,14 @@ import type { ResponseLike, RouteRegistrar } from "../server.js";
 import { bodyRecord, sendJson } from "./http.js";
 import { ClientAuthzError, requireOperator } from "../client-auth/authz.js";
 import { isProtectableBranchName, protectedBranchNames, replaceProtectedBranches } from "../protected-branches.js";
-import { branchCoverage, describeAnchorRefusal, readBranchAnchors, readBranchValues, type BranchAnchor } from "../protection-anchors.js";
+import { branchCoverage, describeAnchorRefusal, readBranchAnchors, readBranchValues, repositoryIdentity, type BranchAnchor } from "../protection-anchors.js";
 import * as z from "zod";
 import { backfillHistoricalProjectRoot, HistoricalRootRequestSchema } from '../ledger/historical-roots.js';
 
 const ProtectedBranchesSchema = z.object({
   branches: z.array(z.string().refine(isProtectableBranchName)),
-  repository: z.string().refine((value) => path.isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value)).optional(),
+  // Issue 60e5e03 — the path is shown on the signing sheet: no control, format, line or paragraph separator characters.
+  repository: z.string().refine((value) => path.isAbsolute(value) && !/[\p{C}\p{Zl}\p{Zp}]/u.test(value)).optional(),
 }).strict();
 
 /** Issue 60e5e03 — the listed branches that no registered checkout of the project holds a commit at. */
@@ -286,10 +287,13 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
       }
       if (!operatorSigning) throw new SignedActionRefused({ code: "signing_failed", detail: "This instance has no approval signer." });
       let anchors: Record<string, BranchAnchor> = {};
+      let identity: string | null = null;
       if (added.length) {
         const read = readBranchAnchors(repository!, added);
-        if (!read.ok) {
-          sendJson(res, 422, { ...read.error, error: describeAnchorRefusal(read.error) });
+        identity = read.ok ? repositoryIdentity(repository!) : null;
+        const refusal = read.ok ? { code: "not_a_repository" as const, repository: repository! } : read.error;
+        if (!read.ok || identity === null) {
+          sendJson(res, 422, { ...refusal, error: describeAnchorRefusal(refusal) });
           return;
         }
         anchors = read.value;
@@ -301,7 +305,7 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
         : `stop protecting ${removed.join(", ")}${where}`;
       const { value } = signedOrThrow(await operatorSigning.authorizeTrustChange("protected_branches",
         { project_id: project.id, project_key: project.project_key, from, to, repository: added.length ? repository : null, added: anchors }, reason, req.signal,
-        () => replaceProtectedBranches(db, project.id, to, anchors)));
+        () => replaceProtectedBranches(db, project.id, to, anchors, identity)));
       sendJson(res, 200, { branches: value, changed: true });
     } catch (error) {
       handleError(res, error);

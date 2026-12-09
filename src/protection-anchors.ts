@@ -13,10 +13,8 @@
  * objects, grafts, a shallow file) and the fetching of missing objects.
  */
 import { spawnSync } from "node:child_process";
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
-
-import { resolveGitCommonDir } from "./protected-branch-guard.js";
 
 /** Git environment under which parents are the ones the commits record. */
 export const HISTORY_GIT_ENV = {
@@ -44,6 +42,21 @@ export const runGit: GitRunner = (repository, args, input) => {
   if (result.error || result.status === null) return { kind: "failed", detail: result.error?.message ?? `git exited on ${result.signal}` };
   return { kind: "exit", code: result.status, stdout: result.stdout.trim() };
 };
+
+/**
+ * The repository at `repository` as a protection rule records it: its Git
+ * common directory as Git reports it, through the native realpath, so a
+ * worktree or a subdirectory names its repository. Null when Git cannot say.
+ */
+export function repositoryIdentity(repository: string, run: GitRunner = runGit): string | null {
+  const common = run(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (common.kind === "failed" || common.code !== 0 || !common.stdout) return null;
+  try {
+    return realpathSync.native(common.stdout);
+  } catch {
+    return null;
+  }
+}
 
 /** One branch as the owner protects it. */
 export interface BranchAnchor {
@@ -117,8 +130,8 @@ export interface ProtectionRule {
  * - not_confirmed, when it is not protected and: the repository cannot be
  *   read (`unreadable`); the walk met a commit the repository lacks, or no
  *   anchor is present and the repository is shallow (`incomplete_history`);
- *   or the repository is a registered checkout of a project that lists the
- *   branch (`listed`). A merge treats it as protected.
+ *   or a rule row for the branch's name carries this repository, the one its
+ *   signed change was read from (`listed`). A merge treats it as protected.
  * - unprotected: otherwise.
  */
 export type BranchCoverage =
@@ -149,34 +162,32 @@ function ancestry(run: GitRunner, repository: string, anchor: string, sha: strin
   return answer;
 }
 
-/** Whether `repository` is a registered checkout (or a worktree of one) of a project that lists `branch`. */
-function listedHere(db: Reader, repository: string, branch: string): boolean {
-  const roots = (db.prepare(`SELECT DISTINCT c.root FROM ledger_project_checkouts c
-    JOIN project_protected_branches p ON p.project_id = c.project_id WHERE p.branch = ?`).all(branch) as Array<{ root: string }>)
-    .map((row) => row.root);
-  if (roots.includes(repository)) return true;
-  if (roots.length === 0) return false;
-  const common = resolveGitCommonDir(repository);
-  return common !== null && roots.some((root) => resolveGitCommonDir(root) === common);
-}
-
 export function branchCoverage(db: Reader, repository: string, branch: string, run: GitRunner = runGit): BranchCoverage {
   const rules = (db.prepare(`SELECT project_id, anchor_sha AS anchor, protected_tip_sha AS tip, created_at
     FROM project_protected_branches WHERE branch = ? AND anchor_sha IS NOT NULL ORDER BY project_id, anchor_sha`)
     .all(branch) as ProtectionRule[]);
-  const otherwise = (): BranchCoverage => listedHere(db, repository, branch) ? { kind: "not_confirmed", reason: "listed" } : { kind: "unprotected" };
-  if (rules.length === 0) return otherwise();
   const unreadable: BranchCoverage = { kind: "not_confirmed", reason: "unreadable" };
+  let identity: string | null | undefined;
+  const here = () => identity === undefined ? (identity = repositoryIdentity(repository, run)) : identity;
+  // A branch is listed in the repositories its rule rows carry; a repository Git cannot name is not confirmed.
+  const listedIn = (id: string) => db.prepare("SELECT 1 FROM project_protected_branches WHERE branch = ? AND repository = ? LIMIT 1").all(branch, id).length > 0;
+  const otherwise = (): BranchCoverage => {
+    if (db.prepare("SELECT 1 FROM project_protected_branches WHERE branch = ? AND repository IS NOT NULL LIMIT 1").all(branch).length === 0) return { kind: "unprotected" };
+    const id = here();
+    if (id === null) return unreadable;
+    return listedIn(id) ? { kind: "not_confirmed", reason: "listed" } : { kind: "unprotected" };
+  };
+  if (rules.length === 0) return otherwise();
   const anchors = [...new Set(rules.map((rule) => rule.anchor))];
   const objects = run(repository, ["cat-file", "--batch-check=%(objecttype)"], anchors.join("\n") + "\n");
   if (objects.kind === "failed" || objects.code !== 0) return unreadable;
   const types = objects.stdout.split("\n");
   const present = anchors.filter((_, index) => types[index] === "commit");
   if (present.length === 0) {
-    if (listedHere(db, repository, branch)) return { kind: "not_confirmed", reason: "listed" };
-    const common = run(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-    if (common.kind === "failed" || common.code !== 0) return unreadable;
-    return isShallow(common.stdout) ? { kind: "not_confirmed", reason: "incomplete_history" } : { kind: "unprotected" };
+    const id = here();
+    if (id === null) return unreadable;
+    if (listedIn(id)) return { kind: "not_confirmed", reason: "listed" };
+    return isShallow(id) ? { kind: "not_confirmed", reason: "incomplete_history" } : { kind: "unprotected" };
   }
   const values = readBranchValues(repository, [branch], run);
   if (!values) return unreadable;

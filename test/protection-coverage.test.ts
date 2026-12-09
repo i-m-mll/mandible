@@ -4,16 +4,16 @@
  * Issue 60e5e03 (review bb36529d) — whether a branch of a repository is
  * protected is read from the parents its commits record, whatever the
  * repository's shallow file, grafts or replace objects say. When that cannot
- * be confirmed, or the repository is a registered checkout of a project that
- * lists the branch, a merge into it waits for approval.
+ * be confirmed, or a rule row for the branch carries the repository, a merge
+ * into it waits for approval.
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../src/db.js";
-import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
-import { branchCoverage, readBranchAnchors, runGit, type GitRunner } from "../src/protection-anchors.js";
+import { addOrUpdateCheckout, addProject, repairRegistry } from "../src/ledger/project-registry.js";
+import { branchCoverage, readBranchAnchors, repositoryIdentity, runGit, type GitRunner } from "../src/protection-anchors.js";
 import { RequestQueue } from "../src/request-queue.js";
 import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { createMigratedDb, git } from "./helpers/request-queue-fixtures.js";
@@ -36,6 +36,19 @@ function clone(name: string, ...options: string[]): string {
   const dir = path.join(root, name);
   git(root, ["clone", "-q", ...options, `file://${source}`, dir]);
   return dir;
+}
+
+/** A clone of the source with a commit of its own on main, so that no two scenarios ask Git the same question. */
+function own(name: string, ...options: string[]): string {
+  const dir = clone(name, ...options);
+  git(dir, ["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", `${name} own`]);
+  return dir;
+}
+
+/** A row listing main for project `key` in `repo`, with no anchor. */
+function listUnanchored(key: string, repo: string): void {
+  db.prepare("INSERT INTO project_protected_branches (project_id, branch, repository, created_at) SELECT id, 'main', ?, 0 FROM ledger_projects WHERE project_key = ?")
+    .run(repositoryIdentity(repo), key);
 }
 
 const coverage = (repo: string, run?: GitRunner) => branchCoverage(db, repo, "main", run).kind;
@@ -64,29 +77,46 @@ afterEach(async () => {
 
 describe("branch coverage", () => {
   it("stays protected after a depth-1 fetch, a shallow file, a grafts line and a replace graft on the tip", () => {
-    const fetched = clone("fetched");
+    const fetched = own("fetched");
     git(fetched, ["fetch", "-q", "--depth=1", "origin"]);
-    const shallow = clone("shallow");
-    fs.writeFileSync(path.join(shallow, ".git/shallow"), `${tip}\n`);
-    const grafted = clone("grafted");
-    fs.writeFileSync(path.join(grafted, ".git/info/grafts"), `${tip}\n`);
-    const replaced = clone("replaced");
-    git(replaced, ["replace", "--graft", tip]);
+    const shallow = own("shallow");
+    fs.writeFileSync(path.join(shallow, ".git/shallow"), `${git(shallow, ["rev-parse", "main"])}\n`);
+    const grafted = own("grafted");
+    fs.writeFileSync(path.join(grafted, ".git/info/grafts"), `${git(grafted, ["rev-parse", "main"])}\n`);
+    const replaced = own("replaced");
+    git(replaced, ["replace", "--graft", git(replaced, ["rev-parse", "main"])]);
+    const tips = [fetched, shallow, grafted, replaced].map((repo) => git(repo, ["rev-parse", "main"]));
+    expect(new Set(tips).size).toBe(4);
     for (const repo of [fetched, shallow, grafted, replaced]) expect([repo, coverage(repo)]).toEqual([repo, "protected"]);
   });
 
-  it("is not confirmed, and gates merges, where it cannot be read, the history is cut short, Git fails, or a listing checkout disagrees", () => {
+  it("answers the same whatever GIT_DIR, GIT_OBJECT_DIRECTORY and GIT_GRAFT_FILE the daemon's environment holds", () => {
+    const protectedCopy = own("protected-copy");
+    const unrelated = repository("unrelated");
+    const graft = path.join(root, "graft");
+    fs.writeFileSync(graft, `${git(protectedCopy, ["rev-parse", "main"])}\n`);
+    const saved = { GIT_DIR: process.env.GIT_DIR, GIT_OBJECT_DIRECTORY: process.env.GIT_OBJECT_DIRECTORY, GIT_GRAFT_FILE: process.env.GIT_GRAFT_FILE };
+    Object.assign(process.env, { GIT_DIR: path.join(unrelated, ".git"), GIT_OBJECT_DIRECTORY: path.join(unrelated, ".git/objects"), GIT_GRAFT_FILE: graft });
+    try {
+      expect([coverage(protectedCopy), coverage(unrelated)]).toEqual(["protected", "unprotected"]);
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  it("is not confirmed, and gates merges, where it cannot be read, the history is cut short, Git fails, or the branch is listed there", () => {
     const listed = clone("listed");
     addProject(db, { project_key: "listing" });
-    addOrUpdateCheckout(db, "listing", { root: listed });
-    db.prepare("INSERT INTO project_protected_branches (project_id, branch, created_at) SELECT id, 'main', 0 FROM ledger_projects WHERE project_key = 'listing'").run();
+    listUnanchored("listing", listed);
     const orphan = git(listed, ["commit-tree", git(listed, ["rev-parse", "main^{tree}"]), "-m", "orphan"]);
     fs.writeFileSync(path.join(listed, ".git/refs/heads/main"), `${orphan}\n`);
 
     const unanchored = repository("unanchored");
     addProject(db, { project_key: "unanchored" });
-    addOrUpdateCheckout(db, "unanchored", { root: unanchored });
-    db.prepare("INSERT INTO project_protected_branches (project_id, branch, created_at) SELECT id, 'main', 0 FROM ledger_projects WHERE project_key = 'unanchored'").run();
+    listUnanchored("unanchored", unanchored);
 
     const notRepository = path.join(root, "plain");
     fs.mkdirSync(notRepository);
@@ -101,6 +131,52 @@ describe("branch coverage", () => {
 
     const unrelated = repository("unrelated");
     expect([coverage(unrelated), gated(unrelated)]).toEqual(["unprotected", false]);
+
+    // A branch only listed: a path Git cannot name is not confirmed, a repository the rows do not carry is unprotected.
+    db.prepare("INSERT INTO project_protected_branches (project_id, branch, repository, created_at) SELECT id, 'release', ?, 0 FROM ledger_projects WHERE project_key = 'listing'")
+      .run(repositoryIdentity(listed));
+    expect([listed, notRepository, unrelated].map((repo) => branchCoverage(db, repo, "release").kind)).toEqual(["not_confirmed", "not_confirmed", "unprotected"]);
+  });
+
+  // Issue 60e5e03 (review d7ea0d10 F1) — the listing is the signed row's repository; no registry write ends it.
+  it("keeps a branch listed in R gated in R, its worktrees and subdirectories after R's checkout is moved, deleted or merged away", async () => {
+    const gatedEverywhere = (repo: string) => {
+      const sub = path.join(repo, "sub");
+      fs.mkdirSync(sub, { recursive: true });
+      const worktree = path.join(root, `${path.basename(repo)}-worktree`);
+      if (!fs.existsSync(worktree)) git(repo, ["worktree", "add", "-q", "--detach", worktree]);
+      // On a case-insensitive volume a path typed in another case names the same repository.
+      const respelled = path.join(path.dirname(repo), path.basename(repo).toUpperCase());
+      const places = fs.existsSync(respelled) ? [repo, worktree, sub, respelled] : [repo, worktree, sub];
+      for (const place of places) expect([place, coverage(place), gated(place)]).toEqual([place, "not_confirmed", true]);
+    };
+    const scenarios: Record<string, (repo: string) => Promise<void>> = {
+      moved: async (repo) => {
+        addProject(db, { project_key: "other" });
+        addOrUpdateCheckout(db, "other", { root: repo });
+      },
+      deleted: async () => {
+        db.prepare("DELETE FROM ledger_project_checkouts WHERE project_id = (SELECT id FROM ledger_projects WHERE project_key = 'lister')").run();
+      },
+      merged: async () => {
+        const into = addProject(db, { project_key: "merged-into" });
+        const from = db.prepare("SELECT id FROM ledger_projects WHERE project_key = 'lister'").get() as { id: string };
+        const result = await repairRegistry(db, { merge: { source: from.id, target: into.id }, apply: true });
+        expect(result.ok, JSON.stringify(result)).toBe(true);
+      },
+    };
+    for (const [name, change] of Object.entries(scenarios)) {
+      const repo = repository(`r-${name}`);
+      addProject(db, { project_key: "lister" });
+      addOrUpdateCheckout(db, "lister", { root: repo });
+      listUnanchored("lister", repo);
+      gatedEverywhere(repo);
+      await change(repo);
+      gatedEverywhere(repo);
+      db.prepare("DELETE FROM project_protected_branches WHERE branch = 'main' AND anchor_sha IS NULL").run();
+      db.prepare("DELETE FROM ledger_project_checkouts WHERE root = ?").run(repo);
+      db.prepare("UPDATE ledger_projects SET project_key = ? WHERE project_key = 'lister'").run(`retired-${name}`);
+    }
   });
 
   it("believes a no only when the commits say so without the commit-graph", () => {

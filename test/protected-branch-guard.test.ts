@@ -20,6 +20,9 @@ import {
 } from "../src/protected-branch-guard.js";
 import { addCredential, createUser, revokeCredential, setupOperator } from "../src/users/store.js";
 import { replaceProtectedBranches } from "../src/protected-branches.js";
+import { branchCoverage, readBranchAnchors } from "../src/protection-anchors.js";
+import { RequestQueue } from "../src/request-queue.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 
 
 // Issue 5886596 — the Git reference-transaction guard and the projection the
@@ -110,6 +113,30 @@ function guardHooksDir(): string {
   return dir;
 }
 
+/** Rewrites `repo`'s commit-graph so that it records no parents for `sha`; the commits themselves are unchanged. */
+function graphWithoutParents(repo: string, sha: string): void {
+  gitOk(repo, ["commit-graph", "write", "--reachable"]);
+  const file = path.join(repo, ".git/objects/info/commit-graph");
+  fs.chmodSync(file, 0o644);
+  const graph = fs.readFileSync(file);
+  const hashLength = graph[5] === 2 ? 32 : 20;
+  const chunk = (id: string) => {
+    for (let index = 0; index < graph[6]!; index += 1) {
+      const at = 8 + index * 12;
+      if (graph.toString("latin1", at, at + 4) === id) return Number(graph.readBigUInt64BE(at + 4));
+    }
+    throw new Error(`commit-graph has no ${id} chunk`);
+  };
+  const count = graph.readUInt32BE(chunk("OIDF") + 255 * 4);
+  const oids = chunk("OIDL");
+  const position = Array.from({ length: count }, (_, index) => graph.toString("hex", oids + index * hashLength, oids + (index + 1) * hashLength)).indexOf(sha);
+  if (position < 0) throw new Error(`commit-graph does not hold ${sha}`);
+  const entry = chunk("CDAT") + position * (hashLength + 16) + hashLength;
+  graph.writeUInt32BE(0x70000000, entry);
+  graph.writeUInt32BE(0x70000000, entry + 4);
+  fs.writeFileSync(file, graph);
+}
+
 function commonDirOf(repo: string): string {
   return fs.realpathSync.native(path.join(repo, ".git"));
 }
@@ -157,7 +184,7 @@ beforeEach(() => {
   addOrUpdateCheckout(db, "guarded", { root: work, default_branch: "release" });
   addOrUpdateCheckout(db, "guarded", { root: worktree, default_branch: "" });
   addOrUpdateCheckout(db, "guarded", { root: path.join(tempDir, "missing-checkout"), default_branch: "main" });
-  replaceProtectedBranches(db, projectId, ["main", "trunk"], rules("main", "trunk"));
+  replaceProtectedBranches(db, projectId, ["main", "trunk"], rules("main", "trunk"), commonDirOf(work));
 });
 
 afterEach(() => {
@@ -184,7 +211,7 @@ describe("protected-branch guard projection", () => {
     const projector = startProtectedBranchGuardProjection({ db, logger: () => undefined, dir: guardDir });
     try {
       revokeCredential(db, secondCredentialId);
-      replaceProtectedBranches(db, projectId, ["main", "trunk", "release"], rules("release"));
+      replaceProtectedBranches(db, projectId, ["main", "trunk", "release"], rules("release"), commonDirOf(work));
       await new Promise((resolve) => setImmediate(resolve));
       expect(fs.readFileSync(path.join(guardDir, ALLOWED_SIGNERS_FILE), "utf8")).not.toContain(secondCredentialId);
       expect(fs.readFileSync(path.join(guardDir, PROTECTED_REFS_FILE), "utf8")).toContain(`${anchor}\trefs/heads/release`);
@@ -405,6 +432,118 @@ describe("protected-branch guard against history files and look-alike names", ()
     expect(hooked(other, ["commit", "-q", "--allow-empty", "-m", "unsigned"]).status).toBe(0);
     expect(check(other, "main")).toBe(1);
   });
+
+  /** A clone whose objects are all loose, so that one can be removed. */
+  const loose = (name: string) => {
+    const dir = clone(name);
+    const packs = path.join(dir, ".git/objects/pack");
+    for (const pack of fs.readdirSync(packs).filter((file) => file.endsWith(".pack"))) {
+      const data = fs.readFileSync(path.join(packs, pack));
+      for (const file of fs.readdirSync(packs).filter((file) => file.startsWith(pack.slice(0, -".pack".length)))) fs.rmSync(path.join(packs, file));
+      execFileSync("git", ["unpack-objects", "-q"], { cwd: dir, input: data, env: gitEnv() });
+    }
+    return dir;
+  };
+  const removeObject = (dir: string, sha: string) => fs.rmSync(path.join(dir, ".git/objects", sha.slice(0, 2), sha.slice(2)));
+  const present = (dir: string, sha: string) => spawnSync("git", ["cat-file", "-e", sha], { cwd: dir, env: { ...gitEnv(), GIT_NO_LAZY_FETCH: "1" } }).status === 0;
+  const withQueue = async (use: (queue: RequestQueue) => void) => {
+    const queue = new RequestQueue({ db, hookManager: createNoopHookManager(),
+      executor: async () => ({ exit_code: 1, signal: null, stdout: "", stderr: "", output: "", started_at: 0, finished_at: 0 }) });
+    try {
+      use(queue);
+    } finally {
+      await queue.dispose();
+    }
+  };
+
+  // Issue 60e5e03 (review d7ea0d10) — a walk that meets a missing commit refuses in the hook and is not confirmed in the daemon.
+  it("refuses, cannot tell, and gates where a commit between the anchor and the tip is missing", async () => {
+    const cut = loose("cut");
+    const unsigned = unsignedChild(cut, "main");
+    removeObject(cut, gitOk(cut, ["rev-parse", "main~1"]));
+    expect(refused(cut, ["update-ref", "refs/heads/main", unsigned])).toBe(128);
+    expect(check(cut, "main")).toBe(2);
+    expect(branchCoverage(db, cut, "main")).toEqual({ kind: "not_confirmed", reason: "incomplete_history" });
+    await withQueue((queue) => expect(queue.mergeGated({ cwd: cut, base_branch: "main" }, false)).toBe(true));
+  });
+
+  // Git reads an unreadable object as missing, so the failure here is Git's own: a hook's `git` comes first from
+  // GIT_EXEC_PATH, and this one fails every object read.
+  it("refuses where Git cannot read the repository's objects", () => {
+    const copy = clone("unreadable");
+    const unsigned = unsignedChild(copy, "main");
+    const exec = path.join(tempDir, "failing-git");
+    fs.mkdirSync(exec);
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    fs.writeFileSync(path.join(exec, "git"), [
+      "#!/bin/sh",
+      `for a in "$@"; do [ "$a" = cat-file ] && { echo 'fatal: cannot read objects' >&2; exit 128; }; done`,
+      "unset GIT_EXEC_PATH",
+      `exec '${real}' "$@"`, ""].join("\n"), { mode: 0o755 });
+    expect(refused(copy, ["update-ref", "refs/heads/main", unsigned], "refs/heads/main", { GIT_EXEC_PATH: exec })).toBe(128);
+    expect(check(copy, "main", { GIT_EXEC_PATH: exec, PATH: `${exec}:${process.env.PATH}` })).toBe(2);
+  });
+
+  it("re-reads a no without the commit-graph, where the graph records no parents for the tip", () => {
+    const copy = clone("graph");
+    const tip = gitOk(copy, ["rev-parse", "main"]);
+    graphWithoutParents(copy, tip);
+    expect(git(copy, ["merge-base", "--is-ancestor", anchor, tip]).status).toBe(1);
+    expect(refused(copy, ["update-ref", "refs/heads/main", unsignedChild(copy, "main")])).toBe(128);
+    expect(branchCoverage(db, copy, "main").kind).toBe("protected");
+    expect(readBranchAnchors(copy, ["main"])).toEqual({ ok: true, value: { main: { anchor, tip } } });
+  });
+
+  it("never fetches a missing commit in a promisor repository", async () => {
+    const partial = loose("partial");
+    gitOk(partial, ["config", "core.repositoryformatversion", "1"]);
+    gitOk(partial, ["config", "extensions.partialClone", "origin"]);
+    gitOk(partial, ["config", "remote.origin.promisor", "true"]);
+    const unsigned = unsignedChild(partial, "main");
+    const middle = gitOk(partial, ["rev-parse", "main~1"]);
+    removeObject(partial, middle);
+    expect(refused(partial, ["update-ref", "refs/heads/main", unsigned])).toBe(128);
+    expect(check(partial, "main")).toBe(2);
+    expect(branchCoverage(db, partial, "main")).toEqual({ kind: "not_confirmed", reason: "incomplete_history" });
+    await withQueue((queue) => expect(queue.mergeGated({ cwd: partial, base_branch: "main" }, false)).toBe(true));
+    expect(present(partial, middle)).toBe(false);
+    // Git's walk never fetches; reading which anchors are present would, without GIT_NO_LAZY_FETCH.
+    removeObject(partial, anchor);
+    check(partial, "main");
+    branchCoverage(db, partial, "main");
+    expect(present(partial, anchor)).toBe(false);
+  });
+
+  it("reads the repository's own objects when the caller names another object directory", () => {
+    const copy = clone("object-directory");
+    const outside = path.join(tempDir, "outside-objects");
+    fs.mkdirSync(outside);
+    const unsigned = execFileSync("git", ["commit-tree", gitOk(copy, ["rev-parse", "main^{tree}"]), "-p", "main", "-m", "unsigned"], {
+      cwd: copy, encoding: "utf8", env: { ...gitEnv(), GIT_OBJECT_DIRECTORY: outside, GIT_ALTERNATE_OBJECT_DIRECTORIES: path.join(copy, ".git/objects") },
+    }).trim();
+    expect(present(copy, unsigned)).toBe(false);
+    expect(refused(copy, ["update-ref", "refs/heads/main", unsigned], "refs/heads/main", { GIT_OBJECT_DIRECTORY: outside })).toBe(128);
+  });
+
+  // The filesystem decides which file a ref name is; core.ignorecase only says what Git assumes.
+  it.skipIf(!fs.existsSync(os.tmpdir().toUpperCase()))(
+    "checks a ref stored in a protected ref's file as that ref, packed, whatever core.ignorecase says", () => {
+      gitOk(work, ["branch", "master", "main"]);
+      replaceProtectedBranches(db, projectId, ["main", "master", "trunk"], rules("master"), commonDirOf(work));
+      writeProtectedBranchGuardProjection(guardDir, buildProtectedBranchGuardProjection(db));
+      gitOk(work, ["pack-refs", "--all"]);
+      const unsigned = unsignedChild(work, "main");
+      const attempts = (prefix: string[]) => {
+        expect(refused(work, [...prefix, "update-ref", "refs/heads/MAIN", unsigned])).toBe(128);
+        expect(refused(work, [...prefix, "update-ref", "refs/heads/ma\u017Fter", unsigned], "refs/heads/master")).toBe(128);
+      };
+      gitOk(work, ["config", "core.ignorecase", "false"]);
+      attempts([]);
+      gitOk(work, ["config", "--unset", "core.ignorecase"]);
+      attempts([]);
+      gitOk(work, ["config", "core.ignorecase", "true"]);
+      attempts(["-c", "core.ignorecase=false"]);
+    });
 
   // The temporary directory's volume decides whether Git sets core.ignorecase.
   it.skipIf(!fs.existsSync(os.tmpdir().toUpperCase()))(

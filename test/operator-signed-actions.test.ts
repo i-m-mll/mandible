@@ -125,15 +125,21 @@ it("signs the anchor and tip of each newly protected branch from the one reposit
 });
 
 // Issue 60e5e03 — Protect Branch makes a branch protected in the repository named, whether or not the project lists it.
-it("makes a listed rule with no anchor effective with one signed change and drops its empty row", async () => {
+it("makes a listed rule with no anchor effective with one signed change, dropping its empty rows for this repository or none", async () => {
   expect((await enroll()).status).toBe(201);
-  db.prepare("INSERT INTO project_protected_branches (project_id, branch, anchor_sha, created_at) VALUES (?, 'main', NULL, 0)").run(projectId);
+  const unanchored = db.prepare("INSERT INTO project_protected_branches (project_id, branch, anchor_sha, repository, created_at) VALUES (?, 'main', NULL, ?, 0)");
+  for (const repository of [null, fs.realpathSync.native(path.join(repo, ".git")), "/elsewhere/.git"]) unanchored.run(projectId, repository);
   const read = () => asOperator("GET", `/api/projects/demo/protected-branches?repository=${encodeURIComponent(repo)}`);
   expect(await read()).toMatchObject({ body: { branches: ["main"], not_in_effect: ["main"] } });
   const touches = signer.touches.length;
   expect(await setBranches(["main"])).toMatchObject({ status: 200, body: { changed: true } });
   expect(signer.touches).toHaveLength(touches + 1);
-  expect(rules()).toEqual([{ branch: "main", anchor_sha: run(repo, "rev-list", "--max-parents=0", "main"), protected_tip_sha: run(repo, "rev-parse", "main") }]);
+  expect(rules()).toEqual([
+    { branch: "main", anchor_sha: null, protected_tip_sha: null },
+    { branch: "main", anchor_sha: run(repo, "rev-list", "--max-parents=0", "main"), protected_tip_sha: run(repo, "rev-parse", "main") },
+  ]);
+  expect(db.prepare("SELECT repository FROM project_protected_branches WHERE project_id = ? AND anchor_sha IS NULL").all(projectId))
+    .toEqual([{ repository: "/elsewhere/.git" }]);
   expect(await read()).toMatchObject({ body: { not_in_effect: [] } });
 });
 
@@ -178,6 +184,20 @@ it("refuses a change that both protects and unprotects, and a repository path wi
   expect(signer.touches).toHaveLength(touches);
 });
 
+// Issue 60e5e03 (review d7ea0d10 F9) — the sheet shows the path, so no character can reorder or break its line.
+it("refuses a repository path with a bidi override or a line separator, signing nothing", async () => {
+  expect((await enroll()).status).toBe(201);
+  expect((await setBranches(["main"])).status).toBe(200);
+  const before = rules();
+  const touches = signer.touches.length;
+  for (const mark of ["\u202E", "\u2028"]) {
+    expect(await asOperator("PUT", "/api/projects/demo/protected-branches", { branches: ["develop", "main"], repository: `${repo}${mark}` }))
+      .toMatchObject({ status: 400, body: { code: "invalid_request" } });
+  }
+  expect(rules()).toEqual(before);
+  expect(signer.touches).toHaveLength(touches);
+});
+
 // Issue 60e5e03 (review H2) — the owner signs the root the commits record, whatever the repository's grafts or shallow file say.
 it("signs the true root of a repository with grafts or a shallow file", async () => {
   expect((await enroll()).status).toBe(201);
@@ -190,6 +210,8 @@ it("signs the true root of a repository with grafts or a shallow file", async ()
     const signed = listTrustChanges(db).map((entry) => JSON.parse(entry.statement).content).find((content) => content.repository === copy);
     expect(signed.added.main.anchor).toBe(trueRoot);
     expect(rules()).toMatchObject([{ branch: "main", anchor_sha: trueRoot }]);
+    expect(db.prepare("SELECT repository FROM project_protected_branches WHERE project_id = ?").all(projectId))
+      .toEqual([{ repository: fs.realpathSync.native(path.join(copy, ".git")) }]);
   }
 });
 

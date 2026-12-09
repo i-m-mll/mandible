@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { RequestQueue } from "../src/request-queue.js";
+import { repositoryIdentity } from "../src/protection-anchors.js";
 import { composeMergeMessage } from "../src/request-change-message.js";
 import type { RequestLifecycleActor } from "../src/types.js";
 import {
@@ -48,7 +49,14 @@ function fixture() {
     },
     /** P lists main with no anchor: what the upgrade leaves where it could not read the checkout. */
     listMainUnanchored() {
-      db.prepare("INSERT INTO project_protected_branches (project_id, branch, anchor_sha, created_at) VALUES (?, 'main', NULL, 0)").run(project.id);
+      db.prepare("INSERT INTO project_protected_branches (project_id, branch, anchor_sha, repository, created_at) VALUES (?, 'main', NULL, ?, 0)")
+        .run(project.id, repositoryIdentity(repo));
+    },
+    /** What the signed protect action stores: main anchored at its first commit, with `tip`, read from this repository. */
+    protectMainAt(tip: string) {
+      db.prepare("DELETE FROM project_protected_branches WHERE project_id = ?").run(project.id);
+      db.prepare(`INSERT INTO project_protected_branches (project_id, branch, anchor_sha, protected_tip_sha, repository, created_at)
+        VALUES (?, 'main', ?, ?, ?, 0)`).run(project.id, git(repo, ["rev-list", "--max-parents=0", "main"]), tip, repositoryIdentity(repo));
     },
     submit(branch: string, repoRef: string, approvalRequired: boolean, mode: "daemon" | "remote" = "daemon") {
       return queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", approval_required: approvalRequired, execution_mode: mode,
@@ -129,6 +137,26 @@ describe("merge target protection", () => {
       writeFile(f.repo, "rogue.txt", "rogue\n");
       git(f.repo, ["add", "rogue.txt"]);
       git(f.repo, ["-c", "commit.gpgsign=false", "commit", "-m", "Rogue unsigned commit"]);
+      await expect(approveFixtureRequest(f.queue, request.id)).rejects.toThrow(/Refusal: base_transition_unaccounted/);
+      expect(f.calls).toHaveLength(0);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  // Issue 60e5e03 (review d7ea0d10) — the walk reads the parents the commits record; a replace object cannot hide one.
+  it("refuses a base transition whose unsigned commit a replace graft hides below the protected tip", async () => {
+    const f = fixture();
+    try {
+      commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
+      const reviewed = git(f.repo, ["rev-parse", "main"]);
+      const request = await f.submit("feature/topic", "", true);
+      git(f.repo, ["checkout", "main"]);
+      git(f.repo, ["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "Protected tip"]);
+      const tip = git(f.repo, ["rev-parse", "main"]);
+      git(f.repo, ["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "Rogue unsigned commit"]);
+      f.protectMainAt(tip);
+      git(f.repo, ["replace", "--graft", tip, reviewed, git(f.repo, ["rev-parse", "main"])]);
       await expect(approveFixtureRequest(f.queue, request.id)).rejects.toThrow(/Refusal: base_transition_unaccounted/);
       expect(f.calls).toHaveLength(0);
     } finally {

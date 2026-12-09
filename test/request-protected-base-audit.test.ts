@@ -19,6 +19,7 @@ import type { Db } from "../src/db.js";
 import { advanceMainViaAuthorizedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential, createLedgerProject, createRequestCheckRepo, createMigratedDb, git, registerWorkRepo, trackTempPath, writeFile } from "./helpers/request-queue-fixtures.js";
 import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { replaceProtectedBranches } from "../src/protected-branches.js";
+import { repositoryIdentity } from "../src/protection-anchors.js";
 
 function directCommit(repo: string, file: string, message: string, sign: "operator" | "none" | string): string {
   writeFile(repo, file, `${message}\n`);
@@ -62,8 +63,8 @@ function fixture() {
     },
     /** What the signed protect action stores: `main` anchored at the repository's first commit, with this tip. */
     protect(tip: string) {
-      replaceProtectedBranches(db, projectId, [], {});
-      replaceProtectedBranches(db, projectId, ["main"], { main: { anchor: git(repo, ["rev-list", "--max-parents=0", "main"]), tip } });
+      replaceProtectedBranches(db, projectId, [], {}, null);
+      replaceProtectedBranches(db, projectId, ["main"], { main: { anchor: git(repo, ["rev-list", "--max-parents=0", "main"]), tip } }, repositoryIdentity(repo));
     },
     submit(branch: string, extra: { approval_required?: boolean } = {}) {
       return queue.submit({ ...REQUEST_MERGE_REVIEW,

@@ -47,26 +47,31 @@ export function isProtectableBranchName(name: string): boolean {
  * Replace the project's protected set. The caller authorizes the change, and
  * `added` holds the anchor and tip its signature covers for each branch it
  * protects, whether newly listed or listed but not in effect in the repository
- * they were read from. Protecting a listed branch keeps its other anchors and
- * drops its rows with none, which cover nothing.
+ * they were read from; `repository` is that repository's identity
+ * (`repositoryIdentity`), which each added row carries. Protecting a listed
+ * branch keeps its other rows and drops those without an anchor that carry
+ * this repository or none, which the new row makes redundant.
  */
-export function replaceProtectedBranches(db: Db, projectId: string, branches: readonly string[], added: Readonly<Record<string, BranchAnchor>>, now = Date.now()): string[] {
+export function replaceProtectedBranches(db: Db, projectId: string, branches: readonly string[], added: Readonly<Record<string, BranchAnchor>>,
+  repository: string | null, now = Date.now()): string[] {
   const next = [...new Set(branches)].sort();
   db.transaction(() => {
     const current = protectedBranchNames(db, projectId);
     const remove = db.prepare("DELETE FROM project_protected_branches WHERE project_id = ? AND branch = ?");
     for (const branch of current) if (!next.includes(branch)) remove.run(projectId, branch);
-    const dropUnanchored = db.prepare("DELETE FROM project_protected_branches WHERE project_id = ? AND branch = ? AND anchor_sha IS NULL");
-    const add = db.prepare(`INSERT INTO project_protected_branches (project_id, branch, anchor_sha, protected_tip_sha, created_at)
-      VALUES (?, ?, ?, ?, ?)`);
+    const dropUnanchored = db.prepare(`DELETE FROM project_protected_branches
+      WHERE project_id = ? AND branch = ? AND anchor_sha IS NULL AND (repository IS NULL OR repository = ?)`);
+    const add = db.prepare(`INSERT INTO project_protected_branches (project_id, branch, anchor_sha, protected_tip_sha, repository, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)`);
     for (const branch of next) {
       const rule = added[branch];
       if (!rule) {
         if (!current.has(branch)) throw new Error(`Protecting ${branch} needs its anchor and tip`);
         continue;
       }
-      dropUnanchored.run(projectId, branch);
-      add.run(projectId, branch, rule.anchor, rule.tip, now);
+      if (!repository) throw new Error(`Protecting ${branch} needs the repository its anchor was read from`);
+      dropUnanchored.run(projectId, branch, repository);
+      add.run(projectId, branch, rule.anchor, rule.tip, repository, now);
     }
     db.afterCommit(() => notifyProtectionInputsChanged("project:protected_branches"));
   })();

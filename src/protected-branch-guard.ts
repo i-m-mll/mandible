@@ -18,7 +18,8 @@ import type { Logger } from "./types.js";
  * - `protected-refs`: a header line; a `names\t<ref>\t<ref>...` line listing
  *   every protected ref name, which lets the guard dismiss other branches with
  *   two reads; a `folded\t<pattern> <ref>\t...` line giving each name a
- *   pattern that matches it in any case (issue 60e5e03: on a case-insensitive
+ *   pattern that matches it in any ASCII case, which selects the refs the
+ *   guard asks the filesystem about (issue 60e5e03: on a case-insensitive
  *   filesystem `refs/HEADS/MAIN` is `refs/heads/main`); then one
  *   `<anchor sha>\t<refs/heads/name>` line per protection
  *   rule (issue 60e5e03): in any repository, a branch with that name whose

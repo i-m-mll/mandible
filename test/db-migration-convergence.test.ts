@@ -508,7 +508,8 @@ describe("supported version range", () => {
 });
 
 describe("v290 protected branch anchors", () => {
-  it("anchors each rule at its branch's first commit in each registered checkout, and leaves a rule with no such branch unanchored", () => {
+  // Issue 60e5e03 — each row carries the repository it was read from, so the listing never passes through the registry again.
+  it("gives each rule one row per registered checkout: the checkout's repository, and its branch's first commit there or no anchor", () => {
     const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
     const repository = (name: string) => {
       const dir = path.join(tempDir, name);
@@ -530,9 +531,11 @@ describe("v290 protected branch anchors", () => {
       insert.run(alpha.id, "release");
       migrate(db);
       const root = (dir: string) => run(dir, "rev-list", "--max-parents=0", "main");
-      expect(db.prepare("SELECT branch, anchor_sha, protected_tip_sha, created_at FROM project_protected_branches ORDER BY branch, anchor_sha").all()).toEqual([
-        ...[root(one), root(two)].sort().map((anchor) => ({ branch: "main", anchor_sha: anchor, protected_tip_sha: null, created_at: 7 })),
-        { branch: "release", anchor_sha: null, protected_tip_sha: null, created_at: 7 },
+      const common = (dir: string) => fs.realpathSync.native(path.join(dir, ".git"));
+      const byRepository = (a: { repository: string }, b: { repository: string }) => a.repository.localeCompare(b.repository);
+      expect(db.prepare("SELECT branch, repository, anchor_sha, protected_tip_sha, created_at FROM project_protected_branches ORDER BY branch, repository").all()).toEqual([
+        ...[one, two].map((dir) => ({ branch: "main", repository: common(dir), anchor_sha: root(dir), protected_tip_sha: null, created_at: 7 })).sort(byRepository),
+        ...[one, two].map((dir) => ({ branch: "release", repository: common(dir), anchor_sha: null, protected_tip_sha: null, created_at: 7 })).sort(byRepository),
       ]);
     } finally {
       db.close();
@@ -560,7 +563,8 @@ describe("v290 protected branch anchors", () => {
       for (const root of [shallow, unreadable, absent]) addOrUpdateCheckout(db, "beta", { root }, 2);
       db.prepare("INSERT INTO project_protected_branches (project_id, branch, created_at) VALUES (?, 'main', 7)").run(beta.id);
       migrate(db);
-      expect(db.prepare("SELECT anchor_sha FROM project_protected_branches WHERE project_id = ?").all(beta.id)).toEqual([{ anchor_sha: null }]);
+      expect(db.prepare("SELECT repository, anchor_sha FROM project_protected_branches WHERE project_id = ?").all(beta.id))
+        .toEqual([{ repository: fs.realpathSync.native(path.join(shallow, ".git")), anchor_sha: null }]);
       for (const root of [shallow, unreadable, absent]) expect([root, branchCoverage(db, root, "main").kind]).toEqual([root, "not_confirmed"]);
     } finally {
       db.close();

@@ -7,7 +7,7 @@
 # the daemon keeps current under ${MANDIBLE_HOME:-~/.mandible}/git-guard/:
 #   protected-refs   a header line, a "names<TAB>ref<TAB>ref..." line listing every
 #                    protected ref name, a "folded<TAB><pattern> <ref><TAB>..." line
-#                    giving each name a case-insensitive pattern, then
+#                    giving each name an ASCII case-insensitive pattern, then
 #                    "<anchor sha><TAB>refs/heads/<name>" per protection rule, then
 #                    "default<TAB><git common dir><TAB>refs/heads/<name>" per
 #                    repository with a default branch
@@ -19,9 +19,16 @@
 # grafts and a shallow file, and never fetches a missing object, so a history
 # is the parents its commits record. A walk that meets a missing commit, or a
 # repository that cannot be read, refuses the update. When the repository
-# holds no anchor at all the branch is not protected here, shallow or not.
-# With core.ignorecase, a ref whose name differs from a protected one only by
-# case is checked as the protected ref.
+# holds no anchor at all the branch is not protected here, shallow or not. The
+# repository's own object store is always read: a caller's
+# GIT_OBJECT_DIRECTORY is read as an alternate.
+#
+# A ref the filesystem stores in the same file as a protected ref (MAIN or
+# refs/HEADS/main for main, maſter for master on a case-insensitive volume)
+# is checked as the protected ref. In the `prepared` state Git holds
+# <ref>.lock for every ref in the transaction, so the two lock paths name the
+# same file exactly then. Only a ref that matches a protected name's ASCII
+# case-insensitive pattern, or has a byte outside printable ASCII, is probed.
 #
 # In the `prepared` state, an update of a protected branch is allowed when:
 #   1. it leaves the branch where it is (new value equals the current value);
@@ -51,6 +58,13 @@ guard_dir=${MANDIBLE_HOME:-$HOME/.mandible}/git-guard
 refs_file=$guard_dir/protected-refs
 signers_file=$guard_dir/allowed_signers
 export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null GIT_SHALLOW_FILE= GIT_NO_LAZY_FETCH=1
+if [ -n "${GIT_OBJECT_DIRECTORY-}" ]; then
+  GIT_ALTERNATE_OBJECT_DIRECTORIES=${GIT_ALTERNATE_OBJECT_DIRECTORIES:+$GIT_ALTERNATE_OBJECT_DIRECTORIES:}$GIT_OBJECT_DIRECTORY
+  export GIT_ALTERNATE_OBJECT_DIRECTORIES
+  unset GIT_OBJECT_DIRECTORY
+fi
+LC_ALL=C
+export LC_ALL
 h='[0-9a-f]'
 h8=$h$h$h$h$h$h$h$h
 h40=$h8$h8$h8$h8$h8
@@ -217,28 +231,43 @@ case $names_line in
     exit 0
     ;;
 esac
-candidates= folded=
+candidates= probe=
 IFS=$nl
 for line in $heads; do
   name=${line##* }
   case "$names_line$tab" in
     *"$tab$name$tab"*) candidates=$candidates$line$nl; continue ;;
   esac
+  case $name in
+    *[![:print:]]*) probe=$probe$line$nl; continue ;;
+  esac
   IFS=$tab
   for entry in ${folded_line#folded}; do
     case $name in
-      ${entry%% *}) folded=$folded${line%" $name"}" ${entry#* }"$nl ;;
+      ${entry%% *}) probe=$probe$line$nl; break ;;
     esac
   done
   IFS=$nl
 done
 unset IFS
-# A name that differs from a protected one only by case is that ref on a
-# case-insensitive filesystem.
-if [ -n "$folded" ] && [ "$(git config --bool core.ignorecase 2>/dev/null </dev/null)" = true ]; then
-  candidates=$candidates$folded
+# A ref whose lock is the lock of a protected ref is that ref.
+if [ -n "$probe" ]; then
+  if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null </dev/null); then
+    IFS=$nl
+    for line in $probe; do
+      name=${line##* }
+      IFS=$tab
+      for protected in ${names_line#names}; do
+        [ "$common/$name.lock" -ef "$common/$protected.lock" ] && candidates=$candidates${line%" $name"}" $protected"$nl
+      done
+      IFS=$nl
+    done
+    unset IFS
+  else
+    probe_error=1
+  fi
 fi
-[ -n "$candidates" ] || exit 0
+[ -n "$candidates" ] || [ -n "${probe_error-}" ] || exit 0
 
 hints=
 
@@ -251,6 +280,10 @@ refuse() {
 read_projection
 if [ -n "$projection_error" ]; then
   printf 'mandible: refusing to update a branch Mandible may protect: %s\n' "$projection_error" >&2
+  exit 1
+fi
+if [ -n "${probe_error-}" ]; then
+  echo 'mandible: refusing to update a branch that may be a protected one: cannot read this repository' >&2
   exit 1
 fi
 
