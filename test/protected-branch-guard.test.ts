@@ -545,6 +545,19 @@ describe("protected-branch guard against history files and look-alike names", ()
       attempts(["-c", "core.ignorecase=false"]);
     });
 
+  // Issue 60e5e03 (review 41f0e626 T1) — a spelling of the refs/heads/ prefix outside ASCII is the same file too.
+  it.skipIf(!fs.existsSync(os.tmpdir().toUpperCase()))(
+    "checks refs/headſ/main, refſ/heads/main and a symbolic ref to refs/headſ/main as main, loose and packed", () => {
+      const unsigned = unsignedChild(work, "main");
+      gitOk(work, ["symbolic-ref", "refs/heads/alias", "refs/head\u017F/main"]);
+      for (const packed of [false, true]) {
+        if (packed) gitOk(work, ["pack-refs", "--all"]);
+        expect(refused(work, ["update-ref", "refs/head\u017F/main", unsigned])).toBe(128);
+        expect(refused(work, ["update-ref", "ref\u017F/heads/main", unsigned])).toBe(128);
+        expect(refused(work, ["update-ref", "refs/heads/alias", unsigned])).toBe(128);
+      }
+    });
+
   // The temporary directory's volume decides whether Git sets core.ignorecase.
   it.skipIf(!fs.existsSync(os.tmpdir().toUpperCase()))(
     "checks a name that differs from main only by case as main on a case-insensitive filesystem", () => {

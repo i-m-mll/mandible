@@ -200,8 +200,11 @@ while [ "$count" -lt 32 ] && IFS= read -r line; do
   count=$((count + 1))
 done
 [ "$count" -lt 32 ] || input=$input$(cat)$nl
+# A branch ref starts with refs/heads/ in some ASCII case, or has a byte
+# outside printable ASCII (refſ/heads/main is refs/heads/main on a
+# case-insensitive volume); the second kind is decided by the lock probe.
 case $input in
-  *" "$heads_prefix*) ;;
+  *" "$heads_prefix* | *[![:print:]$nl]*) ;;
   *) exit 0 ;;
 esac
 set -f
@@ -209,7 +212,7 @@ heads=
 IFS=$nl
 for line in $input; do
   case $line in
-    *" "$heads_prefix*) heads=$heads$line$nl ;;
+    *" "$heads_prefix* | *[![:print:]]*) heads=$heads$line$nl ;;
   esac
 done
 unset IFS
