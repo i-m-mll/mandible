@@ -137,7 +137,7 @@ beforeEach(async () => {
     }),
   });
   registerIssueRoutes(router, fakeScanner, { sessionAliasResolver }, inlineLedgerReader());
-  registerSessionRoutes(router, new SessionRegistry(db), fakeScanner);
+  registerSessionRoutes(router, new SessionRegistry(db));
 
   const created = await router.invoke({
     method: "POST",

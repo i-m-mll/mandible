@@ -1,7 +1,7 @@
 import { parseExactAgentRef } from "../ambient-provider-identity.js";
 import { responsibilityActor } from "../responsibility.js";
 import { getDb } from "../db.js";
-import { resolveId, resolveSessionRef } from "../entity-refs.js";
+import { resolveId } from "../entity-refs.js";
 import { navigateToSession } from "../navigate.js";
 import { execFileSync, spawnSync } from "../sync-child.js";
 import {
@@ -16,10 +16,7 @@ import type { ResponseLike, RouteRegistrar } from "../server.js";
 import type { SessionStatus } from "../types.js";
 import { checkSessionIdentity } from "../identity/session-mismatch.js";
 import { resolveSessionAlias } from "../session-liveness.js";
-import { summarizeResolvedSession } from "../session-summary.js";
 import { readBody, sendJson } from "./http.js";
-import { PRODUCTION_ORIGIN } from "../canonical-origin.js";
-import { sessionOverview } from "../session-overview/overview.js";
 
 function parseStatus(value: string | undefined): SessionStatus | undefined {
   if (value === "active" || value === "ended" || value === "dead") {
@@ -53,7 +50,6 @@ function resolveSessionId(id: string, res: ResponseLike): string | null {
 export function registerSessionRoutes(
   server: RouteRegistrar,
   registry: SessionRegistry = new SessionRegistry(getDb()),
-  publicOrigin: string = PRODUCTION_ORIGIN,
 ): void {
   server.post("/api/sessions/register", async (req, res) => {
     const payload = readBody<SessionInput>(req);
@@ -240,31 +236,6 @@ export function registerSessionRoutes(
     }
     sendJson(res, 200, tree);
   }, { operation: { id: "get:/api/sessions/:id/tree", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
-
-  // The Session Overview for any session alias or alias prefix: the session,
-  // its descendants, the issues it and they touch and recent conversations. A
-  // prefix naming several sessions answers with the candidates.
-  server.get("/api/sessions/:id/overview", (req, res) => {
-    const rawId = req.params.id;
-    if (!rawId) {
-      sendJson(res, 400, { error: "Missing session id" });
-      return;
-    }
-    const db = getDb();
-    const resolved = resolveSessionRef(db, rawId);
-    if (resolved.status === "not_found") {
-      sendJson(res, 404, { error: "Session not found", code: "session_not_found" });
-    } else if (resolved.status === "ambiguous") {
-      sendJson(res, 200, {
-        as_of: Date.now(),
-        status: "ambiguous",
-        truncated: resolved.truncated,
-        candidates: resolved.candidates.map((resolution) => summarizeResolvedSession(db, resolution)),
-      });
-    } else {
-      sendJson(res, 200, sessionOverview(db, resolved.resolution, publicOrigin));
-    }
-  }, { operation: { id: "get:/api/sessions/:id/overview", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   server.post("/api/sessions/:id/navigate", (req, res) => {
     const rawId = req.params.id;

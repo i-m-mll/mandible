@@ -16,8 +16,9 @@ import { backfillConversationEffort } from "../src/conversations/effort-backfill
 import { sessionDisplayName } from "../src/session-name.js";
 import { conversationForkOrigin } from "../src/session-summary.js";
 import SqliteDatabase from "../src/sqlite.js";
-import { SessionRegistry } from "../src/registry.js";
-import { registerSessionRoutes } from "../src/routes/sessions.js";
+import { inlineLedgerReader } from "../src/ledger-reads/index.js";
+import { registerOverviewRoutes } from "../src/routes/overview.js";
+import { OverviewTurns } from "../src/session-overview/turn-check.js";
 import { Router } from "../src/server.js";
 
 let db: Db;
@@ -34,7 +35,7 @@ beforeEach(() => {
   db = migratedMemoryDb();
   setDb(db);
   router = new Router();
-  registerSessionRoutes(router, new SessionRegistry(db));
+  registerOverviewRoutes(router, db, inlineLedgerReader(() => db), "http://localhost", new OverviewTurns(), async () => undefined);
 });
 
 afterEach(() => {

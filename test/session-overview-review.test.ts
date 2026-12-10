@@ -32,7 +32,7 @@ beforeEach(() => {
   const operator = setupOperator(db, { display_name: "Operator", email: "op@example.test" });
   router = authenticatedTestRouter(operator);
   woken = [];
-  registerSessionRoutes(router, new SessionRegistry(db), ORIGIN);
+  registerSessionRoutes(router, new SessionRegistry(db));
   registerOverviewRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, new OverviewTurns(), async (session) => { woken.push(session.provider_session_id); });
   db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, session_id, is_sidechain)
     VALUES ('main-row', 'claude_code', 'hash', 0, 'main', '2026-10-01T10:00:00Z', ?, 0)`).run(SESSION);

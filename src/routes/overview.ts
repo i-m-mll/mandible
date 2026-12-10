@@ -13,7 +13,7 @@ import { currentRequestOrigin } from "../request-origin.js";
 import type { RequestLike, ResponseLike, RouteRegistrar } from "../server.js";
 import { overviewItemSubmissions } from "../session-overview/item-review.js";
 import {
-  addOverviewItem, closeOverviewItem, editOverviewItem, itemRow, moveOverviewItems, overviewItem, overviewSessionOf,
+  addOverviewItem, closeOverviewItem, editOverviewItem, itemRow, moveOverviewItems, overviewItem, overviewSessionOf, overviewSessionRef,
   reopenOverviewItem, type OverviewSession,
 } from "../session-overview/items.js";
 import { overviewSessionOfResolution } from "../session-overview/overview.js";
@@ -88,12 +88,22 @@ export function registerOverviewRoutes(
   const overviewParams = (): RouteParams<LedgerReadParams<"overview">> => {
     const self = caller();
     return self.ok
-      ? { ok: true, value: { session: self.value.session, publicOrigin } }
+      ? { ok: true, value: { ref: overviewSessionRef(self.value.session), publicOrigin } }
       : { ok: false, status: ERROR_STATUS[self.error.code], body: self.error };
   };
 
   reads.get("/api/overview", { read: "overview", params: overviewParams },
     { operation: { id: "get:/api/overview", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+
+  // Any session alias or alias prefix: the session, its descendants, the issues
+  // it and they touch and recent conversations. A prefix naming several
+  // sessions answers with the candidates.
+  reads.get("/api/sessions/:id/overview", {
+    read: "overview",
+    params: (req) => req.params.id
+      ? { ok: true, value: { ref: req.params.id, publicOrigin } }
+      : { ok: false, status: 400, body: { error: "Missing session id" } },
+  }, { operation: { id: "get:/api/sessions/:id/overview", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   // `mandible overview`: the overview as `GET` gives it, recorded as the caller's review in its current turn.
   reads.post("/api/overview/review", {
