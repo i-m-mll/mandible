@@ -142,3 +142,17 @@ it("completes a TRUNCATE checkpoint that has to wait for a reader", async () => 
   await holdInWorker(file, "BEGIN; SELECT count(*) FROM t", 300);
   expect(db.pragma("wal_checkpoint(TRUNCATE)")).toEqual([{ busy: 0, log: 0, checkpointed: 0 }]);
 });
+
+it("tells a loop that waited from a loop that computed by its CPU time", async () => {
+  const { stall, diagnostics } = stallLogger();
+  diagnostics.sample();
+  await new Promise<void>(resolve => setTimeout(() => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, HOLD_MS); resolve(); }, 0));
+  const waited = await stall();
+  expect(waited.wall_ms).toBeGreaterThanOrEqual(HOLD_MS);
+  expect(waited.cpu_ms).toBeLessThan(0.1 * waited.wall_ms);
+
+  await new Promise<void>(resolve => setTimeout(() => { hold(HOLD_MS); resolve(); }, 0));
+  const computed = await stall();
+  expect(computed.wall_ms).toBeGreaterThanOrEqual(HOLD_MS);
+  expect(computed.cpu_ms).toBeGreaterThan(0.9 * computed.wall_ms);
+});

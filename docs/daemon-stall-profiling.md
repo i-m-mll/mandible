@@ -79,10 +79,16 @@ stall budget keeps its charges, and each 30 s window's
   (SQLite execution), `lock_wait_ms` (SQLite waiting for a database lock) and
   `slowest_sql`, a prefix of its slowest statement;
 - `sql_ms` and `lock_wait_ms`: the same split over all stalled turns;
+- `wall_ms` and `cpu_ms`: the stalled turns' wall time and the main thread's
+  CPU time in them (`process.threadCpuUsage`). CPU near wall time means the
+  thread was computing; far below it, it was waiting: on I/O, a page fault, a
+  lock, or the scheduler. `major_page_faults` and
+  `involuntary_context_switches` over the same turns (process-wide, from
+  `process.resourceUsage`) say which;
 - `unattributed_ms`: stalled time no label accounts for. SQL run outside any
   label appears as the holder `unlabelled` and counts here;
 - `stalls`: the eight longest stalled turns, each with its own holders and
-  unattributed time.
+  unattributed time, SQL split and usage figures.
 
 Lock waits are measurable because `src/sqlite.ts` waits for a lock itself at
 the start of an autocommit statement, which has made no change when it fails
@@ -93,7 +99,8 @@ handler waits instead, because a retry could repeat work or a checkpoint would
 report "busy" rather than fail; those waits count as execution.
 
 The `daemon-event-loop-stall` incident records the raising window's holders,
-`stalled_ms`, `unattributed_ms`, `sql_ms` and `lock_wait_ms`. Each `http_request` line carries the
+`stalled_ms`, `unattributed_ms`, `sql_ms`, `lock_wait_ms`, `stalled_wall_ms`,
+`stalled_cpu_ms`, `major_page_faults` and `involuntary_context_switches`. Each `http_request` line carries the
 request's `on_loop_ms` beside its `duration_ms`, so queueing behind other work
 is the difference.
 
