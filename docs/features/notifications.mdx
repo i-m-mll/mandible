@@ -16,7 +16,7 @@ Mandible records every notification it raises, for you or for an agent session, 
 | Reminder | You | A reminder created with `mandible reminder create` fires. |
 | Request | The submitting session | The request resolves. |
 | Reminder | The session that armed it | The reminder fires. |
-| Message | The exact agent it names | An agent or a shell runs `mandible message send`. |
+| Message | The exact agent it names, or the main thread of the session that answers for the request it names | An agent or a shell runs `mandible message send`. |
 
 A fact raises at most one notification for you. Facts that were already open when Mandible was upgraded, or that were recorded before an operator was configured, are raised once at the next daemon start.
 

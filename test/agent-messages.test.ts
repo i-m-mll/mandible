@@ -115,6 +115,45 @@ describe("message lifecycle", () => {
 });
 
 /**
+ * `request:<id>` resolves, at send, to the main thread of the session that
+ * receives the request's settlement notices.
+ */
+describe("a message addressed to a request", () => {
+  const submit = (session: string) => queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "config-change", command: "printf reviewed",
+    title: "Reviewed command", repo, session_id: session, requester_evidence_method: "session_claim" }, user.id);
+  const texts = async (caller: NoticeCaller) => (await collect(caller)).map((notice) => notice.text);
+
+  it("reaches the main thread of the session whose subagent submitted it", async () => {
+    const request = await submit("agent:claude:s1:a1");
+    const sent = await send(`request:${request.id.slice(0, 8)}`, "Your merge broke develop", null);
+    expect(sent.recipient_agent_ref).toBe("agent:claude:s1:s1");
+    expect(await texts({ provider: "claude", session_id: "s1", agent_id: "a1" })).toEqual([]);
+    expect(await texts({ provider: "claude", session_id: "s1" })).toEqual([
+      `Mandible: message ${sent.short_id} from a shell:\nYour merge broke develop\nMandible: end of message ${sent.short_id}`]);
+  });
+
+  it("reaches the main thread of the session it was handed to", async () => {
+    const request = await submit("agent:claude:s1:a1");
+    queue.assumeRequestResponsibility(request.id, { kind: "agent", user_id: user.id, session_id: "agent:claude:s2:b2" }, "Hand off", 1, 0);
+    const sent = await send(`request:${request.id}`, "Repair or revert", null);
+    expect(sent.recipient_agent_ref).toBe("agent:claude:s2:s2");
+    expect(await texts({ provider: "claude", session_id: "s1" })).toEqual([]);
+    expect((await collect({ provider: "claude", session_id: "s2" })).map((notice) => notice.id)).toEqual([sent.id]);
+  });
+
+  it("is refused when no session answers for the request, or there is no such request", async () => {
+    const request = await submit("agent:claude:s1:a1");
+    queue.assumeRequestResponsibility(request.id, { kind: "user", user_id: user.id }, "Take it", 1, 0);
+    const unanswered = await router.invoke({ method: "POST", url: "/api/messages", body: { to: `request:${request.id}`, text: "hi" } });
+    expect(unanswered.status).toBe(409);
+    expect(unanswered.body).toMatchObject({ code: "unanswered_request" });
+    const missing = await router.invoke({ method: "POST", url: "/api/messages", body: { to: "request:0badc0de", text: "hi" } });
+    expect(missing.body).toMatchObject({ code: "request_not_found" });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE subject_kind = 'message'").get()).toEqual({ n: 0 });
+  });
+});
+
+/**
  * A body arrives byte for byte at every event of every provider: the framed
  * text is read back from the hook's stdout as that provider parses it, per the
  * contract's table, and split at the header and end lines.
