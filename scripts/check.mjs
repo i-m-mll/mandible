@@ -10,6 +10,7 @@ import ts from 'typescript';
 
 import { computeReachability } from './ui-reachability.mjs';
 import { stderrInheritanceSites } from './stderr-inheritance.mjs';
+import { mainThreadReadReport } from './main-thread-reads.mjs';
 import { requestContractDrift } from './generate-request-contract.mjs';
 import { residualReport } from './retired-names.mjs';
 import { REQUEST_RENAME_SCHEMA_VERSION } from './ledger-request-names.mjs';
@@ -143,6 +144,10 @@ const checks = {
     return walk('src', (file) => /\.tsx?$/.test(file) && !file.startsWith('src/cli/')).flatMap((file) => stderrInheritanceSites(file, read(file))
       .map(({ line, reason }) => `${file}:${line}: ${reason}; a daemon child must pipe its output and the daemon log it`));
   },
+
+  // A main-thread read in a request handler stalls every other request and
+  // timer for its duration, and its cost depends on the request (issue 2a2ac43).
+  'GET handlers read on a reader thread': () => mainThreadReadReport(REPO_ROOT).problems,
 
   // Chrome under a test HOME without --use-mock-keychain raises a modal
   // "Keychain not found" dialog on the operator's screen per launch, so every

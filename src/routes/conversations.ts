@@ -9,6 +9,7 @@ import { activityTargetsSchema, resolveActivityTargets } from '../conversations/
 import { conversationTags, mapConversation, maskSourceBackedConversationRow } from "../conversations/response-mapping.js";
 import { parseSinceQuery, sourceFromQuery } from "../conversations/search-query.js";
 import type { LedgerReader } from "../ledger-reads/index.js";
+import { sendReply } from "../read-routes.js";
 import type { ConversationRow } from "../ledger-reads/conversations.js";
 // API routes for the chat log / conversation system.
 
@@ -492,8 +493,7 @@ export function registerConversationRoutes(
   // GET /api/conversations/sidebar — all matching pins and independently paged Projects and Chats.
   server.get("/api/conversations/sidebar", async (req, res) => {
     const result = await reader.run("conversation_sidebar", { query: req.query ?? {} }, { signal: req.signal });
-    if (res.jsonText) res.status(result.status).jsonText!(result.json);
-    else sendJson(res, result.status, JSON.parse(result.json));
+    sendReply(res, result);
   }, { operation: { id: "get:/api/conversations/sidebar", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   // --- Parameterized routes ---
@@ -505,15 +505,13 @@ export function registerConversationRoutes(
   //   ?parent_id=<id> — list only children of a specific parent conversation
   server.get("/api/conversations", async (req, res) => {
     const result = await reader.run("conversation_list", { query: req.query ?? {} }, { signal: req.signal });
-    if (res.jsonText) res.status(result.status).jsonText!(result.json);
-    else sendJson(res, result.status, JSON.parse(result.json));
+    sendReply(res, result);
   }, { operation: { id: "get:/api/conversations", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   // GET /api/conversations/search — Search the normalized conversation index.
   server.get("/api/conversations/search", async (req, res) => {
     const result = await reader.run("conversation_search", { query: req.query ?? {} }, { signal: req.signal });
-    if (res.jsonText) res.status(result.status).jsonText!(result.json);
-    else sendJson(res, result.status, JSON.parse(result.json));
+    sendReply(res, result);
   }, { operation: { id: "get:/api/conversations/search", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   // Exact, server-projected external focus. The destination is re-derived at

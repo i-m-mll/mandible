@@ -206,6 +206,12 @@ export interface RouteOptions {
    * 409 `ambiguous_ref`, and leaves an unknown one for the handler to refuse.
    */
   refs?: RouteRefs;
+  /**
+   * Why this route reads the main connection rather than a reader thread: each
+   * of its statements is bounded by a key. `bun run check` refuses a `GET`
+   * handler that reads the main connection without it (scripts/main-thread-reads.mjs).
+   */
+  onLoop?: string;
 }
 
 export interface RouteRefs {
