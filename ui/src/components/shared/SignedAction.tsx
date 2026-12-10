@@ -5,8 +5,12 @@ import type { SubmissionAttestationView } from '../../../../src/feedback/review-
 import { ApiError } from '../../api';
 import { viewHref } from '../../routing';
 import { Icon } from '../icons/Icon';
+import { StatusIndicator } from '@window-shell/react/indicators';
 import { ContextualAction } from './ContextualAction';
+import { DetailPaneIconAction } from './DetailPaneIconAction';
 import { DetailPaneNotice } from './DetailPaneNotice';
+import { relabel, STATES } from './status';
+import './SignedAction.css';
 import type { IdentityEvidence } from './DetailHeaderIdentity';
 
 /** An operator outcome the approval key signs: one click, one Touch ID match. */
@@ -37,6 +41,7 @@ const NOT_SET_UP: SigningRefusal = {
 
 const REFUSALS: Record<SigningRefusalCode, SigningRefusal> = {
   cancelled: { title: 'Signing cancelled', body: 'Nothing was signed or changed.', severity: 'info', setUp: false },
+  timed_out: { title: 'Touch ID timed out', body: 'Nothing was signed or changed.', severity: 'info', setUp: false },
   biometry_unavailable: {
     title: 'Touch ID unavailable',
     body: 'Touch ID cannot be used right now, for example with the lid closed and no Touch ID keyboard. There is no password fallback; try again once Touch ID is available.',
@@ -161,24 +166,29 @@ function stepTitle(state: Extract<SignedActionState, { kind: 'signing' }>): stri
 }
 
 /**
- * The one presentation of a signed action: while it waits, what it waits for and Cancel; once refused, why. It renders
- * in place and takes no focus, because the Touch ID sheet stops matching while it is not frontmost.
+ * A signed action waiting for its Touch ID sheet: a running mark whose tip names the step, and Cancel. It sits beside the
+ * control that started it and takes no focus, because the Touch ID sheet stops matching while it is not frontmost.
  */
-export function SignedActionNotice({ state, source, onCancel, onDismiss }: {
+export function SignedActionPending({ state, onCancel }: {
+  state: SignedActionState | undefined;
+  onCancel(): void;
+}): JSX.Element | null {
+  if (state?.kind !== 'signing') return null;
+  return (
+    <span className="signed-action-pending">
+      <StatusIndicator entry={relabel(STATES.step.running, stepTitle(state))} display="icon" />
+      <DetailPaneIconAction label="Cancel" onClick={onCancel}><Icon name="dismiss" size={14} /></DetailPaneIconAction>
+    </span>
+  );
+}
+
+/** Why a signed action was refused; nothing while it waits or once it completed. */
+export function SignedActionNotice({ state, source, onDismiss }: {
   state: SignedActionState | undefined;
   source: string;
-  onCancel(): void;
   onDismiss(): void;
 }): JSX.Element | null {
-  if (!state) return null;
-  if (state.kind === 'signing') {
-    return (
-      <DetailPaneNotice severity="info" density="compact" source={source} title={stepTitle(state)}
-        actions={<button type="button" className="btn btn--ghost" onClick={onCancel}>Cancel</button>}>
-        {state.step === 'awaiting_signature' ? 'If the system sheet is not in front, click it.' : null}
-      </DetailPaneNotice>
-    );
-  }
+  if (state?.kind !== 'refused') return null;
   return (
     <DetailPaneNotice severity={state.refusal.severity} density="compact" source={source} title={state.refusal.title}
       actions={<ContextualAction aria-label="Dismiss" title="Dismiss" onClick={onDismiss}><Icon name="dismiss" /></ContextualAction>}>

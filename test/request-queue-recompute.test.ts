@@ -19,7 +19,7 @@ import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 
 describe("request queue", () => {
   describe("candidate recompute fail-closed guards", () => {
-    const STRICT_MESSAGE = /Reviewed merge inputs or retained candidate changed; requeue and reapprove/;
+    const RECOMPUTE_REFUSED = { code: "merge_check_failed", refusal: { reason: expect.any(String), remedy: expect.any(String) } };
 
     function createGuardQueue(db: Db, calls: Array<NodeJS.ProcessEnv | undefined>): RequestQueue {
       return new RequestQueue({
@@ -77,8 +77,8 @@ describe("request queue", () => {
         const refCorrupt = (await submitPinnedRequest(queue, repo, "feature/ref-corrupt"));
         git(repo, ["update-ref", "-d", `refs/mandible/request-candidates/${refCorrupt.id}`]);
         const refusal = approveFixtureRequest(queue, refCorrupt.id);
-        await expect(refusal).rejects.toThrow(STRICT_MESSAGE);
-        await expect(refusal).rejects.toThrow(/Refusal: retained_candidate_invalid/);
+        await expect(refusal).rejects.toMatchObject(RECOMPUTE_REFUSED);
+        await expect(refusal).rejects.toMatchObject({ refusal: { reason: "retained_candidate_invalid" } });
         await expect(refusal).rejects.toThrow(/tamper evidence/);
         expect((await queue.getRequest(refCorrupt.id))?.status).toBe("pending");
 
@@ -128,20 +128,20 @@ describe("request queue", () => {
         writeFile(repo, "raw.txt", "raw\n");
         git(repo, ["add", "."]);
         git(repo, ["commit", "-m", "raw direct commit"]);
-        await expect(approveFixtureRequest(queue, first.id)).rejects.toThrow(STRICT_MESSAGE);
+        await expect(approveFixtureRequest(queue, first.id)).rejects.toMatchObject(RECOMPUTE_REFUSED);
         expect((await queue.getRequest(first.id))?.status).toBe("pending");
 
         // Signed merge with no completed queue record backing it.
         const second = (await submitPinnedRequest(queue, repo, "feature/unaccounted-b"));
         signedMergeIntoMain(repo, "feature/rogue");
-        await expect(approveFixtureRequest(queue, second.id)).rejects.toThrow(STRICT_MESSAGE);
+        await expect(approveFixtureRequest(queue, second.id)).rejects.toMatchObject(RECOMPUTE_REFUSED);
         expect((await queue.getRequest(second.id))?.status).toBe("pending");
 
         // A base rewritten to a non-descendant is never treated as sibling drift.
         const third = (await submitPinnedRequest(queue, repo, "feature/unaccounted-c"));
         git(repo, ["commit", "--amend", "-m", "rewritten history"]);
         expect(git(repo, ["rev-parse", "main"])).not.toBe(third.merge_preflight_base_sha);
-        await expect(approveFixtureRequest(queue, third.id)).rejects.toThrow(STRICT_MESSAGE);
+        await expect(approveFixtureRequest(queue, third.id)).rejects.toMatchObject(RECOMPUTE_REFUSED);
         expect((await queue.getRequest(third.id))?.status).toBe("pending");
 
         expect(calls).toHaveLength(0);
@@ -224,8 +224,8 @@ describe("request queue", () => {
         });
 
         const refusal = approveFixtureRequest(queue, request.id);
-        await expect(refusal).rejects.toThrow(STRICT_MESSAGE);
-        await expect(refusal).rejects.toThrow(/Refusal: repin_failed/);
+        await expect(refusal).rejects.toMatchObject(RECOMPUTE_REFUSED);
+        await expect(refusal).rejects.toMatchObject({ refusal: { reason: "repin_failed" } });
         await expect(refusal).rejects.toThrow(/injected pin cache failure/);
         const after = (await queue.getRequest(request.id));
         expect(after?.status).toBe("pending");
@@ -260,8 +260,8 @@ describe("request queue", () => {
         advanceMainViaAuthorizedMerge(db, repo, "feature/sibling", "merge-remote-sibling");
 
         const refusal = approveFixtureRequest(queue, request.id);
-        await expect(refusal).rejects.toThrow(STRICT_MESSAGE);
-        await expect(refusal).rejects.toThrow(/Refusal: not_recomputable_request/);
+        await expect(refusal).rejects.toMatchObject(RECOMPUTE_REFUSED);
+        await expect(refusal).rejects.toMatchObject({ refusal: { reason: "not_recomputable_request" } });
         await expect(refusal).rejects.toThrow(/execution_mode=remote/);
         expect((await queue.getRequest(request.id))?.status).toBe("pending");
         expect(calls).toHaveLength(0);
@@ -301,7 +301,7 @@ describe("request queue", () => {
           return (await realCheck(...input));
         });
 
-        await expect(approveFixtureRequest(queue, request.id)).rejects.toThrow(STRICT_MESSAGE);
+        await expect(approveFixtureRequest(queue, request.id)).rejects.toMatchObject(RECOMPUTE_REFUSED);
         const after = (await queue.getRequest(request.id));
         expect(after?.status).toBe("pending");
         expect(after?.merge_candidate_pin_sha).toBe(originalPin);
@@ -349,7 +349,7 @@ describe("request queue", () => {
         });
 
         const baseBefore = git(repo, ['rev-parse', 'main']);
-        await expect(approveFixtureRequest(queue, request.id)).rejects.toThrow(/Reviewed merge inputs or retained candidate changed/);
+        await expect(approveFixtureRequest(queue, request.id)).rejects.toMatchObject(RECOMPUTE_REFUSED);
         expect(calls).toHaveLength(0);
         const liveHead = git(repo, ['rev-parse', 'feature/head-race']);
         expect(liveHead).not.toBe(reviewedHead);
@@ -390,13 +390,13 @@ describe("request queue", () => {
           ) => unknown;
         }).repinMergeCandidate.bind(queue);
         await expect((async () => repin((await queue.getRequest(request.id)), newBase, null))()).rejects
-          .toThrow(STRICT_MESSAGE);
+          .toMatchObject(RECOMPUTE_REFUSED);
         // Recorded pin state is untouched (still the original, now-strict pin).
         const after = (await queue.getRequest(request.id))!;
         expect(after.merge_candidate_pin_sha).toBe(request.merge_candidate_pin_sha);
         expect(after.merge_preflight_base_sha).toBe(request.merge_preflight_base_sha);
         // And approval keeps failing strict rather than proceeding unpinned.
-        await expect(approveFixtureRequest(queue, request.id)).rejects.toThrow(STRICT_MESSAGE);
+        await expect(approveFixtureRequest(queue, request.id)).rejects.toMatchObject(RECOMPUTE_REFUSED);
         expect(calls).toHaveLength(0);
       } finally {
         (await queue.dispose());
@@ -492,9 +492,9 @@ describe("request queue", () => {
             await approveFixtureRequest(queue, request.id);
             throw new Error("expected approval to be refused");
           } catch (error) {
+            expect(error).toMatchObject({ refusal: { reason: "base_transition_unaccounted", remedy: "verify_base_history" } });
             message = error instanceof Error ? error.message : String(error);
           }
-          expect(message).toContain("Refusal: base_transition_unaccounted");
           expect(message).toContain("signature");
           expect(message).toContain(unregisteredFingerprint);
           expect((await queue.getRequest(request.id))?.status).toBe("pending");

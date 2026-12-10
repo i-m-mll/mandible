@@ -164,6 +164,6 @@ it("refuses to carry a candidate reviewed on an unborn unprotected base onto his
   expect(request.merge_preflight_base_sha).toMatch(/^0+$/);
 
   git(repo, ["update-ref", "refs/heads/main", commitFeature("feature/other", "other.txt", "other history\n")]);
-  await expect(approveFixtureRequest(queue, request.id)).rejects.toThrow(/Refusal: reviewed_base_unborn\./);
+  await expect(approveFixtureRequest(queue, request.id)).rejects.toMatchObject({ refusal: { reason: "reviewed_base_unborn" } });
   expect(calls).toHaveLength(0);
 });

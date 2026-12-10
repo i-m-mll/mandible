@@ -221,7 +221,7 @@ describe("protected-base history at or below a signed tip (issue 2ee4a7a)", () =
       expect(f.queue.baseAuditForRequest(later)).toMatchObject({
         status: "unexpected", baseline_sha: tip, unexpected: [{ sha: rogue, reason: "unsigned" }],
       });
-      await expect(approveFixtureRequest(f.queue, request.id)).rejects.toThrow(/Refusal: base_transition_unaccounted/);
+      await expect(approveFixtureRequest(f.queue, request.id)).rejects.toMatchObject({ refusal: { reason: "base_transition_unaccounted" } });
       expect(f.calls).toHaveLength(0);
     } finally {
       await f.cleanup();

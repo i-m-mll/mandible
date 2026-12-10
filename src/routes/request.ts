@@ -579,7 +579,7 @@ export function registerRequestRoutes(
       if (!input.success) { res.status(400).json({ error: "Invalid review return." }); return; }
       const { request, submission_id } = await requestQueue.returnRequestReview(req.params.id, requestReviewOperator(db, req), input.data, req.signal);
       res.json({ request_id: request.id, status: request.status, submission_id });
-    } catch (error) { handleQueueError(error, res); }
+    } catch (error) { handleQueueError(error, res, refusedRequestState(requestQueue, req.params.id)); }
   }, { authenticated: true }), { operation: { id: "post:/api/requests/:id/return", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write"] : ["request:protected"], requestSchema: null, reportingCategory: "request" }, fileRpc: "deny" });
 
   app.get("/api/requests/:id/briefing-groups", async (req, res) => {
@@ -666,7 +666,7 @@ export function registerRequestRoutes(
         control.actor, numberField(body.expected_revision), numberField(body.expected_custody_generation));
       res.status(200).json({ ...passedOver, action });
     } catch (error) {
-      handleQueueError(error, res);
+      handleQueueError(error, res, refusedRequestState(requestQueue, req.params.id));
     }
   }, { operation: { id: "post:/api/requests/:id/actions/:actionId/veto", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write"] : ["request:protected"], requestSchema: null, reportingCategory: "request" }, fileRpc: "allow" });
 
@@ -760,7 +760,7 @@ export function registerRequestRoutes(
         numberField(body.expected_revision), numberField(body.expected_custody_generation));
       res.json({ request, executed: request.status === "completed" });
     } catch (error) {
-      handleQueueError(error, res);
+      handleQueueError(error, res, refusedRequestState(requestQueue, req.params.id));
     }
   }, { operation: { id: "post:/api/requests/:id/execute", effects: ["request:protected"], requestSchema: null, reportingCategory: "request" }, fileRpc: "allow" });
 
@@ -783,7 +783,7 @@ export function registerRequestRoutes(
         numberField(body.expected_revision), numberField(body.expected_custody_generation)));
       res.json({ ...passedOver, request_id: request.id, status: request.status });
     } catch (error) {
-      handleQueueError(error, res);
+      handleQueueError(error, res, refusedRequestState(requestQueue, req.params.id));
     }
   }, { operation: { id: "post:/api/requests/:id/withdraw", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write"] : ["request:protected"], requestSchema: null, reportingCategory: "request" }, fileRpc: "allow" });
 
@@ -872,7 +872,7 @@ export function registerRequestRoutes(
       if (!validateRequestProject(db, res, request.repo)) return;
       res.status(202).json({ request_id: request.id, acceptance: await requestQueue.runCandidateAcceptance(request) });
     } catch (error) {
-      handleQueueError(error, res);
+      handleQueueError(error, res, refusedRequestState(requestQueue, req.params.id));
     }
   }, { operation: { id: "post:/api/requests/:id/candidate-acceptance", effects: ["request:protected"], requestSchema: null, reportingCategory: "request" }, fileRpc: "allow" });
 
@@ -995,7 +995,7 @@ export function registerRequestRoutes(
       }, reviewedRevision as number, review.data);
       res.status(202).json({ request_id: request.id, status: request.status });
     } catch (error) {
-      handleQueueError(error, res);
+      handleQueueError(error, res, refusedRequestState(requestQueue, req.params.id));
     }
   }, { authenticated: true }), { operation: { id: "post:/api/requests/:id/approve", effects: ["request:protected"], requestSchema: null, reportingCategory: "request" }, fileRpc: "deny" });
 
@@ -1053,7 +1053,7 @@ export function registerRequestRoutes(
       }));
       res.json({ request_id: request.id, status: request.status, error: request.error });
     } catch (error) {
-      handleQueueError(error, res);
+      handleQueueError(error, res, refusedRequestState(requestQueue, req.params.id));
     }
   }, { authenticated: true }), { operation: { id: "post:/api/requests/:id/reject", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write"] : ["request:protected"], requestSchema: null, reportingCategory: "request" }, fileRpc: "deny" });
 
@@ -1062,7 +1062,7 @@ export function registerRequestRoutes(
         const request = (await requestQueue.skip(req.params.id));
       res.json({ request_id: request.id, status: request.status });
     } catch (error) {
-      handleQueueError(error, res);
+      handleQueueError(error, res, refusedRequestState(requestQueue, req.params.id));
     }
   }, { operation: { id: "post:/api/requests/:id/skip", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write"] : ["request:protected"], requestSchema: null, reportingCategory: "request" }, fileRpc: "deny" });
 
@@ -1071,7 +1071,7 @@ export function registerRequestRoutes(
         const request = (await requestQueue.retry(req.params.id));
       res.status(200).json({ request_id: request.id, status: request.status });
     } catch (error) {
-      handleQueueError(error, res);
+      handleQueueError(error, res, refusedRequestState(requestQueue, req.params.id));
     }
   }, { operation: { id: "post:/api/requests/:id/retry", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write"] : ["request:protected"], requestSchema: null, reportingCategory: "request" }, fileRpc: "deny" });
 
@@ -1080,7 +1080,7 @@ export function registerRequestRoutes(
         const request = (await requestQueue.requeue(req.params.id));
       res.status(200).json({ request_id: request.id, status: request.status });
     } catch (error) {
-      handleQueueError(error, res);
+      handleQueueError(error, res, refusedRequestState(requestQueue, req.params.id));
     }
   }, { operation: { id: "post:/api/requests/:id/requeue", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write"] : ["request:protected"], requestSchema: null, reportingCategory: "request" }, fileRpc: "deny" });
 
@@ -1532,70 +1532,80 @@ function requestReviewOperator(db: Db, req: RequestLike): RequestLifecycleActor 
     authority_path: "operator" };
 }
 
-function handleQueueError(error: unknown, res: ResponseLike): void {
+/**
+ * The request state a refused action was raised against, so a client can tell
+ * when the refusal no longer applies (issue 3d288eb).
+ */
+function refusedRequestState(requestQueue: RequestQueue, id: string): Record<string, unknown> {
+  const request = requestQueue.getRequestReference(id);
+  if (!request) return {};
+  return { lifecycle_revision: requestQueue.lifecycleRevision(request.id), request_status: request.status };
+}
+
+function handleQueueError(error: unknown, res: ResponseLike, state: Record<string, unknown> = {}): void {
   if (error instanceof SignedActionRefused) {
-    sendSigningRefusal(res, error.refusal);
+    sendSigningRefusal(res, error.refusal, state);
     return;
   }
   if (error instanceof BriefingStoreError || error instanceof ClientAuthzError) {
-    res.status(error.status).json({ error: error.message, code: error.code });
+    res.status(error.status).json({ error: error.message, code: error.code, ...state });
     return;
   }
   if (error instanceof RequestActionValidationError) {
-    res.status(error.status).json({ error: error.message });
+    res.status(error.status).json({ error: error.message, ...state });
     return;
   }
   if (error instanceof RequestQueueError) {
     if (error.code === "not_found") {
-      res.status(404).json({ error: error.message });
+      res.status(404).json({ error: error.message, ...state });
       return;
     }
     if (error.code === "invalid_status") {
-      res.status(409).json({ error: error.message, status: error.status });
+      res.status(409).json({ error: error.message, status: error.status, ...state });
       return;
     }
     // Bug: 58d93ee — surface invalid_command as 422 Unprocessable Entity so
     // callers (including the dashboard) receive the specific error message
     if (error.code === "invalid_command") {
-      res.status(422).json({ error: error.message });
+      res.status(422).json({ error: error.message, ...state });
       return;
     }
     if (error.code === "merge_conflict") {
-      res.status(409).json({ error: error.message, check: error.details });
+      res.status(409).json({ error: error.message, check: error.details, ...state });
       return;
     }
     if (error.code === "merge_check_failed") {
-      res.status(422).json({ error: error.message, check: error.details });
+      res.status(422).json({ error: error.message, check: error.details, ...(error.refusal ? { refusal: error.refusal } : {}), ...state });
       return;
     }
     if (error.code === "requester_control_required" || error.code === "custody_required" ||
         error.code === "operator_required") {
       const details = error.details && typeof error.details === "object" ? error.details : {};
-      res.status(403).json({ error: error.message, code: error.code, ...details });
+      res.status(403).json({ error: error.message, code: error.code, ...details, ...state });
       return;
     }
     if (error.code === "custody_conflict" || error.code === "lifecycle_conflict" ||
         error.code === "lifecycle_precondition_required" || error.code === "recovery_refused" || error.code === "approval_required") {
-      res.status(409).json({ error: error.message, code: error.code });
+      res.status(409).json({ error: error.message, code: error.code, ...state });
       return;
     }
     if (error.code === "issue_accounting_refused") {
-      res.status(422).json({ error: error.message, code: error.code, issue_accounting: error.details });
+      res.status(422).json({ error: error.message, code: error.code, issue_accounting: error.details, ...state });
       return;
     }
     if (error.code === "action_disposition_required" || error.code === "target_mismatch") {
-      res.status(422).json({ error: error.message, code: error.code });
+      res.status(422).json({ error: error.message, code: error.code, ...state });
       return;
     }
   } else if (isHttpError(error)) {
     // The queue's validation refusals (for example a malformed canonical
     // change message) carry their own status and actionable text.
-    res.status(error.status).json({ error: error.message });
+    res.status(error.status).json({ error: error.message, ...state });
     return;
   }
 
   if (error instanceof UserRegistryError) {
-    res.status(error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : 400).json({ error: error.message, code: error.code });
+    res.status(error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : 400).json({ error: error.message, code: error.code, ...state });
     return;
   }
   sendUnexpectedError(res, error, "request");
