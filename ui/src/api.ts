@@ -4714,18 +4714,20 @@ function inheritedTags(value: unknown): InheritedTag[] {
   });
 }
 
+/** What a briefing read shows: a round, or the default with none; a submitted set always names its round. */
+export type BriefingReadTarget = { roundId: string | null; submissionId?: undefined } | { roundId: string; submissionId: string };
+
 export async function getBriefing(
   briefingId: string,
-  roundId?: string | null,
-  submissionId?: string | null,
+  target: BriefingReadTarget,
   signal?: AbortSignal,
   displayContext?: { groupId: string; proposalBundleId: string | null },
   comparisonCommit?: string | null,
 ): Promise<BriefingProjection> {
   const params = new URLSearchParams();
-  if (roundId) params.set('round', roundId);
+  if (target.roundId) params.set('round', target.roundId);
   if (comparisonCommit) params.set('comparison_commit', comparisonCommit);
-  if (submissionId) params.set('submission', submissionId);
+  if (target.submissionId) params.set('submission', target.submissionId);
   if (displayContext) {
     params.set('group', displayContext.groupId);
     if (displayContext.proposalBundleId) params.set('proposal', displayContext.proposalBundleId);

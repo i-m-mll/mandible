@@ -2,20 +2,23 @@
 import { useRef } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { render, cleanup, fireEvent, waitFor } from './helpers/dom';
-import { usePersistedScrollPosition, type ScrollRestoration } from '../ui/src/hooks/usePersistedScrollPosition';
+import { usePersistedScrollPosition, type ScrollLifetime, type ScrollRestoration } from '../ui/src/hooks/usePersistedScrollPosition';
 
 let maxScroll = 1000;
-function Body({ scope, content = 'Review content', restoration }: { scope: string; content?: string; restoration?: ScrollRestoration }) {
+let shown = true;
+let resizeCallbacks: Array<() => void> = [];
+const resized = () => { for (const callback of [...resizeCallbacks]) callback(); };
+function Body({ scope, content = 'Review content', restoration, lifetime }: { scope: string; content?: string; restoration?: ScrollRestoration; lifetime?: ScrollLifetime }) {
   const ref = useRef<HTMLDivElement>(null);
-  usePersistedScrollPosition(ref, scope, restoration);
+  usePersistedScrollPosition(ref, scope, restoration, lifetime);
   return <div ref={node => {
     ref.current = node;
     if (!node || Object.hasOwn(node, 'scrollHeight')) return;
     let top = 0;
     Object.defineProperties(node, {
-      scrollHeight: { get: () => maxScroll + 300 },
-      clientHeight: { get: () => 300 },
-      scrollTop: { get: () => top, set: value => { top = Math.max(0, Math.min(value, maxScroll)); } },
+      scrollHeight: { get: () => shown ? maxScroll + 300 : 0 },
+      clientHeight: { get: () => shown ? 300 : 0 },
+      scrollTop: { get: () => shown ? top : (top = 0), set: value => { top = shown ? Math.max(0, Math.min(value, maxScroll)) : 0; } },
     });
   }} data-testid="body">{content}</div>;
 }
@@ -27,9 +30,35 @@ beforeEach(() => {
     setItem: (key: string, value: string) => rows.set(key, value),
   } });
   maxScroll = 1000;
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  shown = true;
+  resizeCallbacks = [];
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: () => void) {}
+    observe() { if (!resizeCallbacks.includes(this.callback)) resizeCallbacks.push(this.callback); }
+    unobserve() {}
+    disconnect() { resizeCallbacks = resizeCallbacks.filter(callback => callback !== this.callback); }
+  });
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.sessionStorage.clear(); });
+
+it('keeps an app-session position apart from durable storage, restores it on remount and when the hidden owner is shown again', () => {
+  const view = render(<Body scope="briefing:round-1" lifetime="app-session" />);
+  const body = view.getByTestId('body');
+  body.scrollTop = 184;
+  fireEvent.scroll(body);
+  expect(window.localStorage.getItem('briefing:round-1')).toBeNull();
+  shown = false;
+  resized();
+  fireEvent.scroll(body);
+  shown = true;
+  resized();
+  expect(body.scrollTop).toBe(184);
+  view.rerender(<Body scope="briefing:round-2" lifetime="app-session" />);
+  expect(body.scrollTop).toBe(0);
+  view.unmount();
+  const revisit = render(<Body scope="briefing:round-1" lifetime="app-session" />);
+  expect(revisit.getByTestId('body').scrollTop).toBe(184);
+});
 
 it('flushes actual movement synchronously and restores independent request/tab offsets across refetch, selection and remount', () => {
   const view = render(<Body scope="request-a:info" />);

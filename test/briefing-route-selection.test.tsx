@@ -8,7 +8,7 @@ import type { CollectionShellProps } from '../ui/src/views/feedback/CollectionSh
 import { queryClient } from '../ui/src/query/client';
 import { routeFromUrl } from '../ui/src/routing';
 import { BriefingView, warmInitialData } from '../ui/src/views/briefing';
-import { BRIEFING_VIEW_STATE_KEY } from '../ui/src/views/feedback/collection-view-state';
+import { BRIEFING_VIEW_STATE_KEY, briefingSelectedRound } from '../ui/src/views/feedback/collection-view-state';
 
 const query = vi.hoisted(() => ({ data: undefined as BriefingSidebarSnapshot | undefined,
   error: null as Error | null, isFetching: true, refetch: vi.fn(async () => undefined) }));
@@ -71,7 +71,10 @@ beforeEach(() => {
     setItem: (key: string, value: string) => values.set(key, value),
   } });
   window.localStorage.setItem(BRIEFING_VIEW_STATE_KEY, JSON.stringify({ selectedCollectionId: 'briefing:saved',
-    selectedRoundIds: { 'briefing:saved': 'saved-round', 'briefing:target-one': 'old-target-round' }, search: 'kept' }));
+    search: 'kept' }));
+  window.sessionStorage.clear();
+  briefingSelectedRound.set('briefing:saved', 'saved-round');
+  briefingSelectedRound.set('briefing:target-one', 'old-target-round');
   query.data = undefined; query.error = null; query.isFetching = true;
 });
 afterEach(() => {

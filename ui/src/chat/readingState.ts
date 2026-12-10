@@ -1,5 +1,5 @@
 import type { ConversationSourceCoordinate } from '../query/conversationData';
-import { getWindowHost } from '../api';
+import { appSessionStore, type AppSessionStore } from '../app-session-storage';
 
 export type RowReadingAnchor = { kind: 'row'; rowKey: string; memberKey: string; position: number | null; offset: number };
 export type ReadingAnchor = RowReadingAnchor | (ConversationSourceCoordinate & { kind: 'source' });
@@ -11,31 +11,20 @@ export type ReadingState = {
   anchor: ReadingAnchor | null;
   disclosures: Record<string, boolean>;
 };
-const key = (id: string) => `mandible:chat-reading:${id}`;
-const sessionKey = 'mandible:chat-reading-session';
+const PREFIX = 'mandible:chat-reading:';
 let retiredDurableChoices = false;
-function storage(): Storage {
+function store(): AppSessionStore {
   if (!retiredDurableChoices) {
     retiredDurableChoices = true;
     try {
-      for (const name of Object.keys(window.localStorage)) if (name.startsWith('mandible:chat-reading:')) window.localStorage.removeItem(name);
+      for (const name of Object.keys(window.localStorage)) if (name.startsWith(PREFIX)) window.localStorage.removeItem(name);
     } catch { /* Retiring inaccessible durable choices must not prevent session storage. */ }
   }
-  const host = getWindowHost();
-  const store = window.sessionStorage;
-  if (host.kind === 'browser') return store;
-  const session = host.sessionId;
-  if (store.getItem(sessionKey) !== session) {
-    // Native WebKit may restore storage after relaunch. Only this feature's
-    // choices belong to the process lifetime; other session state is untouched.
-    for (const name of Object.keys(store)) if (name.startsWith('mandible:chat-reading:')) store.removeItem(name);
-    store.setItem(sessionKey, session);
-  }
-  return store;
+  return appSessionStore(PREFIX);
 }
 export function readReadingState(conversationId: string): ReadingState | null {
   try {
-    const value = JSON.parse(storage().getItem(key(conversationId)) ?? 'null');
+    const value = JSON.parse(store().get(conversationId) ?? 'null');
     if (value?.version !== 4 || typeof value.positionSpaceId !== 'string' || typeof value.following !== 'boolean') return null;
     if (!value.disclosures || typeof value.disclosures !== 'object' || Array.isArray(value.disclosures)) return null;
     const anchor = value.anchor;
@@ -53,6 +42,5 @@ export function readReadingState(conversationId: string): ReadingState | null {
   } catch { return null; }
 }
 export function writeReadingState(conversationId: string, value: ReadingState): void {
-  try { storage().setItem(key(conversationId), JSON.stringify(value)); }
-  catch { /* Storage may be unavailable; reading remains usable. */ }
+  store().set(conversationId, JSON.stringify(value));
 }
