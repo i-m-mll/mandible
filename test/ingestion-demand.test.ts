@@ -7,6 +7,8 @@ import { IngestionActor } from "../src/ingestion-actor.js";
 import { setDb, type Db } from "../src/db.js";
 import { startIngestion, stopIngestionGracefully, triggerExactPathIngest, triggerTargetedIngest } from "../src/ingestion.js";
 import { waitUntil } from "./helpers/wait-until.js";
+import { registerHookRoutes } from "../src/routes/hooks.js";
+import { Router } from "../src/server.js";
 
 vi.mock("../src/ingestion-actor.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/ingestion-actor.js")>();
@@ -90,6 +92,31 @@ describe("selected source demand through the ingestion actor", () => {
     expect(blocks(f.db, selected)).toBe(1);
     expect(f.observations.filter((event) => event.message === "source_start" && event.details.name === "selected.jsonl")
       .map((event) => event.details.bypassSameMtimeUnchanged)).toEqual([true]);
+  });
+
+  it("answers ingest hooks while the worker is busy and leaves a failed pass to the worker", async () => {
+    const f = fixture = setup();
+    await f.actor.close();
+    setDb(f.db);
+    startIngestion((level, message, details) => f.observations.push({ level, message, details: details ?? {} }),
+      { dbPath: path.join(f.root, "ledger.db"), background: false });
+    const held = f.source("held");
+    const nudged = f.source("nudged");
+    f.gate("before-held.jsonl");
+    const active = triggerTargetedIngest({ transcriptPath: held });
+    await f.barrier("before-held.jsonl");
+    f.gate("fail-nudged.jsonl");
+    const router = new Router();
+    registerHookRoutes(router);
+    expect(await router.invoke({ method: "POST", url: "/api/hooks/ingest-nudge", body: { transcriptPath: nudged } }))
+      .toMatchObject({ status: 202, body: { status: "queued", transcript_path: nudged } });
+    expect(await router.invoke({ method: "POST", url: "/api/hooks/statusline", body: { session_id: "nudged", transcript_path: nudged } }))
+      .toMatchObject({ status: 202, body: { ingest: { status: "queued", transcript_path: nudged } } });
+    f.release("before-held.jsonl");
+    await active;
+    await waitUntil(() => f.observations.some((event) => event.message === "ingestion_debounced_error"
+      && JSON.stringify(event.details.files) === JSON.stringify([nudged])), "the worker's log of the failed nudged pass");
+    expect(blocks(f.db, nudged)).toBe(0);
   });
 
   it.each(["reconcile", "full-ingest"] as const)("upgrades queued normal demand at the next %s source boundary", async (kind) => {

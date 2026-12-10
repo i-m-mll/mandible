@@ -390,6 +390,32 @@ describe("versioned conversation source reader", () => {
     db.close();
   });
 
+  it("checks a proved prefix by its last block while the live file grows during verification", async () => {
+    const db = migratedMemoryDb();
+    const filePath = rolloutPath();
+    const padding = { type: "response_item", timestamp: "2026-08-17T00:00:04Z",
+      payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "x".repeat(512 * 1024) }] } };
+    writeRecords(filePath, records([padding]));
+    const sealedBytes = fs.statSync(filePath).size;
+    const parsed = await parse(filePath);
+    insertConversation(db, "conversation-a", parsed);
+    await record(db, "conversation-a", filePath);
+    const line = (text: string) => `${JSON.stringify({ type: "response_item", timestamp: "2026-08-17T00:00:05Z",
+      payload: { type: "message", role: "assistant", content: [{ type: "output_text", text }] } })}\n`;
+    fs.appendFileSync(filePath, line("before the read"));
+
+    const reads: Array<{ position: number; length: number }> = [];
+    const result = await new ConversationSourceReader(db, { instrumentation: (read) => {
+      if (reads.length === 0) fs.appendFileSync(filePath, line("during verification"));
+      reads.push(read);
+    } }).readPage("conversation-a", { offset: 0, limit: 1 });
+
+    expect(result.status).toBe("source");
+    expect(reads.reduce((sum, read) => sum + read.length, 0)).toBeLessThan(16 * 1024);
+    expect(sealedBytes).toBeGreaterThan(512 * 1024);
+    db.close();
+  });
+
   it("rejects truncation, prepend, CRLF conversion, and replacement as stale locators", async () => {
     const db = migratedMemoryDb();
     const filePath = rolloutPath();
