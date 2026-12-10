@@ -4,7 +4,7 @@ import { requestChangesBuildInputs } from "../runtime-build-scope.js";
 import { latestCandidateAcceptances, type CandidateAcceptanceRead } from "../candidate-acceptance.js";
 import type { Db } from "../db.js";
 import type { MandibleRequest, RequestSummary, RequestConvergence } from "../types.js";
-import { listActiveRequests, mapRow, parseChangeReport } from "../request-row.js";
+import { listActiveRequests, mapRow, parseChangeReport, RESOLVED_REQUEST_STATUSES } from "../request-row.js";
 import { AttributionReadResolver, requestAttributionReadFields } from "../identity/read-projection.js";
 import { effectiveTagMembersSql } from "../tags/store.js";
 import type { Tag } from "../tags/tag.js";
@@ -62,7 +62,7 @@ export function listRequestHistorySummaries(db: Db, { limit = 50, type, tag }: R
   const rows = db
     .prepare(
       `SELECT ${REQUEST_HISTORY_SUMMARY_COLUMNS} FROM requests INDEXED BY idx_requests_history ` +
-        "WHERE status IN ('completed', 'failed', 'rejected', 'withdrawn', 'superseded', 'dismissed', 'returned') " +
+        `WHERE ${RESOLVED_REQUEST_STATUSES} ` +
         (type === undefined ? "" : "AND type = @type ") +
         (tag === undefined ? "" : `AND id IN (${effectiveTagMembersSql("request")}) `) +
         "ORDER BY resolved_at DESC LIMIT @limit"
