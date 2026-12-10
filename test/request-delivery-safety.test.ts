@@ -24,6 +24,15 @@ let queue: RequestQueue;
 let operatorId: string;
 let hookCalls: number;
 let executorCalls: number;
+type ExecutionResult = { exit_code: number; signal: null; stdout: string; stderr: string; output: string; started_at: number; finished_at: number };
+let heldExecutors: Array<(exitCode: number, output: string) => void> = [];
+/** Ends the executors this file's queues hold open with the result that was delivered with `setResult`. */
+function releaseExecutors(exitCode: number, output: string): void {
+  for (const release of heldExecutors.splice(0)) release(exitCode, output);
+}
+const heldExecutor = () => new Promise<ExecutionResult>(resolve => {
+  heldExecutors.push((exit_code, output) => resolve({ exit_code, signal: null, stdout: "", stderr: output, output, started_at: Date.now(), finished_at: Date.now() }));
+});
 
 beforeEach(() => {
   repo = createRequestCheckRepo();
@@ -32,10 +41,11 @@ beforeEach(() => {
   fs.appendFileSync(path.join(repo, ".git", "info", "exclude"), "\n.mandible-test-signing-key*\n");
   hookCalls = 0;
   executorCalls = 0;
+  heldExecutors = [];
   const hooks = createNoopHookManager();
   hooks.executeHooks = async () => { hookCalls += 1; return []; };
   queue = new RequestQueue({ db, hookManager: hooks, backgroundMaintenance: false,
-    executor: async () => { executorCalls += 1; return new Promise(() => {}); },
+    executor: async () => { executorCalls += 1; return heldExecutor(); },
   });
 });
 afterEach(async () => { vi.unstubAllEnvs(); (await queue.dispose()); db.close(); fs.rmSync(repo, { recursive: true, force: true }); });
@@ -364,12 +374,13 @@ describe("protected delivery evidence", () => {
   it("runs frozen native post-hooks once with original arguments and refuses changed hook bytes", async () => {
     (await queue.dispose());
     const hooks = createInstalledServiceHookManager(db);
-    queue = new RequestQueue({ db, hookManager: hooks, backgroundMaintenance: false, executor: async () => new Promise(() => {}) });
+    queue = new RequestQueue({ db, hookManager: hooks, backgroundMaintenance: false, executor: heldExecutor });
     for (const name of ["post-commit", "post-merge"]) fs.writeFileSync(path.join(repo, ".git", "hooks", name), `#!/bin/sh\nprintf '${name}:%s:%s:%s\\n' "$#" "\${1-}" "$(git rev-parse ORIG_HEAD)" >> .git/native-audit\n`, { mode: 0o755 });
     const request = (await submitMerge());
     await approveToExecutor(request.id);
     const publication = publishTestCandidate(db, repo, (await queue.getRequest(request.id))!);
     (await queue.setResult(request.id, 0, publication.output));
+    releaseExecutors(0, publication.output);
     await hooks.runPending((await queue.getRequest(request.id))!);
     expect(fs.readFileSync(path.join(repo, ".git", "native-audit"), "utf8")).toBe(`post-commit:0::${request.merge_preflight_base_sha}\npost-merge:1:0:${request.merge_preflight_base_sha}\n`);
     await hooks.runPending((await queue.getRequest(request.id))!);
@@ -520,6 +531,7 @@ describe("protected delivery evidence", () => {
     await approveAsFixtureOperator(queue, request.id, operatorId);
     const first = publishTestCandidate(db, repo, (await queue.getRequest(request.id))!);
     (await queue.setResult(request.id, 75, first.output.split("MANDIBLE_MERGE_RESULT")[0]!));
+    releaseExecutors(75, first.output.split("MANDIBLE_MERGE_RESULT")[0]!);
     commitOnBranch(repo, "feature/later", { "later.txt": "later bytes\n" });
     const later = (await queue.submit({ ...REQUEST_MERGE_REVIEW,  type: "merge", title: "Later publication", command: "mandible auth merge feature/later --into main", repo: path.basename(repo), cwd: repo, base_branch: "main", head_branch: "feature/later", merge_head_sha: git(repo, ["rev-parse", "feature/later"]), execution_mode: "local" }));
     await approveAsFixtureOperator(queue, later.id, operatorId);

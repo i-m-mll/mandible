@@ -239,13 +239,14 @@ for (const change of ["output", "authority", "lifecycle"] as const) {
 
 it("drains a held finite observation and ignores an executor released after database close", async () => {
   const f = await fixture();
-  await approveAsFixtureOperator(f.queue, f.request.id, f.signing.operatorId);
-  await f.ready;
-  const running = [...(f.queue as any).inFlight.values()];
+  // A projection reads the checkout only while its chain is idle, so the observation starts before the approval's turn.
   const held = holdChild((kind, program, args) => kind === "execFile" && program === "git" && args[0] === "status");
   const check = f.queue.checkMergeIndependence({ cwd: f.repo, repo: path.basename(f.repo), base_branch: "main", head_branch: "feature/target" });
   try {
     await reached(held, check);
+    await approveAsFixtureOperator(f.queue, f.request.id, f.signing.operatorId);
+    await f.ready;
+    const running = [...(f.queue as any).inFlight.values()];
     let disposed = false;
     const disposal = f.queue.dispose().then(() => { disposed = true; });
     await new Promise<void>(resolve => setImmediate(resolve));

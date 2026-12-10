@@ -133,6 +133,9 @@ export type RepoScan = z.infer<typeof REPO_SCAN_PAYLOAD>;
 export const REPOS_SCAN_SKIP_WINDOW_MS = 30_000;
 /** How long a merge approval's Touch ID sheet stays open; the helper is cancelled when it closes. */
 export const OPERATOR_PROOF_WINDOW_MS = 60_000;
+/** The steps a merge approval reports before its Touch ID sheet resolves, as `request:approval_phase`. */
+export const APPROVAL_PHASES = ["awaiting_publication", "updating_candidate", "awaiting_signature"] as const;
+export type ApprovalPhase = (typeof APPROVAL_PHASES)[number];
 
 const BADGE_COUNT = z.number().int().nonnegative();
 export const DASHBOARD_BADGE_COUNTS = z.object({

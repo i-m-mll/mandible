@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import type { ApprovalPhase } from '../../../../src/contracts';
 import type { SigningRefusalCode } from '../../../../src/operator-signing/authority';
 import type { SubmissionAttestationView } from '../../../../src/feedback/review-attestation';
 import { ApiError } from '../../api';
@@ -12,7 +13,7 @@ import type { IdentityEvidence } from './DetailHeaderIdentity';
 export type SignedVerb = 'approve' | 'return' | 'send';
 
 /** Where a signed action stands before its Touch ID sheet resolves; the daemon reports the steps an approval takes first. */
-export type SigningStep = 'checking' | 'updating_candidate' | 'awaiting_signature';
+export type SigningStep = 'checking' | ApprovalPhase;
 
 type SigningRefusal = {
   title: string;
@@ -153,6 +154,7 @@ export function useSignedActions(): SignedActions {
 function stepTitle(state: Extract<SignedActionState, { kind: 'signing' }>): string {
   switch (state.step) {
     case 'checking': return 'Checking the request…';
+    case 'awaiting_publication': return 'Waiting for the merge in progress…';
     case 'updating_candidate': return 'Base moved; updating the merge…';
     case 'awaiting_signature': return `Touch ID to ${state.verb}`;
   }
