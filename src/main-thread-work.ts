@@ -25,8 +25,22 @@ export interface Work {
 
 export type LoopHolder = EventLoopHolder;
 
+/**
+ * How the main thread spent stalled wall time: CPU near wall time means it was
+ * computing; CPU far below it means it waited (I/O, page faults, a lock, or
+ * descheduling). Page faults and context switches are process-wide.
+ */
+export interface LoopUsage {
+  /** Wall time of the stalled turns, timer interval included. */
+  wall_ms: number;
+  /** CPU time the main thread used in them, user and system. */
+  cpu_ms: number;
+  major_page_faults: number;
+  involuntary_context_switches: number;
+}
+
 /** One stalled turn: the loop was unavailable for `ms` beyond its timer interval. */
-export interface LoopStall {
+export interface LoopStall extends LoopUsage {
   ms: number;
   holders: LoopHolder[];
   unattributed_ms: number;
@@ -37,7 +51,7 @@ export interface LoopStall {
 }
 
 /** Holders of the stalled turns in one health window. */
-export interface StallAttribution {
+export interface StallAttribution extends LoopUsage {
   stalled_ms: number;
   /**
    * Top holders across the window's stalled turns. Statements run outside any
@@ -184,9 +198,22 @@ function labelledMs(charges: Map<string, Charge>): number {
  * Detects stalled turns with a drift timer and keeps the holders of each one.
  * The charges made between two ticks belong to the turn the second tick ends.
  */
+interface UsageSample { at: number; cpuUs: number; majorFaults: number; involuntarySwitches: number }
+
+function usageSample(): UsageSample {
+  const cpu = process.threadCpuUsage();
+  const usage = process.resourceUsage();
+  return { at: performance.now(), cpuUs: cpu.user + cpu.system, majorFaults: usage.majorPageFault, involuntarySwitches: usage.involuntaryContextSwitches };
+}
+
+function emptyUsage(): LoopUsage {
+  return { wall_ms: 0, cpu_ms: 0, major_page_faults: 0, involuntary_context_switches: 0 };
+}
+
 export class StallAttributor {
   private timer: ReturnType<typeof setInterval> | null = null;
-  private lastTickAt = performance.now();
+  private last: UsageSample = usageSample();
+  private windowUsage = emptyUsage();
   private windowCharges = new Map<string, Charge>();
   private windowStalledMs = 0;
   private windowStalls: LoopStall[] = [];
@@ -195,7 +222,7 @@ export class StallAttributor {
 
   start(): void {
     if (this.timer || !enabled) return;
-    this.lastTickAt = performance.now();
+    this.last = usageSample();
     sinceTick = new Map();
     this.timer = setInterval(() => this.tick(), this.intervalMs);
     this.timer.unref();
@@ -214,8 +241,12 @@ export class StallAttributor {
       holders: holdersOf(this.windowCharges, TOP_HOLDERS),
       unattributed_ms: roundMs(Math.max(0, this.windowStalledMs - labelledMs(this.windowCharges))),
       ...sqlTotals(this.windowCharges),
+      ...this.windowUsage,
+      wall_ms: roundMs(this.windowUsage.wall_ms),
+      cpu_ms: roundMs(this.windowUsage.cpu_ms),
       stalls: this.windowStalls,
     };
+    this.windowUsage = emptyUsage();
     this.windowCharges = new Map();
     this.windowStalledMs = 0;
     this.windowStalls = [];
@@ -223,12 +254,23 @@ export class StallAttributor {
   }
 
   private tick(): void {
-    const now = performance.now();
-    const stalledMs = now - this.lastTickAt - this.intervalMs;
-    this.lastTickAt = now;
+    const sample = usageSample();
+    const previous = this.last;
+    this.last = sample;
+    const stalledMs = sample.at - previous.at - this.intervalMs;
     const charges = sinceTick;
     sinceTick = new Map();
     if (stalledMs < this.stallMs) return;
+    const usage: LoopUsage = {
+      wall_ms: roundMs(sample.at - previous.at),
+      cpu_ms: roundMs((sample.cpuUs - previous.cpuUs) / 1000),
+      major_page_faults: sample.majorFaults - previous.majorFaults,
+      involuntary_context_switches: sample.involuntarySwitches - previous.involuntarySwitches,
+    };
+    this.windowUsage.wall_ms += sample.at - previous.at;
+    this.windowUsage.cpu_ms += (sample.cpuUs - previous.cpuUs) / 1000;
+    this.windowUsage.major_page_faults += usage.major_page_faults;
+    this.windowUsage.involuntary_context_switches += usage.involuntary_context_switches;
     this.windowStalledMs += stalledMs;
     for (const [label, entry] of charges) {
       const total = this.windowCharges.get(label);
@@ -243,6 +285,7 @@ export class StallAttributor {
       holders: holdersOf(charges, TURN_HOLDERS),
       unattributed_ms: roundMs(Math.max(0, stalledMs - labelledMs(charges))),
       ...sqlTotals(charges),
+      ...usage,
     });
     this.windowStalls.sort((a, b) => b.ms - a.ms).splice(RETAINED_STALLS);
   }

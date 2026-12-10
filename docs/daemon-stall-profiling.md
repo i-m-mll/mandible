@@ -40,18 +40,15 @@ The daemon names the work that held its loop (`src/main-thread-work.ts`). Every 
 A 20 ms drift timer divides time into turns. A turn whose delay reaches the stall budget keeps its charges, and each 30 s window's `daemon_event_loop_stall` line carries:
 
 - `stalled_ms`: the delay of the window's stalled turns;
-- `holders`: the top labels across them, each with `on_loop_ms`, `sql_ms`
-  (SQLite execution), `lock_wait_ms` (SQLite waiting for a database lock) and
-  `slowest_sql`, a prefix of its slowest statement;
+- `holders`: the top labels across them, each with `on_loop_ms`, `sql_ms` (SQLite execution), `lock_wait_ms` (SQLite waiting for a database lock) and `slowest_sql`, a prefix of its slowest statement;
 - `sql_ms` and `lock_wait_ms`: the same split over all stalled turns;
-- `unattributed_ms`: stalled time no label accounts for. SQL run outside any
-  label appears as the holder `unlabelled` and counts here;
-- `stalls`: the eight longest stalled turns, each with its own holders and
-  unattributed time.
+- `wall_ms` and `cpu_ms`: the stalled turns' wall time and the main thread's CPU time in them (`process.threadCpuUsage`). CPU near wall time means the thread was computing; far below it, it was waiting: on I/O, a page fault, a lock, or the scheduler. `major_page_faults` and `involuntary_context_switches` over the same turns (process-wide, from `process.resourceUsage`) say which;
+- `unattributed_ms`: stalled time no label accounts for. SQL run outside any label appears as the holder `unlabelled` and counts here;
+- `stalls`: the eight longest stalled turns, each with its own holders and unattributed time, SQL split and usage figures.
 
 Lock waits are measurable because `src/sqlite.ts` waits for a lock itself at the start of an autocommit statement, which has made no change when it fails with `SQLITE_BUSY`, for up to the connection's busy timeout (`PRAGMA busy_timeout` reads and sets that value). Inside a transaction, in a script of several statements, and in a blocking `wal_checkpoint`, SQLite's own busy handler waits instead, because a retry could repeat work or a checkpoint would report "busy" rather than fail; those waits count as execution.
 
-The `daemon-event-loop-stall` incident records the raising window's holders, `stalled_ms`, `unattributed_ms`, `sql_ms` and `lock_wait_ms`. Each `http_request` line carries the request's `on_loop_ms` beside its `duration_ms`, so queueing behind other work is the difference.
+The `daemon-event-loop-stall` incident records the raising window's holders, `stalled_ms`, `unattributed_ms`, `sql_ms`, `lock_wait_ms`, `stalled_wall_ms`, `stalled_cpu_ms`, `major_page_faults` and `involuntary_context_switches`. Each `http_request` line carries the request's `on_loop_ms` beside its `duration_ms`, so queueing behind other work is the difference.
 
 ## Recover convergence after a repair
 
@@ -136,10 +133,7 @@ The instance runs with role `test` and a private `HOME`, so every path it derive
 Take a snapshot once and reuse it, so runs compare the same data:
 
 ```sh
-mandible db backup daemon-load   # prints the .db.zst it wrote P=~/.claude/projects/-Users-mll-dev-feedbax bun scripts/daemon-load.ts --snapshot <file> \
-  --transcript $P/3c3f9fb9-0671-4eb6-997e-6e51b92af66a \
-  --transcript $P/5806137d-2f34-4b39-8232-619f3ef8d7cf \
-  --from 2026-12-10T04:12:00Z --speed 10 > load.json
+mandible db backup daemon-load   # prints the .db.zst it wrote P=~/.claude/projects/-Users-mll-dev-feedbax bun scripts/daemon-load.ts --snapshot <file> \ --transcript $P/3c3f9fb9-0671-4eb6-997e-6e51b92af66a \ --transcript $P/5806137d-2f34-4b39-8232-619f3ef8d7cf \ --from 2026-12-10T04:12:00Z --speed 10 > load.json
 ```
 
 That is the reference run: the 10 Dec incident window of the Feedbax coordinator and its fan-out. The transcripts stay on this machine. Preparing the copy and the structure cache takes about five minutes and needs about 6 GB free; `--keep` keeps the run directory with the daemon's log. `--checkout <dir>` runs another checkout's daemon under the same load, for example a branch under review, while the load script stays this one.
