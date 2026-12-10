@@ -30,6 +30,10 @@ export interface LoopStall {
   ms: number;
   holders: LoopHolder[];
   unattributed_ms: number;
+  /** Time SQLite calls spent executing, lock waits excluded. */
+  sql_ms: number;
+  /** Time SQLite calls spent waiting for a database lock. */
+  lock_wait_ms: number;
 }
 
 /** Holders of the stalled turns in one health window. */
@@ -41,6 +45,8 @@ export interface StallAttribution {
    */
   holders: LoopHolder[];
   unattributed_ms: number;
+  sql_ms: number;
+  lock_wait_ms: number;
   /** The longest stalled turns, each with its own holders. */
   stalls: LoopStall[];
 }
@@ -51,7 +57,7 @@ const TOP_HOLDERS = 5;
 const TURN_HOLDERS = 3;
 const RETAINED_STALLS = 8;
 
-interface Charge { ms: number; slowestSqlMs: number; slowestSql: string | null }
+interface Charge { ms: number; sqlMs: number; lockWaitMs: number; slowestSqlMs: number; slowestSql: string | null }
 
 const enabled = isMainThread;
 const context = new AsyncLocalStorage<Work>();
@@ -62,7 +68,7 @@ let sinceTick = new Map<string, Charge>();
 function charge(work: Work | null, ms: number): Charge {
   const label = work?.label ?? UNLABELLED;
   let entry = sinceTick.get(label);
-  if (!entry) sinceTick.set(label, entry = { ms: 0, slowestSqlMs: 0, slowestSql: null });
+  if (!entry) sinceTick.set(label, entry = { ms: 0, sqlMs: 0, lockWaitMs: 0, slowestSqlMs: 0, slowestSql: null });
   entry.ms += ms;
   for (let owner = work; owner; owner = owner.parent) owner.onLoopMs += ms;
   return entry;
@@ -79,11 +85,23 @@ function enter(work: Work | null): number {
 function exit(startedAt: number, sql: string | null): void {
   const now = performance.now();
   const entry = charge(frames.pop()!, now - frameStartedAt);
-  if (sql !== null && now - startedAt > entry.slowestSqlMs) {
-    entry.slowestSqlMs = now - startedAt;
-    entry.slowestSql = sql;
+  if (sql !== null) {
+    entry.sqlMs += now - startedAt;
+    if (now - startedAt > entry.slowestSqlMs) {
+      entry.slowestSqlMs = now - startedAt;
+      entry.slowestSql = sql;
+    }
   }
   frameStartedAt = now;
+}
+
+/** Record that the innermost blocking call spent `ms` of its time waiting for a database lock. */
+export function chargeLockWait(ms: number): void {
+  if (!enabled || frames.length === 0) return;
+  const label = frames[frames.length - 1]?.label ?? UNLABELLED;
+  let entry = sinceTick.get(label);
+  if (!entry) sinceTick.set(label, entry = { ms: 0, sqlMs: 0, lockWaitMs: 0, slowestSqlMs: 0, slowestSql: null });
+  entry.lockWaitMs += ms;
 }
 
 /** The work the current code runs for: the innermost synchronous frame, else the async context. */
@@ -140,7 +158,20 @@ function holdersOf(charges: Map<string, Charge>, limit: number): LoopHolder[] {
   return [...charges]
     .sort(([, a], [, b]) => b.ms - a.ms)
     .slice(0, limit)
-    .map(([label, entry]) => ({ label, on_loop_ms: roundMs(entry.ms), slowest_sql: entry.slowestSql === null ? null : sqlPrefix(entry.slowestSql) }));
+    .map(([label, entry]) => ({
+      label,
+      on_loop_ms: roundMs(entry.ms),
+      sql_ms: roundMs(entry.sqlMs - entry.lockWaitMs),
+      lock_wait_ms: roundMs(entry.lockWaitMs),
+      slowest_sql: entry.slowestSql === null ? null : sqlPrefix(entry.slowestSql),
+    }));
+}
+
+function sqlTotals(charges: Map<string, Charge>): { sql_ms: number; lock_wait_ms: number } {
+  let sqlMs = 0;
+  let lockWaitMs = 0;
+  for (const entry of charges.values()) { sqlMs += entry.sqlMs; lockWaitMs += entry.lockWaitMs; }
+  return { sql_ms: roundMs(sqlMs - lockWaitMs), lock_wait_ms: roundMs(lockWaitMs) };
 }
 
 function labelledMs(charges: Map<string, Charge>): number {
@@ -182,6 +213,7 @@ export class StallAttributor {
       stalled_ms: roundMs(this.windowStalledMs),
       holders: holdersOf(this.windowCharges, TOP_HOLDERS),
       unattributed_ms: roundMs(Math.max(0, this.windowStalledMs - labelledMs(this.windowCharges))),
+      ...sqlTotals(this.windowCharges),
       stalls: this.windowStalls,
     };
     this.windowCharges = new Map();
@@ -202,12 +234,15 @@ export class StallAttributor {
       const total = this.windowCharges.get(label);
       if (!total) { this.windowCharges.set(label, { ...entry }); continue; }
       total.ms += entry.ms;
+      total.sqlMs += entry.sqlMs;
+      total.lockWaitMs += entry.lockWaitMs;
       if (entry.slowestSqlMs > total.slowestSqlMs) { total.slowestSqlMs = entry.slowestSqlMs; total.slowestSql = entry.slowestSql; }
     }
     this.windowStalls.push({
       ms: roundMs(stalledMs),
       holders: holdersOf(charges, TURN_HOLDERS),
       unattributed_ms: roundMs(Math.max(0, stalledMs - labelledMs(charges))),
+      ...sqlTotals(charges),
     });
     this.windowStalls.sort((a, b) => b.ms - a.ms).splice(RETAINED_STALLS);
   }

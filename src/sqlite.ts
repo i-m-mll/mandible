@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { spawnSync } from "./sync-child.js";
-import { timeBlocking } from "./main-thread-work.js";
+import { chargeLockWait, timeBlocking } from "./main-thread-work.js";
 
 interface NativeStatement {
   sourceSQL: string;
@@ -63,6 +63,30 @@ function sqliteCall<T>(call: () => T): T {
     throw error;
   }
 }
+/** SQLite's own busy handler backs off on this schedule, in ms; the last step repeats. */
+const BUSY_DELAYS_MS = [1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50, 100];
+const sleeper = new Int32Array(new SharedArrayBuffer(4));
+/**
+ * Make `call`, retrying while the database is locked, for up to the
+ * connection's busy timeout. SQLite's own busy handler is off on every
+ * connection, so a lock wait happens here, where it is charged as lock wait
+ * rather than as execution. A call is retried only when it is the start of an
+ * autocommit statement: one that failed with SQLITE_BUSY has made no change.
+ */
+function lockingCall<T>(call: () => T, retryable: boolean, busyTimeoutMs: number): T {
+  if (!retryable) return sqliteCall(call);
+  const startedAt = performance.now();
+  for (let attempt = 0; ; attempt += 1) {
+    try { return sqliteCall(call); } catch (error) {
+      if (!(error instanceof SqliteError && error.primaryCode === 5)) throw error;
+      const remaining = busyTimeoutMs - (performance.now() - startedAt);
+      if (remaining <= 0) throw error;
+      const sleptAt = performance.now();
+      Atomics.wait(sleeper, 0, 0, Math.min(BUSY_DELAYS_MS[attempt] ?? 100, remaining));
+      chargeLockWait(performance.now() - sleptAt);
+    }
+  }
+}
 function valueForApplication(value: any): any {
   if (ArrayBuffer.isView(value)) return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
   if (typeof value === "bigint" && value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER)) return Number(value);
@@ -79,27 +103,32 @@ export class SqliteStatement<Params = unknown> {
   declare readonly parameterType?: Params;
   private readonly bindings: SqliteBindings;
   private readonly sql: string;
-  constructor(private readonly native: NativeStatement) {
+  constructor(private readonly native: NativeStatement, private readonly db: SqliteDatabase) {
     this.sql = native.sourceSQL;
     this.bindings = new SqliteBindings(this.sql);
     native.setReadBigInts(true);
     native.setAllowBareNamedParameters(false);
     native.setAllowUnknownNamedParameters(false);
   }
-  get(...values: any[]): any { return timeBlocking(() => sqliteCall(() => rowForApplication(this.native.get(...this.bindings.resolve(values)))), this.sql); }
-  all(...values: any[]): any[] { return timeBlocking(() => sqliteCall(() => this.native.all(...this.bindings.resolve(values)).map(rowForApplication)), this.sql); }
+  private call<T>(call: () => T): T {
+    return timeBlocking(() => this.db.lockingCall(call), this.sql);
+  }
+  get(...values: any[]): any { return this.call(() => rowForApplication(this.native.get(...this.bindings.resolve(values)))); }
+  all(...values: any[]): any[] { return this.call(() => this.native.all(...this.bindings.resolve(values)).map(rowForApplication)); }
   run(...values: any[]) {
-    return timeBlocking(() => sqliteCall(() => {
+    return this.call(() => {
       const result = this.native.run(...this.bindings.resolve(values));
       return { changes: Number(result.changes), lastInsertRowid: valueForApplication(result.lastInsertRowid) as number | bigint };
-    }), this.sql);
+    });
   }
   *iterate(...values: any[]): Iterable<any> {
     const sql = this.sql;
     const iterator = timeBlocking(() => sqliteCall(() => this.native.iterate(...this.bindings.resolve(values))[Symbol.iterator]()), sql);
+    let first = true;
     try {
       for (;;) {
-        const item = timeBlocking(() => sqliteCall(() => iterator.next()), sql);
+        const item = first ? this.call(() => iterator.next()) : timeBlocking(() => sqliteCall(() => iterator.next()), sql);
+        first = false;
         if (item.done) return;
         yield rowForApplication(item.value);
       }
@@ -125,18 +154,20 @@ export default class SqliteDatabase {
   private readonly commitCallbacks: Array<{ callbacks: Array<() => void>; managed: boolean }> = [];
   readonly name: string;
   readonly readonly: boolean;
+  private busyTimeoutMs: number;
   constructor(filename: string = ":memory:", options: SqliteOpenOptions = {}) {
     if (filename.startsWith("file:") || filename.includes("?")) throw new Error("SQLite requires a plain path, not a URI filename");
     if (filename !== ":memory:") assertNotProductionDbUnderTest(filename);
     if (options.fileMustExist && !fs.existsSync(filename)) throw new Error(`Database does not exist: ${filename}`);
     this.name = filename;
     this.readonly = options.readonly ?? false;
+    this.busyTimeoutMs = options.timeout ?? 5000;
     if (!runtimeConfigured) {
       configureSqliteRuntime(DatabaseSync);
       runtimeConfigured = true;
     }
     this.native = sqliteCall(() => new DatabaseSync(filename, { readOnly: this.readonly, enableForeignKeyConstraints: true, allowExtension: false })) as unknown as NativeDatabase;
-    try { this.exec(`PRAGMA busy_timeout = ${options.timeout ?? 5000}`); }
+    try { this.native.exec("PRAGMA busy_timeout = 0"); }
     catch (error) { this.native.close(); throw error; }
   }
   static fromSnapshot(bytes: Uint8Array): SqliteDatabase {
@@ -148,8 +179,25 @@ export default class SqliteDatabase {
   get inTransaction() { return this.native.isTransaction; }
   get open() { return this.native.isOpen; }
   close() { this.statements.clear(); return sqliteCall(() => this.native.close()); }
-  exec(sql: string): this { timeBlocking(() => sqliteCall(() => this.native.exec(sql)), sql); return this; }
-  prepare(sql: string): SqliteStatement { return new SqliteStatement(sqliteCall(() => this.native.prepare(sql))); }
+  /** Make one call that may wait for a lock; see `lockingCall`. Only the start of an autocommit statement is retried. */
+  lockingCall<T>(call: () => T): T { return lockingCall(call, !this.native.isTransaction, this.busyTimeoutMs); }
+  /**
+   * A script of several statements is run with SQLite's own busy handler,
+   * because a retry would repeat the statements that already committed; its
+   * lock waits count as execution.
+   */
+  exec(sql: string): this {
+    const script = sql.trim().replace(/;$/, "").includes(";");
+    if (!script || this.native.isTransaction) {
+      timeBlocking(() => this.lockingCall(() => this.native.exec(sql)), sql);
+      return this;
+    }
+    this.native.exec(`PRAGMA busy_timeout = ${this.busyTimeoutMs}`);
+    try { timeBlocking(() => sqliteCall(() => this.native.exec(sql)), sql); }
+    finally { this.native.exec("PRAGMA busy_timeout = 0"); }
+    return this;
+  }
+  prepare(sql: string): SqliteStatement { return new SqliteStatement(this.lockingCall(() => this.native.prepare(sql)), this); }
   /** A statement prepared once per connection for this SQL text; for hot paths with constant SQL. Do not change its return mode. */
   statement(sql: string): SqliteStatement {
     let statement = this.statements.get(sql);
@@ -157,6 +205,11 @@ export default class SqliteDatabase {
     return statement;
   }
   pragma(sql: string, options: { simple?: boolean } = {}): any {
+    const busyTimeout = /^\s*busy_timeout\s*(?:=\s*(\d+)\s*)?$/i.exec(sql);
+    if (busyTimeout) {
+      if (busyTimeout[1] !== undefined) this.busyTimeoutMs = Number(busyTimeout[1]);
+      return options.simple ? this.busyTimeoutMs : [{ timeout: this.busyTimeoutMs }];
+    }
     const statement = this.prepare(`PRAGMA ${sql}`);
     if (options.simple) { const row = statement.arrays().get(); return row?.[0]; }
     return statement.all();
@@ -171,12 +224,12 @@ export default class SqliteDatabase {
     if (tail.trim()) {
       const extra = sqliteCall(() => this.native.prepare(tail));
       try { extra.columns(); } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ERR_INVALID_STATE") return new SqliteStatement(native);
+        if (error instanceof Error && "code" in error && error.code === "ERR_INVALID_STATE") return new SqliteStatement(native, this);
         throw error;
       }
       throw new Error("Only one SQL statement is accepted");
     }
-    return new SqliteStatement(native);
+    return new SqliteStatement(native, this);
   }
   /**
    * Calling the returned function directly takes the write lock at BEGIN on a writable connection.

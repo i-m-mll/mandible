@@ -75,15 +75,24 @@ stall budget keeps its charges, and each 30 s window's
 `daemon_event_loop_stall` line carries:
 
 - `stalled_ms`: the delay of the window's stalled turns;
-- `holders`: the top labels across them, each with `on_loop_ms` and
+- `holders`: the top labels across them, each with `on_loop_ms`, `sql_ms`
+  (SQLite execution), `lock_wait_ms` (SQLite waiting for a database lock) and
   `slowest_sql`, a prefix of its slowest statement;
+- `sql_ms` and `lock_wait_ms`: the same split over all stalled turns;
 - `unattributed_ms`: stalled time no label accounts for. SQL run outside any
   label appears as the holder `unlabelled` and counts here;
 - `stalls`: the eight longest stalled turns, each with its own holders and
   unattributed time.
 
+Lock waits are measurable because `src/sqlite.ts` turns SQLite's own busy
+handler off on every connection and waits for a lock itself, for up to the
+connection's busy timeout (`PRAGMA busy_timeout` reads and sets that value). It
+retries only the start of an autocommit statement, which has made no change when
+it fails with `SQLITE_BUSY`. A script of several statements run outside a
+transaction keeps SQLite's handler, and its waits count as execution.
+
 The `daemon-event-loop-stall` incident records the raising window's holders,
-`stalled_ms` and `unattributed_ms`. Each `http_request` line carries the
+`stalled_ms`, `unattributed_ms`, `sql_ms` and `lock_wait_ms`. Each `http_request` line carries the
 request's `on_loop_ms` beside its `duration_ms`, so queueing behind other work
 is the difference.
 
