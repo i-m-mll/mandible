@@ -84,12 +84,13 @@ stall budget keeps its charges, and each 30 s window's
 - `stalls`: the eight longest stalled turns, each with its own holders and
   unattributed time.
 
-Lock waits are measurable because `src/sqlite.ts` turns SQLite's own busy
-handler off on every connection and waits for a lock itself, for up to the
-connection's busy timeout (`PRAGMA busy_timeout` reads and sets that value). It
-retries only the start of an autocommit statement, which has made no change when
-it fails with `SQLITE_BUSY`. A script of several statements run outside a
-transaction keeps SQLite's handler, and its waits count as execution.
+Lock waits are measurable because `src/sqlite.ts` waits for a lock itself at
+the start of an autocommit statement, which has made no change when it fails
+with `SQLITE_BUSY`, for up to the connection's busy timeout (`PRAGMA
+busy_timeout` reads and sets that value). Inside a transaction, in a script of
+several statements, and in a blocking `wal_checkpoint`, SQLite's own busy
+handler waits instead, because a retry could repeat work or a checkpoint would
+report "busy" rather than fail; those waits count as execution.
 
 The `daemon-event-loop-stall` incident records the raising window's holders,
 `stalled_ms`, `unattributed_ms`, `sql_ms` and `lock_wait_ms`. Each `http_request` line carries the

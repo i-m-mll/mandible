@@ -64,13 +64,15 @@ function sqliteCall<T>(call: () => T): T {
   }
 }
 /** SQLite's own busy handler backs off on this schedule, in ms; the last step repeats. */
+/** A checkpoint in these modes waits for readers and writers through the busy handler, and reports "busy" rather than failing. */
+const BLOCKING_CHECKPOINT = /^\s*PRAGMA\s+(?:\w+\.)?wal_checkpoint\s*\(\s*(?:full|restart|truncate)\s*\)/i;
 const BUSY_DELAYS_MS = [1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50, 100];
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 /**
  * Make `call`, retrying while the database is locked, for up to the
- * connection's busy timeout. SQLite's own busy handler is off on every
- * connection, so a lock wait happens here, where it is charged as lock wait
- * rather than as execution. A call is retried only when it is the start of an
+ * connection's busy timeout. Outside a transaction SQLite's own busy handler is
+ * off, so a lock wait happens here, where it is charged as lock wait rather
+ * than as execution. A call is retried only when it is the start of an
  * autocommit statement: one that failed with SQLITE_BUSY has made no change.
  */
 function lockingCall<T>(call: () => T, retryable: boolean, busyTimeoutMs: number): T {
@@ -103,15 +105,17 @@ export class SqliteStatement<Params = unknown> {
   declare readonly parameterType?: Params;
   private readonly bindings: SqliteBindings;
   private readonly sql: string;
+  private readonly nativeWaits: boolean;
   constructor(private readonly native: NativeStatement, private readonly db: SqliteDatabase) {
     this.sql = native.sourceSQL;
+    this.nativeWaits = BLOCKING_CHECKPOINT.test(this.sql);
     this.bindings = new SqliteBindings(this.sql);
     native.setReadBigInts(true);
     native.setAllowBareNamedParameters(false);
     native.setAllowUnknownNamedParameters(false);
   }
   private call<T>(call: () => T): T {
-    return timeBlocking(() => this.db.lockingCall(call), this.sql);
+    return timeBlocking(() => this.nativeWaits ? this.db.nativeWaitingCall(call) : this.db.lockingCall(call), this.sql);
   }
   get(...values: any[]): any { return this.call(() => rowForApplication(this.native.get(...this.bindings.resolve(values)))); }
   all(...values: any[]): any[] { return this.call(() => this.native.all(...this.bindings.resolve(values)).map(rowForApplication)); }
@@ -155,6 +159,8 @@ export default class SqliteDatabase {
   readonly name: string;
   readonly readonly: boolean;
   private busyTimeoutMs: number;
+  /** Whether SQLite's own busy handler is on: exactly while the connection is inside a transaction. */
+  private nativeWaits = false;
   constructor(filename: string = ":memory:", options: SqliteOpenOptions = {}) {
     if (filename.startsWith("file:") || filename.includes("?")) throw new Error("SQLite requires a plain path, not a URI filename");
     if (filename !== ":memory:") assertNotProductionDbUnderTest(filename);
@@ -178,23 +184,39 @@ export default class SqliteDatabase {
   serialize(): Buffer { return sqliteCall(() => Buffer.from(this.native.serialize())); }
   get inTransaction() { return this.native.isTransaction; }
   get open() { return this.native.isOpen; }
-  close() { this.statements.clear(); return sqliteCall(() => this.native.close()); }
-  /** Make one call that may wait for a lock; see `lockingCall`. Only the start of an autocommit statement is retried. */
-  lockingCall<T>(call: () => T): T { return lockingCall(call, !this.native.isTransaction, this.busyTimeoutMs); }
+  close() { this.statements.clear(); this.nativeWaitsOn = this.nativeWaitsOff = null; return sqliteCall(() => this.native.close()); }
+  private nativeWaitsOn: NativeStatement | null = null;
+  private nativeWaitsOff: NativeStatement | null = null;
+  private setNativeWaits(on: boolean): void {
+    if (on === this.nativeWaits) return;
+    if (on) (this.nativeWaitsOn ??= this.native.prepare(`PRAGMA busy_timeout = ${this.busyTimeoutMs}`)).run();
+    else (this.nativeWaitsOff ??= this.native.prepare("PRAGMA busy_timeout = 0")).run();
+    this.nativeWaits = on;
+  }
   /**
-   * A script of several statements is run with SQLite's own busy handler,
-   * because a retry would repeat the statements that already committed; its
-   * lock waits count as execution.
+   * Make one call that may wait for a lock. At the start of an autocommit
+   * statement the wait happens in `lockingCall` and counts as lock wait. Inside
+   * a transaction a retry could repeat work, so SQLite's own busy handler waits
+   * and the wait counts as execution; the handler is switched on and off as a
+   * call enters or leaves a transaction, whether by `transaction()` or a raw BEGIN.
+   */
+  lockingCall<T>(call: () => T): T {
+    try { return lockingCall(call, !this.native.isTransaction, this.busyTimeoutMs); }
+    finally { this.setNativeWaits(this.native.isTransaction); }
+  }
+  /** Make one call with SQLite's own busy handler on; its lock waits count as execution. */
+  nativeWaitingCall<T>(call: () => T): T {
+    this.setNativeWaits(true);
+    try { return sqliteCall(call); }
+    finally { this.setNativeWaits(this.native.isTransaction); }
+  }
+  /**
+   * A script of several statements outside a transaction runs with SQLite's own
+   * busy handler, because a retry would repeat the statements that already committed.
    */
   exec(sql: string): this {
-    const script = sql.trim().replace(/;$/, "").includes(";");
-    if (!script || this.native.isTransaction) {
-      timeBlocking(() => this.lockingCall(() => this.native.exec(sql)), sql);
-      return this;
-    }
-    this.native.exec(`PRAGMA busy_timeout = ${this.busyTimeoutMs}`);
-    try { timeBlocking(() => sqliteCall(() => this.native.exec(sql)), sql); }
-    finally { this.native.exec("PRAGMA busy_timeout = 0"); }
+    const script = !this.native.isTransaction && sql.trim().replace(/;$/, "").includes(";");
+    timeBlocking(() => script ? this.nativeWaitingCall(() => this.native.exec(sql)) : this.lockingCall(() => this.native.exec(sql)), sql);
     return this;
   }
   prepare(sql: string): SqliteStatement { return new SqliteStatement(this.lockingCall(() => this.native.prepare(sql)), this); }
@@ -207,7 +229,11 @@ export default class SqliteDatabase {
   pragma(sql: string, options: { simple?: boolean } = {}): any {
     const busyTimeout = /^\s*busy_timeout\s*(?:=\s*(\d+)\s*)?$/i.exec(sql);
     if (busyTimeout) {
-      if (busyTimeout[1] !== undefined) this.busyTimeoutMs = Number(busyTimeout[1]);
+      if (busyTimeout[1] !== undefined) {
+        this.busyTimeoutMs = Number(busyTimeout[1]);
+        this.nativeWaitsOn = null;
+        if (this.nativeWaits) this.native.exec(`PRAGMA busy_timeout = ${this.busyTimeoutMs}`);
+      }
       return options.simple ? this.busyTimeoutMs : [{ timeout: this.busyTimeoutMs }];
     }
     const statement = this.prepare(`PRAGMA ${sql}`);
