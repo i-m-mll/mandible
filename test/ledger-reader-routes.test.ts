@@ -41,13 +41,13 @@ it("answers each route read on a worker as it does inline", async () => {
 
   pool = workerLedgerReaderPool(db.name, { size: 2 });
   const inline = inlineLedgerReader(() => db);
-  const session = { provider: "claude" as const, provider_session_id: "00000000-0000-4000-8000-000000000000" };
+  const session = "agent:claude:00000000-0000-4000-8000-000000000000:00000000-0000-4000-8000-000000000000";
   const reads = [
     ["issue_detail", { ref: issue.short_id }],
     ["issue_detail", { ref: issue.id, stage: "initial", warnings: [], extra: { marker: 1 } }],
     ["issue_detail", { ref: "fffffff" }],
     ["issue_detail", { ref: issue.short_id, checkout: { repo: "repo", repos: [] } }],
-    ["overview", { session, publicOrigin: "https://mandible.test" }],
+    ["overview", { ref: session, publicOrigin: "https://mandible.test" }],
     ["request_queue", { cutoff: now - 1000, tag: undefined }],
     ["request_queue", { cutoff: now - 1000, tag: "not a tag!" }],
     ["request_history", { limit: 50, tag: undefined }],
