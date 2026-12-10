@@ -78,7 +78,6 @@ export const PENDING = {
   ],
   'src/routes/issues.ts': [
     'GET /api/issues',
-    'GET /api/issues/search',
     'GET /api/ledger/landed-open',
     'GET /api/ledger/issues/:issueId/umbrella-status',
     'GET /api/ledger/issues/:issueId/parent-role',

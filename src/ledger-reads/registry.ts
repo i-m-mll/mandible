@@ -10,6 +10,7 @@ import { graphPayload } from "./graph.js";
 import { briefingsList } from "./briefings.js";
 import { listLineageGaps } from "../conversation-lineage.js";
 import type { Db } from "../db.js";
+import { searchLedgerIssues } from "../ledger/issue-search.js";
 import { buildProjectTimelineProjection } from "../ledger/timeline-projection.js";
 
 function diagnosticsDelay(db: Db, { ms }: { ms: number }): { elapsed_ms: number; iterations: number } {
@@ -38,6 +39,7 @@ export const ledgerReads = {
   issue_summaries: issueSummaries,
   issue_detail: issueDetail,
   overview,
+  issue_search: searchLedgerIssues,
   timeline_projection: buildProjectTimelineProjection,
   diagnostics_delay: diagnosticsDelay,
 };
