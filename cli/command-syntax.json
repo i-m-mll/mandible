@@ -2230,7 +2230,8 @@
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "argument","name": "id","value": {"type": "string"}}
+          {"kind": "argument","name": "id","value": {"type": "string"}},
+          {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}}
         ]
       }
     },

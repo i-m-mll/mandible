@@ -74,7 +74,7 @@ Issue management wrapper around the Mandible ledger.
 mandible issue new -t <title> -m <body> --kind bug|feature|umbrella|experiment|tracker [--priority low|normal|high|urgent] [--tag <tag>]...
 mandible issue maintenance [--project <ref>] [--json]
 mandible issue list [--status open|closed|all]
-mandible issue show <id>
+mandible issue show <id> [--json]
 mandible issue report <id> [--json]
 mandible issue triage [--repo <repo-ref>] [--status open|closed|all] [--resolution <resolution>] [--kind <kind>] [--priority <priority>] [--tag <tag>]... [--stale-days N] [--limit N] [--notes] [--json]
 mandible issue triage --landed-open [--project <project-ref>] [--json]
@@ -105,7 +105,7 @@ mandible issue revision diff <old-revision-id> <new-revision-id> [--force]
 |---|---|
 | `new` | Create a new issue with title, body, a required concrete kind, an optional priority (default `normal`), and optional tags |
 | `list` | List issues (default: open only) |
-| `show` | Show issue details |
+| `show` | Show issue details. `--json` prints the same packet as `report --json`, relationships included. |
 | `report` | Print deterministic issue context for agent handoff. This is factual metadata, comments, relationships, work units, sessions, requests, timeline, conflicts, and sync state; it does not synthesize remaining work. |
 | `triage` | Filter issues by canonical status, resolution, kind, priority, tag, stale age, and limit for deterministic review queues. |
 | `search` | Keyword search over titles, bodies, and comments across all readable projects, best match first, with a matched excerpt. |

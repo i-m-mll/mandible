@@ -236,6 +236,38 @@ tag_query() {
   printf '%s' "$query"
 }
 
+print_issue_json() {
+  jq '{
+    id,
+    display_id,
+    title,
+    status,
+    worker_status,
+    resolution,
+    tags,
+    issue_branches,
+    priority,
+    kind,
+    work_notes,
+    work_notes_revision,
+    dependencies,
+    project,
+    created_at,
+    updated_at,
+    closed_at,
+    author,
+    aliases,
+    body,
+    comments,
+    relationships,
+    work_units,
+    sessions,
+    requests,
+    timeline,
+    conflicts
+  }'
+}
+
 print_issue_detail() {
   api_jq_human '
     "\(.display_id) [\(.status)] \(.title)",
@@ -375,8 +407,11 @@ cmd_comment_edit() {
 }
 
 cmd_show() {
+  local id=""
+  local json=0
+
   local binding
-  binding=$(mandible_bind_arguments "issue.show" '{"id":{"position":0}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "issue.show" '{"json":{"option":"json","constant":"1"},"id":{"position":0}}' "$@") || return $?
   eval "$binding"
 
   if [[ -z "$id" ]]; then
@@ -384,7 +419,11 @@ cmd_show() {
   fi
 
   require_tools
-  api_get "/api/ledger/issues/$(urlencode "$id")" | print_issue_detail
+  if (( json )); then
+    api_get "/api/ledger/issues/$(urlencode "$id")" | print_issue_json
+  else
+    api_get "/api/ledger/issues/$(urlencode "$id")" | print_issue_detail
+  fi
 }
 
 cmd_report() {
@@ -401,35 +440,7 @@ cmd_report() {
 
   require_tools
   if (( json )); then
-    api_get "/api/ledger/issues/$(urlencode "$id")" | jq '{
-      id,
-      display_id,
-      title,
-      status,
-      worker_status,
-      resolution,
-      tags,
-      issue_branches,
-      priority,
-      kind,
-      work_notes,
-      work_notes_revision,
-      dependencies,
-      project,
-      created_at,
-      updated_at,
-      closed_at,
-      author,
-      aliases,
-      body,
-      comments,
-      relationships,
-      work_units,
-      sessions,
-      requests,
-      timeline,
-      conflicts
-    }'
+    api_get "/api/ledger/issues/$(urlencode "$id")" | print_issue_json
   else
     api_get "/api/ledger/issues/$(urlencode "$id")" | api_jq_human '
       def list_or_dash(xs): if (xs // []) | length == 0 then "-" else (xs | join(", ")) end;
