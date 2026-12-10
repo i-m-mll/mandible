@@ -683,7 +683,7 @@ describe("approval behind a same-repo publication", () => {
     try {
       const a = await r.submit("feature/a");
       const b = await r.submit("feature/b");
-      const blocker = async () => (await r.queue.publicationBlockersForRequests([(await r.queue.getRequest(b.id))!], "projection")).get(b.id);
+      const blocker = async () => (await r.queue.publicationBlockersForRequests([{ request: (await r.queue.getRequest(b.id))!, selfUpdates: false, changesBuildInputs: false }], "projection")).get(b.id);
       let gate = r.hold(a.id, "after_ref");
       await r.approve(a.id);
       await gate.reached;
