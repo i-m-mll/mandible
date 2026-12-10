@@ -28,6 +28,9 @@ import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { approveAsFixtureOperator, fixtureOperatorSigning, operatorCaller, SoftwareOperatorSigner } from "./helpers/operator-signing-fixtures.js";
 import { ScriptedSigner } from "./helpers/approval-gate-rig.js";
 import { testCandidatePublication } from "./helpers/request-delivery-fixtures.js";
+import { requestReviewRound } from "../src/feedback/request-review.js";
+import { computeRequestMergeReviewMetadata } from "../src/request-context.js";
+import type { MandibleRequest } from "../src/types.js";
 
 function createMigratedDbWithAgent() {
   return createSharedMigratedDb({
@@ -602,9 +605,10 @@ describe("approval behind a same-repo publication", () => {
       gates.set(id, gate);
       return gate;
     };
-    const submit = (branch: string) => queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", command: `mandible auth merge ${branch} --into main`,
+    const submit = async (branch: string, reviewed = false) => queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", command: `mandible auth merge ${branch} --into main`,
       title: `Merge ${branch}`, cwd: repo, repo: path.basename(repo), base_branch: "main", head_branch: branch,
-      merge_head_sha: git(repo, ["rev-parse", branch]) });
+      merge_head_sha: git(repo, ["rev-parse", branch]),
+      ...(reviewed ? { target_repo_root: repo, change_report: (await computeRequestMergeReviewMetadata(repo, "main", branch)).changeReport } : {}) });
     const approve = (id: string) => queue.approveAsOperator(id, operatorCaller(operatorId), queue.lifecycleRevision(id)!);
     const awaiting = (id: string) => waitUntil(() => phases.some(p => p.request_id === id && p.phase === "awaiting_publication"), `${id} to await publication`);
     const dispose = async () => { for (const gate of gates.values()) gate.release(); await queue.dispose(); db.close(); fs.rmSync(repo, { recursive: true, force: true }); };
@@ -700,6 +704,88 @@ describe("approval behind a same-repo publication", () => {
       gate.release();
       await waitForStatus(r.queue, c.id, "completed");
       await waitUntil(async () => (await blocker()) === null, "an idle read of the clean checkout");
+    } finally { await r.dispose(); }
+  });
+
+  /** B's approval waits behind A, held after its ref advance; `during` runs while B waits. */
+  async function approveBehind(r: ReturnType<typeof rig>, b: MandibleRequest, during: () => Promise<void> | void, approveB = () => r.approve(b.id)) {
+    const a = await r.submit("feature/a");
+    const gate = r.hold(a.id, "after_sync");
+    await r.approve(a.id);
+    await gate.reached;
+    const approving = approveB();
+    await r.awaiting(b.id);
+    await during();
+    gate.release();
+    const settled = await approving.then(() => null, (error: unknown) => error);
+    await waitForStatus(r.queue, a.id, "completed");
+    expect(r.signer.touches).toHaveLength(1);
+    expect((await r.queue.getRequest(b.id))!.status).toBe("pending");
+    return settled;
+  }
+
+  it("refuses an approval whose request was revised while it waited", async () => {
+    const r = rig();
+    try {
+      const b = await r.submit("feature/b");
+      const project = resolveProjectForCheckout(r.db, { root: r.repo, name: path.basename(r.repo), workRepoId: path.basename(r.repo), defaultBranch: "main" });
+      const issue = createSharedLedgerIssue(r.db, { project_id: project.project.id, title: "Late action target" });
+      const refusal = await approveBehind(r, b, async () => {
+        await r.queue.addAction(b.id, { kind: "tag_add", target_issue_ref: issue.id, payload: { tag: "late" } },
+          { user_id: r.operatorId, evidence_method: "local_default", authority_path: "operator" },
+          r.queue.lifecycleRevision(b.id)!, r.queue.requestResponsibility((await r.queue.getRequest(b.id))!).custody_generation);
+      });
+      expect(refusal).toMatchObject({ code: "lifecycle_conflict", message: expect.stringContaining("changed since it was shown") });
+    } finally { await r.dispose(); }
+  });
+
+  it("refuses an approval of frozen review edits that a sibling refresh re-pinned while it waited", async () => {
+    const r = rig();
+    try {
+      const b = await r.submit("feature/b", true);
+      const actor = { user_id: r.operatorId, evidence_method: "local_default" as const, authority_path: "operator" as const };
+      const generation = r.queue.requestResponsibility(b).custody_generation;
+      const round = requestReviewRound(b).id;
+      const draft = await r.queue.mutateRequestReviewDraft(b.id, actor, { expected_revision: r.queue.lifecycleRevision(b.id)!,
+        expected_custody_generation: generation, round_id: round, path: "b.txt", expected_generation: 0,
+        mutation: { operation: "save", text: "operator edit\n" } });
+      const frozen = await r.queue.freezeRequestReview(b.id, actor, { expected_revision: r.queue.lifecycleRevision(b.id)!,
+        expected_custody_generation: generation, proof_digest: r.queue.reviewApprovalProof(b), round_id: round,
+        annotation_event_ids: [], draft_snapshot: [{ path: draft.path, generation: draft.generation }] });
+      expect(frozen.merge_effective_head_sha).toBeTruthy();
+      const shown = { proof_digest: r.queue.reviewApprovalProof(frozen), round_id: requestReviewRound(frozen).id, annotation_event_ids: [] };
+      const revision = r.queue.lifecycleRevision(b.id)!;
+      // A sibling lands, and its refresh holds the chain ahead of B's approval.
+      advanceMainViaAuthorizedMerge(r.db, r.repo, "feature/a", "merge-a");
+      const internals = r.queue as unknown as {
+        reserveRepoAdmission(request: MandibleRequest, install: (key: string) => void): Promise<void>;
+        executionChains: Map<string, Promise<void>>;
+        revalidatePendingMergeRequestsSerialized(completed: MandibleRequest): Promise<void>;
+      };
+      let release!: () => void;
+      const refresh = new Promise<void>(resolve => { release = resolve; });
+      await internals.reserveRepoAdmission(frozen, key => { internals.executionChains.set(key, refresh); });
+      const approving = r.queue.approveAsOperator(b.id, operatorCaller(r.operatorId), revision, shown).then(() => null, (error: unknown) => error);
+      await r.awaiting(b.id);
+      await internals.revalidatePendingMergeRequestsSerialized((await r.queue.getRequest("merge-a"))!);
+      expect((await r.queue.getRequest(b.id))!.merge_preflight_base_sha).toBe(git(r.repo, ["rev-parse", "main"]));
+      release();
+      expect(await approving).toMatchObject({ code: "lifecycle_conflict", message: expect.stringContaining("changed since it was shown") });
+      expect(r.signer.touches).toHaveLength(0);
+      expect((await r.queue.getRequest(b.id))!.status).toBe("pending");
+    } finally { await r.dispose(); }
+  });
+
+  it("refuses an approval when unrecorded history reaches the protected base while it waits", async () => {
+    const r = rig();
+    try {
+      const b = await r.submit("feature/b");
+      const refusal = await approveBehind(r, b, () => {
+        writeFile(r.repo, "unsigned.txt", "unsigned\n");
+        git(r.repo, ["add", "unsigned.txt"]);
+        git(r.repo, ["-c", "commit.gpgsign=false", "commit", "-m", "Unsigned protected commit"]);
+      });
+      expect(refusal).toMatchObject({ code: "merge_check_failed" });
     } finally { await r.dispose(); }
   });
 

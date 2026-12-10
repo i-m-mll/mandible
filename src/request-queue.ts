@@ -553,6 +553,8 @@ type ApprovalReview = ReviewDecisionInput & { proof_digest: string };
  */
 type CheckoutReadScope = { kind: "exclusive" } | { kind: "projection"; requestId: string | null };
 const EXCLUSIVE_READ: CheckoutReadScope = { kind: "exclusive" };
+/** Issue 91e9c23 — the request fields a base-only re-pin of an unfrozen candidate changes. */
+const BASE_PIN_FIELDS = new Set(["merge_preflight_base_sha", "merge_preflight_queue_fingerprint", "merge_candidate_tree_sha", "merge_candidate_pin_sha", "updated_at"]);
 /** Issue 91e9c23 — a merge approval's turn on its repo's execution chain; the execution it starts runs within it. */
 type ApprovalTurn = { key: string; adopt(execution: Promise<void>): void };
 type ApprovalExecutionContext = { cwd: string; target_repo_root: string; repo: string | null; merge_head_sha: string };
@@ -4541,9 +4543,8 @@ export class RequestQueue {
    * for a runtime self-update, the handoff lock free and acceptance of exactly
    * that candidate passed.
    */
-  private async prepareMergeApproval(request: MandibleRequest, recompute: boolean): Promise<MandibleRequest> {
+  private async prepareMergeApproval(request: MandibleRequest, recompute: boolean, shownBaseAudit: ProtectedBaseAudit | null): Promise<MandibleRequest> {
     let observed = this.observationToken(request.id, request);
-    const shownBaseAudit = this.baseAuditForRequest(request);
     this.assertPublication(request);
     this.enforceDependencyReadiness(request);
     if (request.type === "merge" && this.hookManager.selfUpdatesRuntime(request.repo)) {
@@ -4674,6 +4675,8 @@ export class RequestQueue {
         throw new RequestQueueError("lifecycle_conflict", "The reviewed candidate proof changed. Review the current revision before approving.");
       }
       const review = shown ?? { proof_digest, round_id: requestReviewRound(request).id, annotation_event_ids: [] };
+      const shownSnapshot = requestSnapshot(this.db, request.id);
+      const shownBaseAudit = this.baseAuditForRequest(request);
       const controller = new AbortController();
       this.operatorProofInFlight.set(request.id, controller);
       try {
@@ -4691,8 +4694,9 @@ export class RequestQueue {
           if (this.disposed || !this.isDbOpen() || controller.signal.aborted) throw new SignedActionRefused({ code: "cancelled", detail: "Signing was cancelled." });
           request = this.requireRequest(id);
           if (request.status !== "pending") throw new RequestQueueError("invalid_status", "Only pending requests can be approved.");
+          this.assertShownAfterWait(request, reviewedRevision, shownSnapshot);
           this.assertReviewApproval(request, operatorId, review);
-          request = (await this.prepareMergeApproval(request, true));
+          request = (await this.prepareMergeApproval(request, true, shownBaseAudit));
           if (request.type === "merge" && (request.execution_mode === "remote" || (await this.hasNativeMergeHooks(request.cwd)))) {
             throw new RequestQueueError("merge_check_failed", "Protected candidate publication requires a local checkout without unsupported native hooks. No protected state changed.");
           }
@@ -4755,6 +4759,22 @@ export class RequestQueue {
         this.operatorProofs.delete(request.id);
       }
     } finally { finishObservation(); }
+  }
+
+  /**
+   * Issue 91e9c23 — what an approval may find changed after waiting for its
+   * turn: nothing but the base-derived pin of an unfrozen request (issue
+   * 08a5f04), whoever re-pinned it.
+   */
+  private assertShownAfterWait(request: MandibleRequest, reviewedRevision: number, shownSnapshot: string): void {
+    if (this.lifecycleRevision(request.id) === reviewedRevision) return;
+    const basePinOnly = (snapshot: string) => {
+      const { request: row, ...rest } = JSON.parse(snapshot) as { request: Record<string, unknown> };
+      return JSON.stringify({ ...rest, request: Object.fromEntries(Object.entries(row).filter(([key]) => !BASE_PIN_FIELDS.has(key))) });
+    };
+    if (request.merge_effective_head_sha || basePinOnly(requestSnapshot(this.db, request.id)) !== basePinOnly(shownSnapshot)) {
+      throw new RequestQueueError("lifecycle_conflict", "The request changed since it was shown; review it again before approving.");
+    }
   }
 
   /**
@@ -4949,7 +4969,7 @@ export class RequestQueue {
       const signerLines = authorizedMergeSignerLines(this.db, approverUserId, exactCredentialId);
       // The operator proof signed the candidate approveAsOperator prepared,
       // so this approval must not recompute it.
-      request = (await this.prepareMergeApproval(request, false));
+      request = (await this.prepareMergeApproval(request, false, this.baseAuditForRequest(request)));
       const observed = this.observationToken(request.id, request);
       let mergeHookPaths = request.type === "merge" ? await this.observedNativeMergeHookPaths(request.cwd) : null;
       const atomicEnabled = Boolean(
