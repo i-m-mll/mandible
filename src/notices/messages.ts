@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { exactAgentRef, hookAgentIdentity, parseExactAgentRef } from "../ambient-provider-identity.js";
 import { DOMAIN_EVENTS, type SessionExecutionObservation, type SessionExecutionState } from "../contracts.js";
 import type { Db } from "../db.js";
+import { resolveId } from "../entity-refs.js";
 import { SessionExecutionStore } from "../session-execution.js";
 import { broadcast } from "../sse.js";
 import { MESSAGE_SIZE, NOTICE_PROVIDERS, type NoticeProvider } from "./contract.js";
@@ -55,6 +56,9 @@ export type MessageReach =
 
 export type MessageError =
   | { code: "invalid_recipient"; error: string }
+  | { code: "request_not_found"; error: string }
+  /** No session answers for the addressed request. */
+  | { code: "unanswered_request"; error: string }
   | { code: "too_large"; error: string }
   | { code: "not_found"; error: string }
   | { code: "ambiguous_id"; error: string };
@@ -110,12 +114,36 @@ export function recipientSession(ref: string): { provider: NoticeProvider; sessi
   return { provider: recipient.provider as NoticeProvider, session_id: recipient.session_id ?? recipient.agent_id! };
 }
 
-/** Stores a message's body, as sent, for one exact agent of a known provider; it is delivered by the recipient's own hooks. */
-export function sendMessage(db: Db, input: { to: string; text: string; sender: string | null }, now: number = Date.now()):
-  MessageResult<MessageView> {
-  const recipient = recipientSession(input.to);
+/** The main thread that answers for a request, by the request's full id; null when no session answers for it. */
+export type AnsweringMainThread = (requestId: string) => string | null;
+
+/**
+ * The exact agent a `--to` address names: an exact agent ref as given, or for
+ * `request:<id>` the main thread of the session that answers for the request.
+ */
+function resolveRecipient(db: Db, to: string, answering: AnsweringMainThread): MessageResult<string> {
+  if (!to.startsWith("request:")) return { ok: true, value: to };
+  const request = resolveId(db, "request", to);
+  if (!request.ok && request.error === "ambiguous") return { ok: false, error: { code: "ambiguous_id", error: `${to} names more than one request.` } };
+  if (!request.ok) return { ok: false, error: { code: "request_not_found", error: `No request ${to.slice("request:".length)}.` } };
+  const ref = answering(request.id);
+  if (!ref) return { ok: false, error: { code: "unanswered_request", error: `No session answers for ${to}.` } };
+  return { ok: true, value: ref };
+}
+
+/**
+ * Stores a message's body, as sent, for one exact agent of a known provider,
+ * or for the main thread answering for a request; it is delivered by the
+ * recipient's own hooks.
+ */
+export function sendMessage(db: Db, input: { to: string; text: string; sender: string | null }, answering: AnsweringMainThread,
+  now: number = Date.now()): MessageResult<MessageView> {
+  const resolved = resolveRecipient(db, input.to, answering);
+  if (!resolved.ok) return resolved;
+  const to = resolved.value;
+  const recipient = recipientSession(to);
   if (!recipient) {
-    return { ok: false, error: { code: "invalid_recipient", error: `${input.to} is not an exact agent ref of ${NOTICE_PROVIDERS.join(", ")}.` } };
+    return { ok: false, error: { code: "invalid_recipient", error: `${to} is not an exact agent ref of ${NOTICE_PROVIDERS.join(", ")}, nor request:<id>.` } };
   }
   const bytes = Buffer.byteLength(input.text, "utf8");
   if (bytes > MESSAGE_SIZE.body_bytes) {
@@ -126,7 +154,7 @@ export function sendMessage(db: Db, input: { to: string; text: string; sender: s
   const { text } = input;
   db.prepare(`INSERT INTO notifications (id, subject_kind, subject_id, recipient_kind, recipient_provider, recipient_id,
     responsible_agent_ref, sender_agent_ref, raised_at, text) VALUES (?, 'message', ?, 'session', ?, ?, ?, ?, ?, ?)`)
-    .run(id, id, recipient.provider, recipient.session_id, input.to, input.sender, now, text);
+    .run(id, id, recipient.provider, recipient.session_id, to, input.sender, now, text);
   db.afterCommit(() => broadcast(DOMAIN_EVENTS.NOTIFICATION_CHANGED, { id }));
   return { ok: true, value: view(db, db.prepare(`SELECT ${COLUMNS} FROM notifications WHERE id = ?`).get(id) as MessageRow) };
 }

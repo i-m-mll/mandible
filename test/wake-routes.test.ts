@@ -265,7 +265,7 @@ describe("the CLI", () => {
         expect(result.status, result.stderr).toBe(0);
         outputs.push(result.stdout);
       }
-      expect(outputs[0].trim().split("\n")).toEqual(["0badc0de", expect.stringMatching(/^delivered /)]);
+      expect(outputs[0].trim().split("\n")).toEqual(["0badc0de", `to: ${MAIN}`, expect.stringMatching(/^reach: delivered /)]);
       const listed = outputs[2].trim().split("\n").map((line) => line.split("\t")[3]);
       expect(new Set(listed).size).toBe(reaches.length);
       expect(outputs.join("")).not.toMatch(/null|undefined|jq: error/);

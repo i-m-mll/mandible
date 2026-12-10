@@ -189,6 +189,16 @@ export class NoticeLog {
     }).immediate();
   }
 
+  /**
+   * The exact ref of the main thread that receives the request's settlement
+   * notices, or null when no session answers for it.
+   */
+  answeringMainThread(requestId: string): string | null {
+    const holder = this.holder(requestId);
+    const recipient = holder ? this.recipient(requestId, holder) : null;
+    return recipient ? exactAgentRef(hookAgentIdentity(recipient.provider, recipient.session_id, undefined)) : null;
+  }
+
   private remove(id: string): void {
     this.db.prepare("DELETE FROM notifications WHERE id = ?").run(id);
     this.changed(id);

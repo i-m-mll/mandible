@@ -10,7 +10,9 @@ import { overviewHookNotice, type OverviewTurns } from "../session-overview/turn
 import type { ResponseLike, RouteRegistrar } from "../server.js";
 import { readBody, sendJson } from "./http.js";
 
-const MESSAGE_ERROR_STATUS: Record<MessageError["code"], number> = { invalid_recipient: 400, too_large: 413, not_found: 404, ambiguous_id: 409 };
+const MESSAGE_ERROR_STATUS: Record<MessageError["code"], number> = {
+  invalid_recipient: 400, request_not_found: 404, unanswered_request: 409, too_large: 413, not_found: 404, ambiguous_id: 409,
+};
 
 function sendMessageError(res: ResponseLike, error: MessageError): void {
   sendJson(res, MESSAGE_ERROR_STATUS[error.code], error);
@@ -58,7 +60,8 @@ export function registerNoticeRoutes(server: RouteRegistrar, notices: NoticeLog,
   server.post("/api/messages", async (req, res) => {
     const body = MESSAGE_SEND_REQUEST.safeParse(readBody(req));
     if (!body.success) { sendJson(res, 400, { error: "invalid_request", issues: body.error.issues }); return; }
-    const sent = db.transaction(() => sendMessage(db, { ...body.data, sender: exactAgentRef(currentRequestOrigin()) })).immediate();
+    const sent = db.transaction(() => sendMessage(db, { ...body.data, sender: exactAgentRef(currentRequestOrigin()) },
+      (requestId) => notices.answeringMainThread(requestId))).immediate();
     if (!sent.ok) { sendMessageError(res, sent.error); return; }
     const recipient = recipientSession(sent.value.recipient_agent_ref)!;
     await within(reconciler.evaluate(recipient.provider, recipient.session_id), sendWait);

@@ -82,7 +82,7 @@ cmd_send() {
   response_file="$(api_temp_file)"
   code="$(api_send_capture POST "/api/messages" "$payload" "$response_file")"
   response="$(read_response "$code" "$response_file")"
-  if (( json )); then printf '%s\n' "$response" | jq .; else printf '%s\n' "$response" | jq -r "$REACH_JQ"' .message | .short_id, (.reach | reach)'; fi
+  if (( json )); then printf '%s\n' "$response" | jq .; else printf '%s\n' "$response" | jq -r "$REACH_JQ"' .message | .short_id, "to: \(.recipient_agent_ref)", "reach: \(.reach | reach)"'; fi
 }
 
 cmd_status() {
