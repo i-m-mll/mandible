@@ -1,17 +1,42 @@
 import { type RefObject, useLayoutEffect, useMemo, useRef } from 'react';
 import { readPersistedViewState, writePersistedViewState } from './usePersistedViewState';
+import { appSessionStore } from '../app-session-storage';
 
 function normalizeOffset(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
 }
+
+/** How long a saved position lasts: across restarts, or for one app session. */
+export type ScrollLifetime = 'durable' | 'app-session';
+
+const sessionPositions = appSessionStore('mandible:scroll:');
+const positionStore = {
+  durable: {
+    read: (key: string) => readPersistedViewState(key, normalizeOffset, 0),
+    write: (key: string, offset: number) => { writePersistedViewState(key, offset); },
+  },
+  'app-session': {
+    read: (key: string) => normalizeOffset(Number(sessionPositions.get(key) ?? 0)),
+    write: (key: string, offset: number) => { sessionPositions.set(key, String(offset)); },
+  },
+} satisfies Record<ScrollLifetime, { read(key: string): number; write(key: string, offset: number): void }>;
 
 export type ScrollRestoration = {
   initialPosition?: number;
   target?: { token: string; resolve: () => number | null };
 };
 
-/** Preserve one scroll owner's position, or resolve an explicit destination after hydration. */
-export function usePersistedScrollPosition(ref: RefObject<HTMLElement | null>, storageKey: string, restoration?: ScrollRestoration): Readonly<{ current: boolean; resolveTarget(): void }> {
+/**
+ * Preserve one scroll owner's position, or resolve an explicit destination after hydration.
+ * The position is restored again whenever the owner is shown after being hidden, which discards its offset.
+ * A null key persists nothing, for an owner whose identity is not known yet.
+ */
+export function usePersistedScrollPosition(
+  ref: RefObject<HTMLElement | null>,
+  storageKey: string | null,
+  restoration?: ScrollRestoration,
+  lifetime: ScrollLifetime = 'durable',
+): Readonly<{ current: boolean; resolveTarget(): void }> {
   const restoring = useRef(false);
   const resolveTarget = useRef(() => {});
   const restorationRef = useRef(restoration);
@@ -19,8 +44,10 @@ export function usePersistedScrollPosition(ref: RefObject<HTMLElement | null>, s
   const targetToken = restoration?.target?.token;
   useLayoutEffect(() => {
     const node = ref.current;
-    if (!node) return;
-    let position = restorationRef.current?.initialPosition ?? readPersistedViewState(storageKey, normalizeOffset, 0);
+    if (!node || storageKey === null) return;
+    const positions = positionStore[lifetime];
+    const hidden = () => node.clientHeight === 0;
+    let position = restorationRef.current?.initialPosition ?? positions.read(storageKey);
     let pending: number | null = position;
     let targetPending = targetToken !== undefined;
     restoring.current = true;
@@ -30,10 +57,12 @@ export function usePersistedScrollPosition(ref: RefObject<HTMLElement | null>, s
     const stopRestoring = () => {
       resize?.disconnect();
       mutations?.disconnect();
+      resize = undefined;
+      mutations = undefined;
     };
     const save = (offset: number) => {
       position = normalizeOffset(offset);
-      writePersistedViewState(storageKey, position);
+      positions.write(storageKey, position);
     };
     const restore = () => {
       if (pending === null) return;
@@ -60,8 +89,27 @@ export function usePersistedScrollPosition(ref: RefObject<HTMLElement | null>, s
       resize.observe(node);
       for (const child of node.children) resize.observe(child);
     };
+    const startRestoring = () => {
+      restore();
+      if (pending === null || resize) return;
+      resize = new ResizeObserver(observeContent);
+      mutations = new MutationObserver(observeContent);
+      mutations.observe(node, { subtree: true, childList: true, characterData: true, attributes: true });
+      observeContent();
+    };
+    let wasHidden = hidden();
+    const visibility = new ResizeObserver(() => {
+      const nowHidden = hidden();
+      if (wasHidden && !nowHidden && pending === null) {
+        pending = position;
+        restoring.current = true;
+        startRestoring();
+      }
+      wasHidden = nowHidden;
+    });
+    visibility.observe(node);
     const onScroll = () => {
-      if (node.scrollTop === applied) return;
+      if (node.scrollTop === applied || hidden()) return;
       pending = null;
       restoring.current = false;
       stopRestoring();
@@ -79,16 +127,10 @@ export function usePersistedScrollPosition(ref: RefObject<HTMLElement | null>, s
       if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) onIntent();
     };
     const flush = () => {
-      if (pending === null) save(node.scrollTop);
+      if (pending === null && !hidden()) save(node.scrollTop);
     };
     resolveTarget.current = restore;
-    restore();
-    if (pending !== null) {
-      resize = new ResizeObserver(observeContent);
-      mutations = new MutationObserver(observeContent);
-      mutations.observe(node, { subtree: true, childList: true, characterData: true, attributes: true });
-      observeContent();
-    }
+    startRestoring();
     node.addEventListener('scroll', onScroll, { passive: true });
     node.addEventListener('wheel', onIntent, { passive: true });
     node.addEventListener('touchstart', onIntent, { passive: true });
@@ -100,6 +142,7 @@ export function usePersistedScrollPosition(ref: RefObject<HTMLElement | null>, s
       resolveTarget.current = () => {};
       restoring.current = false;
       stopRestoring();
+      visibility.disconnect();
       node.removeEventListener('scroll', onScroll);
       node.removeEventListener('wheel', onIntent);
       node.removeEventListener('touchstart', onIntent);
@@ -107,8 +150,8 @@ export function usePersistedScrollPosition(ref: RefObject<HTMLElement | null>, s
       node.removeEventListener('keydown', onKey);
       node.removeEventListener('load', observeContent, true);
       window.removeEventListener('pagehide', flush);
-      writePersistedViewState(storageKey, position);
+      positions.write(storageKey, position);
     };
-  }, [ref, storageKey, targetToken]);
+  }, [ref, storageKey, targetToken, lifetime]);
   return useMemo(() => ({ get current() { return restoring.current; }, resolveTarget: () => resolveTarget.current() }), []);
 }

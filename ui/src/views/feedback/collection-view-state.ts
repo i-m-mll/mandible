@@ -1,6 +1,8 @@
+import { useSyncExternalStore } from 'react';
 import { normalizeOrderedPinIds } from '../../components/shared/orderedPins';
 import { usePersistedViewState } from '../../hooks/usePersistedViewState';
 import type { SidebarFoldState } from '../../components/shared/sidebar-fold';
+import { appSessionStore } from '../../app-session-storage';
 
 // Bundle validation requires unique, trimmed subgroup names. A new bundle or
 // position therefore does not create a new disclosure identity; a rename does.
@@ -17,13 +19,35 @@ export type BriefingCollectionViewState = {
   selectedGroupUpdateIds: Record<string, string>;
   selectedGroupId: string | null;
   selectedCollectionId: string | null;
-  selectedRoundIds: Record<string, string>;
 };
 export const DEFAULT_BRIEFING_COLLECTION_VIEW_STATE: BriefingCollectionViewState = {
   query: '', pinnedOnly: false, pinnedCollectionIds: [],
   selectedGroupUpdateIds: {}, selectedGroupId: null,
-  selectedCollectionId: null, selectedRoundIds: {},
+  selectedCollectionId: null,
 };
+
+const selectedRounds = appSessionStore('mandible:briefing-round:');
+const selectedRoundListeners = new Set<() => void>();
+let selectedRoundVersion = 0;
+/** The round chosen in each briefing, for one app session; none means the briefing follows its latest round. */
+export const briefingSelectedRound = {
+  get: (briefingId: string): string | null => selectedRounds.get(briefingId),
+  set: (briefingId: string, roundId: string | null): void => {
+    if (selectedRounds.get(briefingId) === roundId) return;
+    if (roundId) selectedRounds.set(briefingId, roundId);
+    else selectedRounds.remove(briefingId);
+    selectedRoundVersion += 1;
+    for (const listener of selectedRoundListeners) listener();
+  },
+};
+/** Render again whenever a briefing's selected round changes. */
+export function useBriefingSelectedRounds(): typeof briefingSelectedRound {
+  useSyncExternalStore((listener) => {
+    selectedRoundListeners.add(listener);
+    return () => { selectedRoundListeners.delete(listener); };
+  }, () => selectedRoundVersion);
+  return briefingSelectedRound;
+}
 /** The query of a state saved before the sidebar kept one: its search text and its lifecycle. */
 function legacyBriefingQuery(row: Record<string, unknown>): string {
   const text = typeof row.collectionSourceFilter === 'string' ? row.collectionSourceFilter.trim() : '';
@@ -34,7 +58,6 @@ function legacyBriefingQuery(row: Record<string, unknown>): string {
 export function normalizeBriefingCollectionViewState(value: unknown): BriefingCollectionViewState {
   const row = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
   const rawPins = Array.isArray(row.pinnedCollectionIds) ? row.pinnedCollectionIds : [];
-  const rawRounds = row.selectedRoundIds && typeof row.selectedRoundIds === 'object' && !Array.isArray(row.selectedRoundIds) ? row.selectedRoundIds as Record<string, unknown> : {};
   const rawGroupUpdates = row.selectedGroupUpdateIds && typeof row.selectedGroupUpdateIds === 'object' && !Array.isArray(row.selectedGroupUpdateIds) ? row.selectedGroupUpdateIds as Record<string, unknown> : {};
   const selectedGroupId = typeof row.selectedGroupId === 'string' && row.selectedGroupId.trim() ? row.selectedGroupId : null;
   return {
@@ -44,7 +67,6 @@ export function normalizeBriefingCollectionViewState(value: unknown): BriefingCo
     selectedGroupUpdateIds: Object.fromEntries(Object.entries(rawGroupUpdates).filter((entry): entry is [string, string] => Boolean(entry[0]) && typeof entry[1] === 'string' && Boolean(entry[1].trim())).slice(0, 1000)),
     selectedGroupId,
     selectedCollectionId: !selectedGroupId && typeof row.selectedCollectionId === 'string' && row.selectedCollectionId.trim() ? row.selectedCollectionId : null,
-    selectedRoundIds: Object.fromEntries(Object.entries(rawRounds).filter((entry): entry is [string, string] => Boolean(entry[0]) && typeof entry[1] === 'string' && Boolean(entry[1].trim())).slice(0, 1000)),
   };
 }
 export function useBriefingCollectionViewState() {
