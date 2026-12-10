@@ -21,14 +21,28 @@ export async function observeChild(program: string, args: readonly string[], opt
   return { ...result, stdout: result.stdout.toString("utf8"), stderr: result.stderr.toString("utf8") };
 }
 
+/**
+ * The timeout is ours, not `execFile`'s. `execFile`'s own timeout destroys the
+ * output pipes before it signals the child, so when it fires after a child that
+ * already exited 0 (a starved event loop runs timers before pipe reads), the
+ * child "succeeds" with whatever output had been read: often none
+ * (issue 543ec2d). A child whose timeout fired never succeeds here.
+ */
 async function observeChildBytes(program: string, args: readonly string[], options: ObservationOptions) {
-  const { input, encoding: _encoding, stdio: _stdio, timeout = 5_000, ...childOptions } = options;
+  const { input, encoding: _encoding, stdio: _stdio, timeout = 5_000, killSignal = "SIGTERM", ...childOptions } = options;
   return new Promise<{ status: number | null; signal: NodeJS.Signals | null; stdout: Buffer; stderr: Buffer; error?: Error }>((resolve) => {
     let inputError: Error | undefined;
     let closed = false;
+    let timedOut = false;
     let completed: { status: number | null; signal: NodeJS.Signals | null; stdout: Buffer; stderr: Buffer; error?: Error } | undefined;
-    const settle = () => { if (closed && completed) resolve(inputError && !completed.error ? { ...completed, error: inputError } : completed); };
-    const child = execFile(program, [...args], { ...childOptions, timeout, encoding: "buffer" }, (error, stdout, stderr) => {
+    const settle = () => {
+      if (!closed || !completed) return;
+      clearTimeout(timer);
+      if (timedOut) resolve({ ...completed, status: null,
+        error: Object.assign(new Error(`${program} timed out after ${timeout} ms`), { code: "ETIMEDOUT", killed: true }) });
+      else resolve(inputError && !completed.error ? { ...completed, error: inputError } : completed);
+    };
+    const child = execFile(program, [...args], { ...childOptions, encoding: "buffer" }, (error, stdout, stderr) => {
       const code = error?.code;
       const status = error ? typeof code === "number" ? code : null : 0;
       completed = { status, signal: error?.signal ?? null,
@@ -37,6 +51,7 @@ async function observeChildBytes(program: string, args: readonly string[], optio
         ...(error && status === null ? { error } : {}) };
       settle();
     });
+    const timer = setTimeout(() => { timedOut = true; child.kill(killSignal); }, timeout);
     child.once("close", () => { closed = true; settle(); });
     child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
       if (error.code !== "EPIPE") inputError = error;
@@ -52,7 +67,6 @@ export async function childOutput(program: string, args: readonly string[], opti
   if (result.status !== 0 || result.error) {
     const { error: childError, ...details } = result;
     const error = Object.assign(childError ?? new Error(`${program} exited ${result.status ?? result.signal}`), details);
-    if (!options.signal?.aborted && result.error && "killed" in result.error && result.error.killed && result.signal) Object.assign(error, { code: "ETIMEDOUT" });
     throw error;
   }
   return options.encoding ? result.stdout.toString("utf8") : result.stdout;

@@ -19,6 +19,7 @@ import type { SseEvent } from "../src/types.js";
 import { addCredential, getOperator } from "../src/users/store.js";
 import { commitOnBranch, configureSigningCredential, createRequestCheckRepo, createLedgerIssue, createLedgerProject, createMigratedDb, createQueue, git, registerWorkRepo, signedMergeIntoMain, uniqueMissingPath, waitForStatus, writeFile } from "./helpers/request-queue-fixtures.js";
 import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
+import { withLossyRefReads } from "./helpers/lossy-ref-reads.js";
 
 async function submitPausedSibling(queue: RequestQueue, db: Parameters<typeof registerWorkRepo>[0], repo: string, branch = 'feature/a') {
   registerWorkRepo(db, repo);
@@ -386,6 +387,21 @@ describe("request queue", () => {
         expect((await restarted.getRequest(request.id))).toMatchObject({ status: deleteBranch ? 'returned' : 'pending', exit_code: null, merge_finalized_at: null, execution_evidence_id: null });
         expect(events.some(event => event.event === 'request:merged')).toBe(false);
       } finally { (await restarted.dispose()); }
+    } finally { (await queue.dispose()); db.close(); fs.rmSync(repo, { recursive: true, force: true }); }
+  });
+
+  it('keeps a pending merge whose branch exists when its ref read comes back empty, and returns it once the branch is deleted', async () => {
+    const repo = createRequestCheckRepo(); const db = createMigratedDb();
+    const queue = new RequestQueue({ db, backgroundMaintenance: false });
+    try {
+      commitOnBranch(repo, 'feature/kept', { 'kept.txt': 'kept\n' });
+      const request = (await queue.submit({ ...REQUEST_MERGE_REVIEW, type: 'merge', command: 'mandible auth merge feature/kept --into main', title: 'Kept merge',
+        repo: path.basename(repo), cwd: repo, base_branch: 'main', head_branch: 'feature/kept', merge_head_sha: git(repo, ['rev-parse', 'feature/kept']) }));
+      await withLossyRefReads('empty', () => queue.reconcilePending());
+      expect((await queue.getRequest(request.id))?.status).toBe('pending');
+      git(repo, ['branch', '-D', 'feature/kept']);
+      await queue.reconcilePending();
+      expect((await queue.getRequest(request.id))?.status).toBe('returned');
     } finally { (await queue.dispose()); db.close(); fs.rmSync(repo, { recursive: true, force: true }); }
   });
 
