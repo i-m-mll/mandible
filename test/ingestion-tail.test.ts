@@ -15,6 +15,7 @@ import {
   triggerReconcileForTest,
   triggerTargetedIngest,
 } from "../src/ingestion.js";
+import { ClaudeParser } from "../src/parsers/claude.js";
 import { CodexParser } from "../src/parsers/codex.js";
 import { ConversationSourceStore } from "../src/conversations/source-store.js";
 import { ConversationSourceReader } from "../src/conversations/source-reader.js";
@@ -512,6 +513,54 @@ describe("incremental tail ingestion", () => {
     await expect(triggerExactPathIngest(sessionPath)).resolves.toMatchObject({ status: "ingested" });
   });
 
+
+  it("ingests a Claude transcript appended during ingestion as deltas and leaves it unparsed once current", async () => {
+    const sessionId = "0a7a7a7a-0000-4000-8000-00000000000a";
+    const sessionPath = path.join(tempDir, "home", ".claude", "projects", "-tmp-project", `${sessionId}.jsonl`);
+    await fsp.mkdir(path.dirname(sessionPath), { recursive: true });
+    const claudeRow = (index: number, text: string) => row({
+      uuid: `u${index}`, parentUuid: index ? `u${index - 1}` : null, type: index % 2 ? "assistant" : "user",
+      sessionId, cwd: "/tmp/project", timestamp: `2026-11-01T00:00:${String(index).padStart(2, "0")}.000Z`,
+      message: index % 2
+        ? { role: "assistant", model: "claude-opus", content: [{ type: "text", text }] }
+        : { role: "user", content: text },
+    });
+    const contents = async () => {
+      const conversation = db.prepare("SELECT id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)")
+        .get(sessionPath) as { id: string };
+      const page = await new ConversationSourceReader(db).readAll(conversation.id);
+      return page.status === "source" ? page.value.map((block) => block.content) : page;
+    };
+    await writeWithMtime(sessionPath, [0, 1, 2, 3].map((index) => claudeRow(index, `m${index}`)).join(""), 1);
+    await triggerExactPathIngest(sessionPath);
+
+    await fsp.appendFile(sessionPath, claudeRow(4, "m4"));
+    const prepare = ConversationSourceStore.prototype.prepareConversation;
+    const writer = vi.spyOn(ConversationSourceStore.prototype, "prepareConversation").mockImplementationOnce(async function (input, cooperate) {
+      await fsp.appendFile(sessionPath, claudeRow(5, "m5"));
+      return prepare.call(this, input, cooperate);
+    });
+    await triggerExactPathIngest(sessionPath);
+    writer.mockRestore();
+    const fullParse = vi.spyOn(ClaudeParser.prototype, "parse");
+    const appendParse = vi.spyOn(ClaudeParser.prototype, "parseIncremental");
+    await triggerExactPathIngest(sessionPath);
+    expect(appendParse).toHaveBeenCalledTimes(1);
+    expect(fullParse).not.toHaveBeenCalled();
+
+    await triggerExactPathIngest(sessionPath);
+    expect(appendParse).toHaveBeenCalledTimes(1);
+    expect(fullParse).not.toHaveBeenCalled();
+    expect(await contents()).toEqual(["m0", "m1", "m2", "m3", "m4", "m5"]);
+    fullParse.mockClear();
+
+    const { mtime } = fs.statSync(sessionPath);
+    await fsp.writeFile(sessionPath, (await fsp.readFile(sessionPath, "utf8")).replace('"m3"', '"r3"'));
+    await fsp.utimes(sessionPath, mtime, mtime);
+    await triggerExactPathIngest(sessionPath);
+    expect(fullParse).toHaveBeenCalledTimes(1);
+    expect(await contents()).toEqual(["m0", "m1", "m2", "r3", "m4", "m5"]);
+  });
 
   it("moves a reused path to its parsed identity and keeps the former row's metadata", async () => {
     const sessionPath = await makeCodexSession();

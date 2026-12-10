@@ -2487,6 +2487,8 @@ async function ingestFilePass(
   let sourceEpochNeedsRebuild = false;
   let sourceGenerationChanged = false;
   let appendCheckpointNeedsFullParse = false;
+  let sourceReady = false;
+  let sealedByteLength: number | null = null;
   if (existing) {
     const actualCount = existing.actual_count ?? 0;
     const expectedCount = existing.block_count ?? 0;
@@ -2509,7 +2511,9 @@ async function ingestFilePass(
     sourceGenerationChanged = !currentSource
       || currentSource.filesystem_inode !== stat.physicalGeneration.inode
       || currentSource.filesystem_ctime_ns !== stat.physicalGeneration.ctimeNs;
+    sealedByteLength = currentSource?.source_byte_length ?? null;
     const readiness = readConversationSourceReadiness(db, existing.id);
+    sourceReady = readiness.status === "ready";
     sourceEpochNeedsRebuild = readiness.status !== "ready" && readiness.reason !== "projection_incomplete";
     appendCheckpointNeedsFullParse = Boolean(currentSource && appendState
       && appendState.byte_offset !== currentSource.source_byte_length);
@@ -2579,6 +2583,24 @@ async function ingestFilePass(
       logger("debug", "ingestion_same_mtime_unchanged", { file: filePath });
       return;
     }
+  }
+  // A request can arrive after an earlier pass already consumed the write that
+  // caused it. The sealed version's filesystem identity (inode and nanosecond
+  // ctime) changes on every write, so when it, the sealed extent and the tail
+  // all still match, the source is the one already published: the freshness
+  // shortcut's proof. Codex keeps its native identity probe above.
+  if (
+    !options.forceFull
+    && parser.source !== "codex"
+    && sourceReady
+    && !sourceGenerationChanged
+    && sameMtimeAsExisting
+    && sealedByteLength === stat.size
+    && appendState?.byte_offset === stat.size
+    && await hashFileTailAt(filePath, stat.size) === appendState.tail_hash
+  ) {
+    logger("debug", "ingestion_source_unchanged", { file: filePath });
+    return;
   }
   // Same-mtime writes are common on coarse filesystems and can still replace
   // or truncate a path. They must parse the complete provider identity before
