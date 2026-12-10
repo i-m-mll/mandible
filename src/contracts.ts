@@ -2565,6 +2565,8 @@ export type EventLoopHolder = {
   sql_ms: number;
   /** Time its SQLite calls spent waiting for a database lock. */
   lock_wait_ms: number;
+  /** Time its synchronous child-process calls blocked the thread. */
+  child_wait_ms: number;
   /** A whitespace-collapsed prefix of the slowest statement's SQL. */
   slowest_sql: string | null;
 };

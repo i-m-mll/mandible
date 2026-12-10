@@ -76,9 +76,11 @@ stall budget keeps its charges, and each 30 s window's
 
 - `stalled_ms`: the delay of the window's stalled turns;
 - `holders`: the top labels across them, each with `on_loop_ms`, `sql_ms`
-  (SQLite execution), `lock_wait_ms` (SQLite waiting for a database lock) and
+  (SQLite execution), `lock_wait_ms` (SQLite waiting for a database lock), `child_wait_ms`
+  (synchronous child processes) and
   `slowest_sql`, a prefix of its slowest statement;
-- `sql_ms` and `lock_wait_ms`: the same split over all stalled turns;
+- `sql_ms`, `lock_wait_ms` and `child_wait_ms`: the same split over all
+  stalled turns;
 - `wall_ms` and `cpu_ms`: the stalled turns' wall time and the main thread's
   CPU time in them (`process.threadCpuUsage`). CPU near wall time means the
   thread was computing; far below it, it was waiting: on I/O, a page fault, a
@@ -99,7 +101,7 @@ handler waits instead, because a retry could repeat work or a checkpoint would
 report "busy" rather than fail; those waits count as execution.
 
 The `daemon-event-loop-stall` incident records the raising window's holders,
-`stalled_ms`, `unattributed_ms`, `sql_ms`, `lock_wait_ms`, `stalled_wall_ms`,
+`stalled_ms`, `unattributed_ms`, `sql_ms`, `lock_wait_ms`, `child_wait_ms`, `stalled_wall_ms`,
 `stalled_cpu_ms`, `major_page_faults` and `involuntary_context_switches`. Each `http_request` line carries the
 request's `on_loop_ms` beside its `duration_ms`, so queueing behind other work
 is the difference.

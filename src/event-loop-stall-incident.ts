@@ -39,6 +39,7 @@ export class EventLoopStallIncident {
             unattributed_ms: window.attribution.unattributed_ms,
             sql_ms: window.attribution.sql_ms,
             lock_wait_ms: window.attribution.lock_wait_ms,
+            child_wait_ms: window.attribution.child_wait_ms,
             stalled_wall_ms: window.attribution.wall_ms,
             stalled_cpu_ms: window.attribution.cpu_ms,
             major_page_faults: window.attribution.major_page_faults,

@@ -8,6 +8,7 @@ import { afterEach, expect, it } from "vitest";
 import { EventLoopLagDiagnostics } from "../src/daemon-event-loop.js";
 import type { Db } from "../src/db.js";
 import { attribute } from "../src/main-thread-work.js";
+import { spawnSync } from "../src/sync-child.js";
 import { createServer, Router } from "../src/server.js";
 import SqliteDatabase from "../src/sqlite.js";
 import { SseManager } from "../src/sse.js";
@@ -155,4 +156,26 @@ it("tells a loop that waited from a loop that computed by its CPU time", async (
   const computed = await stall();
   expect(computed.wall_ms).toBeGreaterThanOrEqual(HOLD_MS);
   expect(computed.cpu_ms).toBeGreaterThan(0.9 * computed.wall_ms);
+});
+
+it("names a route that waited on a synchronous child with its child wait", async () => {
+  const { logger, diagnostics, stall } = stallLogger();
+  diagnostics.sample();
+  const router = new Router();
+  router.get("/api/test/child", (_req, res) => {
+    spawnSync(process.execPath, ["-e", `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${HOLD_MS})`]);
+    res.json({ ok: true });
+  }, { operation: { id: "test.child", effects: [], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
+  const server = createServer({ db: {} as Db, sse: new SseManager(), logger, version: "test", router, getStartupInfo: () => null });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  cleanups.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }));
+  const port = (server.address() as { port: number }).port;
+  const response = await new Promise<http.IncomingMessage>(resolve => http.get(`http://127.0.0.1:${port}/api/test/child`, resolve));
+  response.resume();
+  await new Promise(resolve => response.once("end", resolve));
+
+  const record = await stall();
+  const route = expectNamed(record, "test.child");
+  expect(route.child_wait_ms).toBeGreaterThanOrEqual(0.8 * route.on_loop_ms);
+  expect(record.child_wait_ms).toBeGreaterThanOrEqual(route.child_wait_ms);
 });

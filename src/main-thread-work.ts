@@ -8,8 +8,8 @@ import type { EventLoopHolder } from "./contracts.js";
  * is dispatched (`attribute`): a route by its operation id, a timer by name, a
  * worker message by kind, an SSE publish by event. A label is charged for the
  * synchronous run of its dispatch, and for every SQLite statement and
- * synchronous child wait it causes later, which `timeBlocking` measures at
- * their single boundaries. JavaScript that runs in
+ * synchronous child wait it causes later, which `timeBlocking` and
+ * `timeChildWait` measure at their single boundaries. JavaScript that runs in
  * an async continuation between those boundaries is not measured; it is the
  * unattributed remainder of a stall.
  *
@@ -48,6 +48,8 @@ export interface LoopStall extends LoopUsage {
   sql_ms: number;
   /** Time SQLite calls spent waiting for a database lock. */
   lock_wait_ms: number;
+  /** Time synchronous child-process calls blocked the thread. */
+  child_wait_ms: number;
 }
 
 /** Holders of the stalled turns in one health window. */
@@ -61,6 +63,7 @@ export interface StallAttribution extends LoopUsage {
   unattributed_ms: number;
   sql_ms: number;
   lock_wait_ms: number;
+  child_wait_ms: number;
   /** The longest stalled turns, each with its own holders. */
   stalls: LoopStall[];
 }
@@ -71,7 +74,7 @@ const TOP_HOLDERS = 5;
 const TURN_HOLDERS = 3;
 const RETAINED_STALLS = 8;
 
-interface Charge { ms: number; sqlMs: number; lockWaitMs: number; slowestSqlMs: number; slowestSql: string | null }
+interface Charge { ms: number; sqlMs: number; lockWaitMs: number; childWaitMs: number; slowestSqlMs: number; slowestSql: string | null }
 
 const enabled = isMainThread;
 const context = new AsyncLocalStorage<Work>();
@@ -82,7 +85,7 @@ let sinceTick = new Map<string, Charge>();
 function charge(work: Work | null, ms: number): Charge {
   const label = work?.label ?? UNLABELLED;
   let entry = sinceTick.get(label);
-  if (!entry) sinceTick.set(label, entry = { ms: 0, sqlMs: 0, lockWaitMs: 0, slowestSqlMs: 0, slowestSql: null });
+  if (!entry) sinceTick.set(label, entry = { ms: 0, sqlMs: 0, lockWaitMs: 0, childWaitMs: 0, slowestSqlMs: 0, slowestSql: null });
   entry.ms += ms;
   for (let owner = work; owner; owner = owner.parent) owner.onLoopMs += ms;
   return entry;
@@ -96,9 +99,10 @@ function enter(work: Work | null): number {
   return now;
 }
 
-function exit(startedAt: number, sql: string | null): void {
+function exit(startedAt: number, sql: string | null, child = false): void {
   const now = performance.now();
   const entry = charge(frames.pop()!, now - frameStartedAt);
+  if (child) entry.childWaitMs += now - startedAt;
   if (sql !== null) {
     entry.sqlMs += now - startedAt;
     if (now - startedAt > entry.slowestSqlMs) {
@@ -114,7 +118,7 @@ export function chargeLockWait(ms: number): void {
   if (!enabled || frames.length === 0) return;
   const label = frames[frames.length - 1]?.label ?? UNLABELLED;
   let entry = sinceTick.get(label);
-  if (!entry) sinceTick.set(label, entry = { ms: 0, sqlMs: 0, lockWaitMs: 0, slowestSqlMs: 0, slowestSql: null });
+  if (!entry) sinceTick.set(label, entry = { ms: 0, sqlMs: 0, lockWaitMs: 0, childWaitMs: 0, slowestSqlMs: 0, slowestSql: null });
   entry.lockWaitMs += ms;
 }
 
@@ -146,17 +150,27 @@ export function attribute<Args extends unknown[], Value>(label: string, fn: (...
 }
 
 /**
- * Time one blocking call, a SQLite call or a synchronous child wait, under the
- * current work. A statement passes its SQL text uncopied, as a candidate for
- * the work's slowest statement.
+ * Time one SQLite call under the current work. It passes its SQL text
+ * uncopied, as a candidate for the work's slowest statement.
  */
-export function timeBlocking<T>(fn: () => T, sql: string | null = null): T {
+export function timeBlocking<T>(fn: () => T, sql: string): T {
   if (!enabled) return fn();
   const startedAt = enter(currentWork());
   try {
     return fn();
   } finally {
     exit(startedAt, sql);
+  }
+}
+
+/** Time one synchronous child-process call under the current work. */
+export function timeChildWait<T>(fn: () => T): T {
+  if (!enabled) return fn();
+  const startedAt = enter(currentWork());
+  try {
+    return fn();
+  } finally {
+    exit(startedAt, null, true);
   }
 }
 
@@ -177,15 +191,17 @@ function holdersOf(charges: Map<string, Charge>, limit: number): LoopHolder[] {
       on_loop_ms: roundMs(entry.ms),
       sql_ms: roundMs(entry.sqlMs - entry.lockWaitMs),
       lock_wait_ms: roundMs(entry.lockWaitMs),
+      child_wait_ms: roundMs(entry.childWaitMs),
       slowest_sql: entry.slowestSql === null ? null : sqlPrefix(entry.slowestSql),
     }));
 }
 
-function sqlTotals(charges: Map<string, Charge>): { sql_ms: number; lock_wait_ms: number } {
+function blockingTotals(charges: Map<string, Charge>): { sql_ms: number; lock_wait_ms: number; child_wait_ms: number } {
   let sqlMs = 0;
   let lockWaitMs = 0;
-  for (const entry of charges.values()) { sqlMs += entry.sqlMs; lockWaitMs += entry.lockWaitMs; }
-  return { sql_ms: roundMs(sqlMs - lockWaitMs), lock_wait_ms: roundMs(lockWaitMs) };
+  let childWaitMs = 0;
+  for (const entry of charges.values()) { sqlMs += entry.sqlMs; lockWaitMs += entry.lockWaitMs; childWaitMs += entry.childWaitMs; }
+  return { sql_ms: roundMs(sqlMs - lockWaitMs), lock_wait_ms: roundMs(lockWaitMs), child_wait_ms: roundMs(childWaitMs) };
 }
 
 function labelledMs(charges: Map<string, Charge>): number {
@@ -240,7 +256,7 @@ export class StallAttributor {
       stalled_ms: roundMs(this.windowStalledMs),
       holders: holdersOf(this.windowCharges, TOP_HOLDERS),
       unattributed_ms: roundMs(Math.max(0, this.windowStalledMs - labelledMs(this.windowCharges))),
-      ...sqlTotals(this.windowCharges),
+      ...blockingTotals(this.windowCharges),
       ...this.windowUsage,
       wall_ms: roundMs(this.windowUsage.wall_ms),
       cpu_ms: roundMs(this.windowUsage.cpu_ms),
@@ -278,13 +294,14 @@ export class StallAttributor {
       total.ms += entry.ms;
       total.sqlMs += entry.sqlMs;
       total.lockWaitMs += entry.lockWaitMs;
+      total.childWaitMs += entry.childWaitMs;
       if (entry.slowestSqlMs > total.slowestSqlMs) { total.slowestSqlMs = entry.slowestSqlMs; total.slowestSql = entry.slowestSql; }
     }
     this.windowStalls.push({
       ms: roundMs(stalledMs),
       holders: holdersOf(charges, TURN_HOLDERS),
       unattributed_ms: roundMs(Math.max(0, stalledMs - labelledMs(charges))),
-      ...sqlTotals(charges),
+      ...blockingTotals(charges),
       ...usage,
     });
     this.windowStalls.sort((a, b) => b.ms - a.ms).splice(RETAINED_STALLS);
