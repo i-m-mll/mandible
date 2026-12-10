@@ -129,7 +129,7 @@ export async function auditProtectedBase(db: Db, input: ProtectedBaseAuditInput)
 }
 
 /** The ledger's name for each SSH key fingerprint it holds as a credential: its owner, and its label when it has one. */
-function knownSigners(db: Db, fingerprints: readonly string[]): Map<string, string> {
+export function knownSigners(db: Db, fingerprints: readonly string[]): Map<string, string> {
   if (fingerprints.length === 0) return new Map();
   const rows = db.prepare(
     `SELECT c.fingerprint, c.label, u.display_name FROM user_credentials c JOIN users u ON u.id = c.user_id

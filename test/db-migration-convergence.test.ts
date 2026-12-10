@@ -686,3 +686,54 @@ describe("v290 protected branch anchors", () => {
     }
   });
 });
+
+describe("v293 classified base audits", () => {
+  it("classifies stored legacy findings as the audit does now, and leaves classified audits alone", () => {
+    const sha = (n: number) => String(n).repeat(40);
+    const db = migrateFixtureThrough(292);
+    try {
+      db.prepare("INSERT INTO users (id, slug, kind, display_name, created_at, updated_at) VALUES ('u1', 'colleague', 'human', 'Colleague', 1, 1)").run();
+      db.prepare(`INSERT INTO user_credentials (id, user_id, type, fingerprint, label, created_at, custody)
+        VALUES ('c1', 'u1', 'ssh_key', 'SHA256:known', 'laptop', 1, 'external')`).run();
+      const request = db.prepare(`INSERT INTO requests (id, command, title, created_at, updated_at, expires_at, type, status, exit_code, base_branch, output)
+        VALUES (?, 'mandible auth merge', ?, 1, 1, 9, 'merge', 'completed', 0, ?, ?)`);
+      const marker = (merged: string) => `MANDIBLE_MERGE_RESULT ${JSON.stringify({ merge_sha: merged })}\n`;
+      request.run("audited", "Audited", "main", marker(sha(9)));
+      request.run("recorder", "Recorded the merge", "main", marker(sha(1)));
+      request.run("missing", "Recorded the missing merge", "main", marker(sha(6)));
+      request.run("other-branch", "Recorded into another branch", "release", marker(sha(5)));
+      request.run("classified", "Already classified", "main", "");
+      const audit = (unexpected: unknown[], missing_merges: unknown[]) => JSON.stringify({
+        status: "unexpected", base_sha: sha(8), baseline_sha: null, checked_commits: unexpected.length, truncated: false,
+        unexpected, missing_merges, error: null, checked_at: 1,
+      });
+      const legacy = (n: number, reason: string, signer: string | null) => ({ sha: sha(n), subject: `commit ${n}`, signer, reason });
+      const insert = db.prepare("INSERT INTO request_base_audits (request_id, base_sha, result_json, checked_at) VALUES (?, ?, ?, 1)");
+      insert.run("audited", sha(8), audit([
+        legacy(1, "other_signer", "SHA256:agent"),
+        legacy(2, "other_signer", "SHA256:known"),
+        legacy(3, "other_signer", "SHA256:stranger"),
+        legacy(4, "unsigned", null),
+        legacy(5, "invalid_signature", "SHA256:bad"),
+      ], [sha(6)]));
+      const classified = audit([{ sha: sha(7), subject: "commit 7", kind: "unsigned" }], [{ sha: sha(6), request_id: "missing" }]);
+      insert.run("classified", sha(8), classified);
+      migrate(db);
+      const stored = (id: string) => (db.prepare("SELECT result_json FROM request_base_audits WHERE request_id = ?").get(id) as { result_json: string }).result_json;
+      expect(JSON.parse(stored("audited"))).toMatchObject({
+        unexpected: [
+          { sha: sha(1), subject: "commit 1", kind: "unapproved_merge", request_id: "recorder" },
+          { sha: sha(2), kind: "known_signer", fingerprint: "SHA256:known", signer: "Colleague (laptop)" },
+          { sha: sha(3), kind: "unknown_signer", fingerprint: "SHA256:stranger" },
+          { sha: sha(4), kind: "unsigned" },
+          { sha: sha(5), kind: "invalid_signature", fingerprint: "SHA256:bad" },
+        ],
+        missing_merges: [{ sha: sha(6), request_id: "missing" }],
+      });
+      expect(JSON.parse(stored("audited")).unexpected.filter((commit: object) => "reason" in commit)).toEqual([]);
+      expect(stored("classified")).toBe(classified);
+    } finally {
+      db.close();
+    }
+  });
+});

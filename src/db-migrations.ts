@@ -1,3 +1,4 @@
+import { BASE_AUDIT_SHAPE_MIGRATIONS } from "./db-migrations-base-audit-shape.js";
 import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline, REQUEST_NARRATIVE_REVISIONS_TABLE } from "./db-baseline.js";
 import { ISSUE_TAG_MIGRATIONS } from "./db-migrations-issue-tags.js";
 import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
@@ -194,6 +195,7 @@ export const MIGRATIONS: readonly Migration[] = [
     statements: ["DROP TABLE issue_search", ISSUE_SEARCH_TABLE_SQL, ISSUE_SEARCH_REBUILD_SQL],
   },
   { version: 292, name: "work_unit_holder_indexes", statements: [...WORK_UNIT_HOLDER_INDEXES] },
+  ...BASE_AUDIT_SHAPE_MIGRATIONS,
 ];
 
 /**

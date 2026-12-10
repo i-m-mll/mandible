@@ -16,7 +16,7 @@ import { PROTECTED_BRANCHES_RULE_INDEX, PROTECTED_BRANCHES_TABLE } from "./db-mi
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 292;
+export const BASELINE_SCHEMA_VERSION = 293;
 
 export const REQUEST_NARRATIVE_REVISIONS_TABLE = "CREATE TABLE request_narrative_revisions (\n    request_id TEXT NOT NULL REFERENCES requests(id),\n    sha256 TEXT NOT NULL,\n    narrative TEXT NOT NULL,\n    PRIMARY KEY (request_id, sha256)\n  ) STRICT, WITHOUT ROWID";
 
