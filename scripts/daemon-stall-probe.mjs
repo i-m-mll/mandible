@@ -20,6 +20,7 @@ prints every request slower than --threshold-ms with its start time.
   --interval-ms <n>      Request cadence (default 20)
   --threshold-ms <n>     Report requests slower than this (default 150)
   --duration <s>         Stop after this many seconds (default: until SIGINT)
+  --timeout-ms <n>       Abandon a request after this long and report it as an error (default 2000)
   --sample               Run macOS \`sample\` on the daemon while a request is past the threshold
   --pid <pid>            Daemon pid for --sample (default: the socket's listener, via lsof)
   --sample-seconds <n>   Length of each sample (default 1)
@@ -37,6 +38,7 @@ const { values: opts } = parseArgs({
     "interval-ms": { type: "string", default: "20" },
     "threshold-ms": { type: "string", default: "150" },
     duration: { type: "string" },
+    "timeout-ms": { type: "string", default: "2000" },
     sample: { type: "boolean", default: false },
     pid: { type: "string" },
     "sample-seconds": { type: "string", default: "1" },
@@ -69,6 +71,7 @@ const socketPath = opts.socket
 const intervalMs = positive("interval-ms");
 const thresholdMs = positive("threshold-ms");
 const durationMs = opts.duration === undefined ? Infinity : positive("duration") * 1000;
+const timeoutMs = positive("timeout-ms");
 const sampleSeconds = positive("sample-seconds");
 const sampleMax = positive("sample-max");
 
@@ -103,7 +106,7 @@ function healthRequest() {
       },
     );
     req.on("error", error => { outcome = error.message; });
-    req.setTimeout(2000, () => req.destroy(new Error('Stall probe request exceeded 2000 ms')));
+    req.setTimeout(timeoutMs, () => req.destroy(new Error(`Stall probe request exceeded ${timeoutMs} ms`)));
     req.on("close", () => resolve(outcome));
     req.end();
   });
@@ -140,6 +143,7 @@ function report(record) {
 }
 
 const stalls = [];
+const durations = [];
 let requests = 0;
 let stopping = false;
 const startedAt = Date.now();
@@ -214,6 +218,11 @@ function summarize() {
   ];
   if (outDir) lines.push(`samples: ${outDir}`);
   console.error(lines.join("\n"));
+  if (opts.json) {
+    const sorted = durations.sort((a, b) => a - b);
+    const at = q => sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] : null;
+    console.log(JSON.stringify({ summary: { requests, stalls: stalls.length, p50_ms: at(0.5), p99_ms: at(0.99), max_ms: sorted.at(-1) ?? null } }));
+  }
 }
 
 process.on("SIGINT", () => { stopping = true; });
@@ -230,6 +239,7 @@ while (!stopping && Date.now() - startedAt < durationMs) {
   const ms = Math.round(performance.now() - t0);
   if (trigger) clearTimeout(trigger);
   requests += 1;
+  durations.push(ms);
   if (error) {
     report({ start: start.toISOString(), ms, error });
   } else if (ms > thresholdMs) {
