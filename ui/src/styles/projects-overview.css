@@ -65,30 +65,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.projects-overview__dialog { width: min(420px, 100%); }
-
-.projects-overview__dialog-form {
-  display: grid;
-  gap: 10px;
-}
-
-.projects-overview__dialog-input {
-  min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--neutral-alpha-12);
-  border-radius: 6px;
-  background: var(--bg-input, transparent);
-  color: var(--text-primary);
-  font: inherit;
-}
-
-.projects-overview__dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.projects-overview__dialog-list {
+.projects-overview__list {
   display: grid;
   gap: 6px;
   max-height: 50vh;
