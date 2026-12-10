@@ -29,7 +29,7 @@ export type TranscriptHeader =
  * The agent-id component of a stored row's identity, as SQL over a
  * `conversations` row. Only Claude subagents have one.
  */
-const CONVERSATION_IDENTITY_AGENT_KEY_SQL = "(CASE WHEN source = 'claude_code' THEN COALESCE(agent_id, '') ELSE '' END)";
+export const CONVERSATION_IDENTITY_AGENT_KEY_SQL = "(CASE WHEN source = 'claude_code' THEN COALESCE(agent_id, '') ELSE '' END)";
 
 /**
  * SQL that holds for a Claude subagent transcript, nested under `subagents/`
