@@ -264,6 +264,29 @@
   padding: 14px;
 }
 
+.detail-pane-modal__form {
+  display: grid;
+  gap: 10px;
+}
+
+.detail-pane-modal__input {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--neutral-alpha-12);
+  border-radius: 6px;
+  background: var(--bg-input, transparent);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+textarea.detail-pane-modal__input { resize: vertical; }
+
+.detail-pane-modal__form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .artifact-detail__section {
   display: grid;
   gap: 10px;

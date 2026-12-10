@@ -233,9 +233,41 @@
   margin: 6px 0 0;
 }
 
+.detail-pane-modal__panel.request-base-audit__panel {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+}
+
 .request-base-audit__commits {
-  margin: 4px 0;
-  padding-left: 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.request-base-audit__commits li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.request-base-audit__subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.request-base-audit__kind {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.request-base-audit__truncation {
+  margin: 0;
+  color: var(--text-muted);
 }
 
 .request-detail__aux-header {

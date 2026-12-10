@@ -3,6 +3,7 @@ import type { StandingNoteMutation } from '../../src/feedback/standing-notes';
 import type { ReviewRange, StandingNote, StandingNotePresentation } from '../../src/feedback/review-types';
 import type { RequestReview } from '../../src/feedback/request-review';
 import type { SubmissionAttestationView } from '../../src/feedback/review-attestation';
+import type { ClassifiedRefusal } from '../../src/request-recompute-refusal';
 import type { ReviewAnnotationMutation } from '../../src/feedback/review-store';
 import type { CarriedReviewRange, ReviewDocumentReference } from "../../src/feedback/review-types";
 import { reviewRangeMatches } from "../../src/feedback/review-ranges";
@@ -362,16 +363,42 @@ const DEFAULT_HEADERS = {
   Accept: 'application/json',
 };
 
+/** The request state a refused request action was raised against. */
+export type RefusedRequestState = { lifecycle_revision: number | null; status: string };
+
+/** What a refused request action reports beside its message. */
+export type RequestRefusalContext = {
+  request: RefusedRequestState | null;
+  refusal: ClassifiedRefusal | null;
+};
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | null;
+  readonly request: RefusedRequestState | null;
+  readonly refusal: ClassifiedRefusal | null;
 
-  constructor(message: string, status: number, code: string | null = null) {
+  constructor(message: string, status: number, code: string | null = null,
+    context: RequestRefusalContext = { request: null, refusal: null }) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.request = context.request;
+    this.refusal = context.refusal;
   }
+}
+
+function requestRefusalContext(body: unknown): RequestRefusalContext {
+  if (!body || typeof body !== 'object') return { request: null, refusal: null };
+  const { lifecycle_revision: revision, request_status: status, refusal } = body as Record<string, unknown>;
+  const classified = refusal && typeof refusal === 'object'
+    && typeof (refusal as ClassifiedRefusal).reason === 'string' && typeof (refusal as ClassifiedRefusal).remedy === 'string'
+    ? refusal as ClassifiedRefusal : null;
+  return {
+    request: typeof status === 'string' ? { status, lifecycle_revision: typeof revision === 'number' ? revision : null } : null,
+    refusal: classified,
+  };
 }
 
 export type ConversationSpawnFailure = NonNullable<ContractConversationSpawnReceipt['error']>;
@@ -410,8 +437,10 @@ async function apiGet(path: string, init: RequestInit = {}, fetchImpl?: typeof f
 async function throwOnError(response: Response, method: string, path: string): Promise<never> {
   let message = `${method} ${path} failed: ${response.status}`;
   let code: string | null = null;
+  let context: RequestRefusalContext | undefined;
   try {
     const body = await response.json() as { code?: string; error?: string; message?: string; missing_effects?: string[] };
+    context = requestRefusalContext(body);
     code = body.code ?? body.error ?? null;
     if (body.message) message = body.message;
     else if (body.error === 'effect_forbidden' && Array.isArray(body.missing_effects)) message = `This instance cannot perform the requested action. Required effects: ${body.missing_effects.join(', ')}.`;
@@ -419,7 +448,7 @@ async function throwOnError(response: Response, method: string, path: string): P
   } catch {
     // keep the generic message when the server did not return JSON
   }
-  throw new ApiError(message, response.status, code);
+  throw new ApiError(message, response.status, code, context);
 }
 
 type JsonWriteMethod = 'POST' | 'PATCH' | 'PUT';
@@ -1109,15 +1138,17 @@ export async function approveRequest(requestId: string, lifecycleRevision: numbe
   if (!response.ok) {
     let message = `POST ${path} failed: ${response.status}`;
     let code: string | null = null;
+    let context: RequestRefusalContext | undefined;
     try {
       const body = await response.json() as { error?: string; message?: string; code?: string };
+      context = requestRefusalContext(body);
       code = body.code ?? null;
       if (body.error) message = body.error;
       else if (body.message) message = body.message;
     } catch {
       // ignore parse errors — keep the generic message
     }
-    throw new ApiError(message, response.status, code);
+    throw new ApiError(message, response.status, code, context);
   }
   const body = await parseMaybeJson(response) as { status?: string } | null;
   return body?.status === 'approved' || body?.status === 'executing' ? body.status : null;
@@ -4683,18 +4714,20 @@ function inheritedTags(value: unknown): InheritedTag[] {
   });
 }
 
+/** What a briefing read shows: a round, or the default with none; a submitted set always names its round. */
+export type BriefingReadTarget = { roundId: string | null; submissionId?: undefined } | { roundId: string; submissionId: string };
+
 export async function getBriefing(
   briefingId: string,
-  roundId?: string | null,
-  submissionId?: string | null,
+  target: BriefingReadTarget,
   signal?: AbortSignal,
   displayContext?: { groupId: string; proposalBundleId: string | null },
   comparisonCommit?: string | null,
 ): Promise<BriefingProjection> {
   const params = new URLSearchParams();
-  if (roundId) params.set('round', roundId);
+  if (target.roundId) params.set('round', target.roundId);
   if (comparisonCommit) params.set('comparison_commit', comparisonCommit);
-  if (submissionId) params.set('submission', submissionId);
+  if (target.submissionId) params.set('submission', target.submissionId);
   if (displayContext) {
     params.set('group', displayContext.groupId);
     if (displayContext.proposalBundleId) params.set('proposal', displayContext.proposalBundleId);

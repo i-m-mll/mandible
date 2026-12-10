@@ -31,11 +31,26 @@ export type ChangeListTarget = DiffFileIdentity & { navigationToken: string };
 
 const FileHeaderSlot = createContext<HTMLElement | null | undefined>(undefined);
 
-/** Controls a file body places in its file header, beside the viewed checkmark; inline where no file header holds the body. */
-export function ChangeFileHeaderActions({ children }: { children: ReactNode }) {
+/**
+ * Controls a file body places in its file header, beside the viewed checkmark; inline where no file header holds the
+ * body. `lead` controls come before the other body-owned controls, whatever order the body mounts them in.
+ */
+export function ChangeFileHeaderActions({ children, lead = false }: { children: ReactNode; lead?: boolean }) {
   const slot = useContext(FileHeaderSlot);
-  if (slot === undefined) return <>{children}</>;
-  return slot ? createPortal(children, slot) : null;
+  const content = lead ? <span className="change-list__header-lead">{children}</span> : children;
+  if (slot === undefined) return <>{content}</>;
+  return slot ? createPortal(content, slot) : null;
+}
+
+/** A disclosure whose body places controls in its header through `ChangeFileHeaderActions`, between `actions` and `trailingActions`. */
+export function HeaderActionsPanel({ actions, trailingActions, children, ...panel }: Omit<CollapsiblePanelProps, 'actions'> & {
+  actions?: ReactNode;
+  trailingActions?: ReactNode;
+}) {
+  const [slot, setSlot] = useState<HTMLSpanElement | null>(null);
+  return <CollapsiblePanel {...panel} actions={<>{actions}<span className="change-list__header-controls" ref={setSlot} />{trailingActions}</>}>
+    <FileHeaderSlot.Provider value={slot}>{children}</FileHeaderSlot.Provider>
+  </CollapsiblePanel>;
 }
 
 function ChangeFileMenu({ name, onOpenInEditor }: { name: string; onOpenInEditor(): void }) {
@@ -54,29 +69,22 @@ function ChangeFileMenu({ name, onOpenInEditor }: { name: string; onOpenInEditor
   </>;
 }
 
-/**
- * A changed file's disclosure. Its body places controls in the header through `ChangeFileHeaderActions`, between
- * `actions` and `trailingActions`.
- */
-export function ChangeFilePanel({ file, titleRef, actions, trailingActions, children, ...panel }: Pick<CollapsiblePanelProps, 'children' | 'expanded' | 'onExpandedChange' | 'className'> & {
+/** A changed file's `HeaderActionsPanel`. */
+export function ChangeFilePanel({ file, titleRef, ...panel }: Pick<CollapsiblePanelProps, 'children' | 'expanded' | 'onExpandedChange' | 'className'> & {
   file: Pick<ChangeListFile, 'old_path' | 'new_path' | 'change_kind'>;
   titleRef?: (node: HTMLSpanElement | null) => void;
   actions?: ReactNode;
   trailingActions?: ReactNode;
 }) {
-  const [slot, setSlot] = useState<HTMLSpanElement | null>(null);
   const name = file.new_path ?? file.old_path ?? 'Changes';
-  return <CollapsiblePanel {...panel} className={`change-list__file${panel.className ? ` ${panel.className}` : ''}`}
+  return <HeaderActionsPanel {...panel} className={`change-list__file${panel.className ? ` ${panel.className}` : ''}`}
     toggleClassName="change-list__file-toggle"
     title={<span className="change-list__title">
       <ChangeStatusLetter kind={file.change_kind} />
       <span className="change-list__path" {...appTip(name)} ref={titleRef}>
         {file.old_path && file.new_path && file.old_path !== file.new_path ? `${file.old_path} → ${file.new_path}` : name}
       </span>
-    </span>}
-    actions={<>{actions}<span className="change-list__header-controls" ref={setSlot} />{trailingActions}</>}>
-    <FileHeaderSlot.Provider value={slot}>{children}</FileHeaderSlot.Provider>
-  </CollapsiblePanel>;
+    </span>} />;
 }
 
 export type ChangeTextFileView = {

@@ -20,7 +20,7 @@ import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 
 describe("request queue", () => {
   describe("candidate recompute fail-closed guards", () => {
-    const STRICT_MESSAGE = /Reviewed merge inputs or retained candidate changed; requeue and reapprove/;
+    const RECOMPUTE_REFUSED = { code: "merge_check_failed", refusal: { reason: expect.any(String), remedy: expect.any(String) } };
 
     function createGuardQueue(db: Db, calls: Array<NodeJS.ProcessEnv | undefined>): RequestQueue {
       return new RequestQueue({
@@ -89,7 +89,7 @@ describe("request queue", () => {
         await expect((async () => (await queue.appendOutput("forge-decoy", mergeResultOutput(newBase)))())).rejects
           .toThrow(/only be appended while a request is executing/);
         // …and the transition stays unaccounted, so approval fails strict.
-        await expect(approveFixtureRequest(queue, request.id)).rejects.toThrow(STRICT_MESSAGE);
+        await expect(approveFixtureRequest(queue, request.id)).rejects.toMatchObject(RECOMPUTE_REFUSED);
         expect((await queue.getRequest(request.id))?.status).toBe("pending");
         expect(calls).toHaveLength(0);
       } finally {
@@ -146,7 +146,7 @@ describe("request queue", () => {
         db.prepare("UPDATE requests SET execution_evidence_id = ? WHERE id = ?")
           .run(shaLessEvidence.id, "merge-ev-2");
 
-        await expect(approveFixtureRequest(queue, second.id)).rejects.toThrow(STRICT_MESSAGE);
+        await expect(approveFixtureRequest(queue, second.id)).rejects.toMatchObject(RECOMPUTE_REFUSED);
         expect((await queue.getRequest(second.id))?.status).toBe("pending");
         expect(calls).toHaveLength(1);
       } finally {
@@ -178,7 +178,7 @@ describe("request queue", () => {
           "UPDATE requests SET exit_code = 0, resolved_at = 100, merge_finalized_at = 100, output = ? WHERE id = ?",
         ).run(mergeResultOutput(newBase), "merge-reuse-2");
 
-        await expect(approveFixtureRequest(queue, request.id)).rejects.toThrow(STRICT_MESSAGE);
+        await expect(approveFixtureRequest(queue, request.id)).rejects.toMatchObject(RECOMPUTE_REFUSED);
         expect((await queue.getRequest(request.id))?.status).toBe("pending");
         expect(calls).toHaveLength(0);
       } finally {
@@ -213,7 +213,7 @@ describe("request queue", () => {
           "UPDATE requests SET exit_code = 0, resolved_at = 100, merge_finalized_at = 100, output = ? WHERE id = ?",
         ).run(mergeResultOutput(octoSha), "merge-octo");
 
-        await expect(approveFixtureRequest(queue, request.id)).rejects.toThrow(STRICT_MESSAGE);
+        await expect(approveFixtureRequest(queue, request.id)).rejects.toMatchObject(RECOMPUTE_REFUSED);
         expect((await queue.getRequest(request.id))?.status).toBe("pending");
         expect(calls).toHaveLength(0);
       } finally {
@@ -261,7 +261,7 @@ describe("request queue", () => {
         advanceMainViaAuthorizedMerge(db, repo, "feature/signer-sib", "merge-outsider-signed");
         git(repo, ["config", "user.signingkey", operatorSigning.keyPath]);
 
-        await expect(approveFixtureRequest(queue, request.id)).rejects.toThrow(STRICT_MESSAGE);
+        await expect(approveFixtureRequest(queue, request.id)).rejects.toMatchObject(RECOMPUTE_REFUSED);
         expect((await queue.getRequest(request.id))?.status).toBe("pending");
         expect(calls).toHaveLength(0);
       } finally {
@@ -304,7 +304,7 @@ describe("request queue", () => {
           git(repo, ["commit", "--allow-empty", "-m", `direct ${index}`]);
         }
         const refusal = approveFixtureRequest(queue, long.id);
-        await expect(refusal).rejects.toThrow(STRICT_MESSAGE);
+        await expect(refusal).rejects.toMatchObject(RECOMPUTE_REFUSED);
         await expect(refusal).rejects.toThrow(/beyond the cap for automatic attestation/);
         expect((await queue.getRequest(long.id))?.status).toBe("pending");
         expect(calls).toHaveLength(1);
@@ -368,7 +368,7 @@ describe("request queue", () => {
         const rewritten = git(repo, ["rev-parse", "main"]);
 
         const refusal = approveFixtureRequest(queue, request.id);
-        await expect(refusal).rejects.toThrow(/Refusal: base_not_descendant\./);
+        await expect(refusal).rejects.toMatchObject({ refusal: { reason: "base_not_descendant" } });
         expect((await queue.getRequest(request.id))?.status).toBe("pending");
         expect(git(repo, ["rev-parse", "main"])).toBe(rewritten);
         expect(calls).toHaveLength(0);

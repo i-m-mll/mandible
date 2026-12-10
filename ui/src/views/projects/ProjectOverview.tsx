@@ -166,10 +166,9 @@ function TrashAllModal({ entries, onClose, onConfirm }: {
       titleId={titleId}
       title={`Move ${entries.length} branches to the trash`}
       closeLabel="Close trash"
-      panelClassName="projects-overview__dialog"
     >
-      <div className="projects-overview__dialog-form">
-        <div className="projects-overview__dialog-list">
+      <div className="detail-pane-modal__form">
+        <div className="projects-overview__list">
           {entries.map((entry) => (
             <ReferenceRow
               key={auditEntryLabel(entry)}
@@ -177,7 +176,7 @@ function TrashAllModal({ entries, onClose, onConfirm }: {
             />
           ))}
         </div>
-        <div className="projects-overview__dialog-actions">
+        <div className="detail-pane-modal__form-actions">
           <button type="button" className="btn btn--xs btn--ghost" onClick={onClose}>Cancel</button>
           <button type="button" className="btn btn--xs btn--danger" autoFocus onClick={onConfirm}>Move to trash</button>
         </div>
@@ -213,10 +212,9 @@ function ProjectDialogModal({ kind, title, onClose, onRename, onRemove }: {
       titleId={titleId}
       title={rename ? 'Rename project' : `Remove ${title}`}
       closeLabel={rename ? 'Close rename' : 'Close remove'}
-      panelClassName="projects-overview__dialog"
     >
       <form
-        className="projects-overview__dialog-form"
+        className="detail-pane-modal__form"
         onSubmit={(event) => {
           event.preventDefault();
           if (rename) {
@@ -226,7 +224,7 @@ function ProjectDialogModal({ kind, title, onClose, onRename, onRemove }: {
       >
         {rename ? (
           <input
-            className="projects-overview__dialog-input"
+            className="detail-pane-modal__input"
             aria-label="Project name"
             autoFocus
             value={value}
@@ -235,7 +233,7 @@ function ProjectDialogModal({ kind, title, onClose, onRename, onRemove }: {
           />
         ) : null}
         {error ? <DetailPaneNotice severity="error" density="compact" placement="inline">{error}</DetailPaneNotice> : null}
-        <div className="projects-overview__dialog-actions">
+        <div className="detail-pane-modal__form-actions">
           <button type="button" className="btn btn--xs btn--ghost" disabled={busy} onClick={onClose}>Cancel</button>
           <button
             type="submit"

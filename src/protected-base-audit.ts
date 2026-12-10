@@ -10,7 +10,9 @@
  * recorded merge is the baseline only when it is the approved merge of the
  * request that recorded it; one that is not is audited like any other commit.
  * Every commit above the baseline must be signed with an operator `ssh_key`
- * (src/protected-branch-signers.ts); anything else is listed on the request.
+ * (src/protected-branch-signers.ts); anything else is listed on the request
+ * with what it is: an unapproved recorded merge, a known or unknown signer, an
+ * invalid signature, or no signature (issue 5526be7).
  *
  * Issue 2ee4a7a — history at or below a tip the owner signed when protecting
  * the branch is what the owner protected. The walk stops there too, so the
@@ -34,13 +36,18 @@ const MISSING_MERGE_CHECK_LIMIT = 10;
 export interface ProtectedBaseAuditInput {
   cwd: string;
   baseSha: string;
-  /** Recorded Mandible merge commits into this repo and branch, with their completion times. */
-  recordedMerges: ReadonlyMap<string, number>;
+  /** Recorded Mandible merge commits into this repo and branch, with their requests and completion times. */
+  recordedMerges: ReadonlyMap<string, RecordedMerge>;
   /** Whether a recorded merge commit is the approved merge of the request that recorded it. */
   isApprovedMerge(sha: string): Promise<boolean>;
   /** The branch's signed protection, or null for a row recorded without tips. */
   protection: BranchProtection | null;
   now: number;
+}
+
+export interface RecordedMerge {
+  request_id: string;
+  resolved_at: number;
 }
 
 export async function auditProtectedBase(db: Db, input: ProtectedBaseAuditInput): Promise<ProtectedBaseAudit> {
@@ -73,7 +80,7 @@ export async function auditProtectedBase(db: Db, input: ProtectedBaseAuditInput)
     for (const [sha] of history) {
       if (input.recordedMerges.has(sha!) && await input.isApprovedMerge(sha!)) {
         audit.baseline_sha = sha!;
-        baselineAt = input.recordedMerges.get(sha!)!;
+        baselineAt = input.recordedMerges.get(sha!)!.resolved_at;
         break;
       }
       above.push(sha!);
@@ -90,22 +97,28 @@ export async function auditProtectedBase(db: Db, input: ProtectedBaseAuditInput)
     audit.truncated = !audit.baseline_sha && above.length > PROTECTED_BASE_AUDIT_LIMIT;
     const checked = above.slice(0, PROTECTED_BASE_AUDIT_LIMIT);
     audit.checked_commits = checked.length;
-    audit.unexpected = (await readCommitSignatures(db, input.cwd, checked)).flatMap((commit): ProtectedBaseAuditCommit[] =>
-      commit.status === "operator" ? [] : [{
-        sha: commit.sha,
-        subject: commit.subject,
-        signer: commit.fingerprint,
-        reason: commit.status === "invalid" ? "invalid_signature" : commit.status,
-      }]);
+    const signatures = (await readCommitSignatures(db, input.cwd, checked)).filter((commit) => commit.status !== "operator");
+    const signers = knownSigners(db, signatures.flatMap((commit) => commit.status === "other_signer" && commit.fingerprint ? [commit.fingerprint] : []));
+    audit.unexpected = signatures.map((commit): ProtectedBaseAuditCommit => {
+      const { sha, subject, fingerprint } = commit;
+      const recorded = input.recordedMerges.get(sha);
+      if (recorded) return { sha, subject, kind: "unapproved_merge", request_id: recorded.request_id };
+      if (commit.status === "unsigned") return { sha, subject, kind: "unsigned" };
+      if (commit.status === "other_signer" && fingerprint) {
+        const signer = signers.get(fingerprint);
+        return signer ? { sha, subject, kind: "known_signer", fingerprint, signer } : { sha, subject, kind: "unknown_signer", fingerprint };
+      }
+      return { sha, subject, kind: "invalid_signature", fingerprint };
+    });
     const newer = [...input.recordedMerges]
-      .filter(([, resolvedAt]) => resolvedAt > baselineAt)
-      .sort((a, b) => b[1] - a[1])
+      .filter(([, merge]) => merge.resolved_at > baselineAt)
+      .sort((a, b) => b[1].resolved_at - a[1].resolved_at)
       .slice(0, MISSING_MERGE_CHECK_LIMIT);
-    for (const [sha] of newer) {
+    for (const [sha, merge] of newer) {
       try {
         (await git(["merge-base", "--is-ancestor", sha, input.baseSha]));
       } catch {
-        audit.missing_merges.push(sha);
+        audit.missing_merges.push({ sha, request_id: merge.request_id });
       }
     }
   } catch (error) {
@@ -113,6 +126,17 @@ export async function auditProtectedBase(db: Db, input: ProtectedBaseAuditInput)
   }
   audit.status = audit.unexpected.length || audit.missing_merges.length ? "unexpected" : "clean";
   return audit;
+}
+
+/** The ledger's name for each SSH key fingerprint it holds as a credential: its owner, and its label when it has one. */
+export function knownSigners(db: Db, fingerprints: readonly string[]): Map<string, string> {
+  if (fingerprints.length === 0) return new Map();
+  const rows = db.prepare(
+    `SELECT c.fingerprint, c.label, u.display_name FROM user_credentials c JOIN users u ON u.id = c.user_id
+     WHERE c.type = 'ssh_key' AND c.fingerprint IN (SELECT value FROM json_each(?))
+     ORDER BY c.status = 'active', c.created_at`,
+  ).all(JSON.stringify([...new Set(fingerprints)])) as { fingerprint: string; label: string | null; display_name: string }[];
+  return new Map(rows.map((row) => [row.fingerprint, row.label?.trim() ? `${row.display_name} (${row.label.trim()})` : row.display_name]));
 }
 
 /** The commits among `shas` that the repository at `cwd` holds. */
@@ -150,18 +174,9 @@ export function unseenBaseAuditFindings(
   current: ProtectedBaseAudit,
 ): Pick<ProtectedBaseAudit, "unexpected" | "missing_merges"> {
   const seenCommits = new Set(shown?.unexpected.map((commit) => commit.sha) ?? []);
-  const seenMissing = new Set(shown?.missing_merges ?? []);
+  const seenMissing = new Set(shown?.missing_merges.map((merge) => merge.sha) ?? []);
   return {
     unexpected: current.unexpected.filter((commit) => !seenCommits.has(commit.sha)),
-    missing_merges: current.missing_merges.filter((sha) => !seenMissing.has(sha)),
+    missing_merges: current.missing_merges.filter((merge) => !seenMissing.has(merge.sha)),
   };
-}
-
-/** One line per finding: short SHA, subject, and signer or "unsigned". */
-export function describeBaseAuditFindings(findings: Pick<ProtectedBaseAudit, "unexpected" | "missing_merges">): string {
-  return [
-    ...findings.unexpected.map((commit) =>
-      `${commit.sha.slice(0, 10)} ${commit.subject} (${commit.signer ? `signed by ${commit.signer}, not an operator signer` : "unsigned"})`),
-    ...findings.missing_merges.map((sha) => `${sha.slice(0, 10)} recorded Mandible merge is no longer in the branch history`),
-  ].join("\n");
 }

@@ -940,13 +940,13 @@ describe("plural Briefing routes", () => {
     } });
     const submissionId = (submitted.body as { submission_id: string }).submission_id;
 
-    const human = await router.invoke({ method: "GET", url: `${detailUrl}?submission=${submissionId}`, credential: "human" });
+    const human = await router.invoke({ method: "GET", url: `${detailUrl}?round=${ids.round_id}&submission=${submissionId}`, credential: "human" });
     expect(human).toMatchObject({ status: 200, body: { selected_round: {
       latest_submission: { id: submissionId },
       selected_submission_overlay: { annotations: [{ annotation_event_id: annotationId }], answers: [{ response_event_id: answerId }] },
     } } });
     for (const credential of ["agent-schedule", "session:agent-schedule"]) {
-      expect(await router.invoke({ method: "GET", url: `${detailUrl}?submission=${submissionId}`, credential })).toEqual(human);
+      expect(await router.invoke({ method: "GET", url: `${detailUrl}?round=${ids.round_id}&submission=${submissionId}`, credential })).toEqual(human);
       expect(await router.invoke({ method: "GET", url: "/api/briefings", credential }))
         .toMatchObject({ status: 200, body: { briefings: [{ id: ids.briefing_id }] } });
       expect((await router.invoke({ method: "GET", url: `${roundUrl}/submissions/${submissionId}/export`, credential })).status)
@@ -958,7 +958,7 @@ describe("plural Briefing routes", () => {
     const spool = new FileRpcTransport({ router, dir: path.join(root, "rpc") });
     fs.mkdirSync(spool.dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(spool.dir, "read.request.json"), JSON.stringify({
-      id: "read", method: "GET", path: `${detailUrl}?submission=${submissionId}`, capability_token: "agent-schedule",
+      id: "read", method: "GET", path: `${detailUrl}?round=${ids.round_id}&submission=${submissionId}`, capability_token: "agent-schedule",
     }));
     await spool.processOnce();
     expect(JSON.parse(fs.readFileSync(path.join(spool.dir, "read.response.json"), "utf8"))).toMatchObject({ status: 200, body: human.body });

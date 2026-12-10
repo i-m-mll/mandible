@@ -1109,13 +1109,11 @@ export function readBriefing(
   db: Db,
   briefingId: string,
   options: {
-    roundId?: string;
-    submissionId?: string;
     comparisonCommit?: string;
     actorUserId: string;
     operator: boolean;
     displayGroup?: { groupRef: string; proposalBundleRef: string | null };
-  },
+  } & ({ roundId?: string; submissionId?: undefined } | { roundId: string; submissionId: string }),
 ) {
   const briefing = db.prepare(
     `SELECT b.id, b.briefing_key, b.logical_artifact_id, b.title, b.description, b.latest_round_id,

@@ -23,7 +23,7 @@ import {
 } from '../ui/src/api';
 import { BriefingView } from '../ui/src/views/briefing';
 import { BriefingDocumentRenderer } from '../ui/src/views/feedback/BriefingDocumentRenderer';
-import { BRIEFING_VIEW_STATE_KEY, DEFAULT_BRIEFING_COLLECTION_VIEW_STATE, normalizeBriefingCollectionViewState } from '../ui/src/views/feedback/collection-view-state';
+import { BRIEFING_VIEW_STATE_KEY, DEFAULT_BRIEFING_COLLECTION_VIEW_STATE, briefingSelectedRound, normalizeBriefingCollectionViewState } from '../ui/src/views/feedback/collection-view-state';
 import { parseBriefingDirectives } from '../src/feedback/briefing-directives';
 
 const source = 'Intro\n:::spec-item{key="decision" type="verdict" required="true"}\nReview this round\n:::\n';
@@ -443,7 +443,7 @@ describe('artifact-backed Briefing rounds', () => {
 
     fireEvent.click(roundSelect);
     fireEvent.click((await screen.findAllByRole('option'))[1]);
-    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(BRIEFING_VIEW_STATE_KEY) ?? '{}').selectedRoundIds).toMatchObject({ 'briefing:briefing-1': ROUND_ONE }));
+    await waitFor(() => expect(briefingSelectedRound.get('briefing:briefing-1')).toBe(ROUND_ONE));
     expect(await screen.findByText('First')).toBeTruthy();
     expect(screen.queryByText('Later')).toBeNull();
     await act(async () => { await refreshBrowserResources(queryClient, [browserResourceKeys.briefings]); });
@@ -454,7 +454,7 @@ describe('artifact-backed Briefing rounds', () => {
     expect(screen.getByRole('button', { name: 'Keep' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('button', { name: 'Dismiss' }).getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByRole('button', { name: /^Send(?: \(\d+\))?$/ }).getAttribute('aria-disabled')).toBe('true');
-    expect(JSON.parse(window.localStorage.getItem(BRIEFING_VIEW_STATE_KEY) ?? '{}').selectedRoundIds).toMatchObject({ 'briefing:briefing-1': ROUND_ONE });
+    expect(briefingSelectedRound.get('briefing:briefing-1')).toBe(ROUND_ONE);
   });
 
   it('shows a failed submit in the Briefing notice and keeps the draft', async () => {

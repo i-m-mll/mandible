@@ -4,7 +4,7 @@ import { installStorage, operatorSessionResponse } from './helpers/briefing-prev
 import { queryClient } from '../ui/src/query/client';
 import { createHash } from 'node:crypto';
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from './helpers/dom.js';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from './helpers/dom.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PRODUCTION_EFFECTS } from '../src/security/effect-policy';
@@ -15,6 +15,7 @@ import { BriefingDocumentRenderer } from '../ui/src/views/feedback/BriefingDocum
 
 const ROUND_ONE = '11111111-1111-4111-8111-111111111111';
 const ROUND_TWO = '22222222-2222-4222-8222-222222222222';
+const ROUND_THREE = '33333333-3333-4333-8333-333333333333';
 const SET_ID = 'submission-round-one';
 const SOURCE = 'Later findings\n';
 const INSTANCE: InstanceInfo = {
@@ -95,5 +96,57 @@ describe('Briefing annotation sets', () => {
 
     fireEvent.click(set);
     await waitFor(() => expect(onRoundChange).toHaveBeenCalledWith(ROUND_ONE, SET_ID));
+  });
+
+  it('drops a set of the followed latest round when a new round is published, without asking for it in the new round', async () => {
+    let latest = ROUND_TWO;
+    const set = { id: 'submission-round-two', ordinal: 1, round_id: ROUND_TWO, round_ordinal: 2, supersedes_submission_id: null,
+      actor_user_id: 'human', actor: { slug: 'human', display_name: 'Human' }, created_at: 3, answer_count: 0, annotation_count: 0 };
+    const reads: string[] = [];
+    const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/client-auth/whoami') return json({ authenticated: true, user: { id: 'human', kind: 'human' } });
+      if (!url.startsWith('/api/briefings/briefing-1')) throw new Error(`unexpected ${url}`);
+      reads.push(url);
+      const params = new URL(url, 'http://localhost').searchParams;
+      const shown = params.get('round') ?? latest;
+      const submission = params.get('submission');
+      if (submission && submission !== set.id) throw new Error(`unexpected set ${submission}`);
+      if (submission && shown !== set.round_id) {
+        return json({ error: 'submission overlay not found for selected round', code: 'submission_overlay_not_found' }, 404);
+      }
+      const detail = roundTwo();
+      const rounds = [...detail.rounds, ...latest === ROUND_THREE
+        ? [{ id: ROUND_THREE, ordinal: 3, artifact_version_id: 'artifact-version:three', created_at: 4, origin: null, unsent_annotations: false }] : []];
+      const { ordinal, artifact_version_id } = rounds.find(round => round.id === shown)!;
+      return json({
+        ...detail,
+        briefing: { ...detail.briefing, latest_round_id: latest, round_count: rounds.length },
+        rounds,
+        selected_round: {
+          ...detail.selected_round, id: shown, ordinal, artifact_version_id, binding_digest: `binding-${shown}`,
+          document: { ...detail.selected_round.document, artifact_version_id },
+          submission_overlays: [set], selected_submission_overlay: submission ? { ...set, annotations: [], answers: [] } : null,
+        },
+      });
+    }));
+    render(<AppShellProvider value={{ noticeHost: null, active: true, rightSidebar: null,
+      registerRightSidebar: () => () => undefined, registerInitialRouteLoad: () => undefined, setViewSidebarWidth: () => undefined }}>
+      <BriefingDocumentRenderer briefingId="briefing-1" instance={INSTANCE} onRoundChange={vi.fn()} />
+    </AppShellProvider>);
+
+    const sets = await screen.findByRole('list', { name: 'Annotation sets' });
+    fireEvent.click(within(sets).getByRole('listitem', { name: 'Round 2 annotation set by Human' }));
+    await waitFor(() => expect(within(screen.getByRole('list', { name: 'Annotation sets' }))
+      .getByRole('listitem', { name: 'Round 2 annotation set by Human' }).getAttribute('aria-pressed')).toBe('true'));
+
+    latest = ROUND_THREE;
+    const published = reads.length;
+    await act(async () => { await queryClient.invalidateQueries(); });
+    await waitFor(() => expect(reads.slice(published).some(url => !url.includes('submission='))).toBe(true));
+    await waitFor(() => expect(screen.getByRole('listitem', { name: 'Round 2 annotation set by Human' }).getAttribute('aria-pressed')).toBe('false'));
+    expect(screen.queryByText('Briefing needs attention')).toBeNull();
+    expect(reads.filter(url => url.includes('submission=') && !url.includes('round='))).toEqual([]);
   });
 });

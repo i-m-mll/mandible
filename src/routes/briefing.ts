@@ -1073,6 +1073,9 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
       if (submissionValues.length > 1 || (submissionValues.length === 1 && !submissionValues[0])) {
         throw new BriefingStoreError("submission must be one nonblank submission id");
       }
+      if (submissionValues.length > 0 && values.length === 0) {
+        throw new BriefingStoreError("submission requires the round it belongs to");
+      }
       if (groupValues.length > 1 || (groupValues.length === 1 && !groupValues[0])) {
         throw new BriefingStoreError("group must be one nonblank Briefing group id");
       }
@@ -1086,10 +1089,12 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
         throw new BriefingStoreError("proposal display context requires group");
       }
       const briefingId = resolveBriefingId(db, req.params.briefingId, viewer);
+      const roundId = values[0];
+      const submissionId = submissionValues[0];
+      const target = roundId && submissionId ? { roundId, submissionId } : roundId ? { roundId } : {};
       const projection = await readAttestedBriefing(db, briefingId, {
-        ...(values[0] ? { roundId: values[0] } : {}),
+        ...target,
         ...(comparisonValues[0] ? { comparisonCommit: comparisonValues[0] } : {}),
-        ...(submissionValues[0] ? { submissionId: submissionValues[0] } : {}),
         ...(groupValues[0] ? { displayGroup: {
           groupRef: groupValues[0],
           proposalBundleRef: proposalValues[0] ?? null,

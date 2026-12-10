@@ -26,6 +26,7 @@ import {
   type BriefingAnswerOperation,
   type BriefingDirectiveItem,
   type BriefingProjection,
+  type BriefingReadTarget,
   type BriefingResponseValue,
   type BriefingRoundSummary,
   type BriefingSubmissionAnswer,
@@ -35,7 +36,7 @@ import {
 import { useRouteLoad, useViewActive } from '../../app-shell';
 import { appTip } from '../../components/shared/AppHoverTips';
 import { DetailHeaderIdentity, IdentityEvidenceMark } from '../../components/shared/DetailHeaderIdentity';
-import { SignedActionNotice, signedActionTip, submissionEvidence, useSignedActions } from '../../components/shared/SignedAction';
+import { SignedActionNotice, SignedActionPending, signedActionTip, submissionEvidence, useSignedActions } from '../../components/shared/SignedAction';
 import type { SubmissionAttestationView } from '../../../../src/feedback/review-attestation';
 import { DetailPaneHeader } from '../../components/shared/DetailPaneHeader';
 import { DetailPaneFooter } from '../../components/shared/DetailPaneFooter';
@@ -60,6 +61,13 @@ import {
 } from './briefing-round-view-state';
 import { BriefingDocumentPanel } from './BriefingDocumentPanel';
 import { useProjectLabels } from '../../hooks/useProjectLabels';
+import { usePersistedScrollPosition } from '../../hooks/usePersistedScrollPosition';
+
+/**
+ * A displayed annotation set: a selection within the round it was submitted for.
+ * `latestRoundId` is the latest round when the set was chosen while following the latest round, and null otherwise.
+ */
+export type BriefingOverlaySelection = { roundId: string; submissionId: string; latestRoundId: string | null };
 
 type BriefingDocumentRendererProps = {
   briefingId: string;
@@ -69,7 +77,7 @@ type BriefingDocumentRendererProps = {
   projectIds?: readonly string[];
   roundId?: string | null;
   /** The annotation set shown when the round opens, as chosen from another round's footer. */
-  initialOverlayId?: string | null;
+  initialOverlay?: BriefingOverlaySelection | null;
   displayContext?: { groupId: string; proposalBundleId: string | null };
   instance: InstanceInfo | null;
   onBriefingChange?(briefing: BriefingProjection | null): void;
@@ -176,7 +184,7 @@ export function BriefingDocumentRenderer({
   briefingDescription = null,
   projectIds = [],
   roundId = null,
-  initialOverlayId = null,
+  initialOverlay = null,
   displayContext,
   instance,
   onBriefingChange,
@@ -210,7 +218,10 @@ export function BriefingDocumentRenderer({
   const [exportError, setExportError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const signed = useSignedActions();
-  const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(initialOverlayId);
+  const [overlay, setOverlay] = useState<BriefingOverlaySelection | null>(initialOverlay);
+  const selectedOverlayId = overlay?.submissionId ?? null;
+  const readTarget = (selection: BriefingOverlaySelection | null): BriefingReadTarget => selection
+    ? { roundId: selection.roundId, submissionId: selection.submissionId } : { roundId };
   const comparisonPreferenceKey = `mandible:briefing-comparison:${briefingId}:${roundId ?? 'latest'}`;
   const [comparisonPreference, setComparisonPreference] = useState<{ scope: string; value: string } | null>(null);
   const comparisonChoice = comparisonPreference?.scope === comparisonPreferenceKey
@@ -246,8 +257,8 @@ export function BriefingDocumentRenderer({
   const projectionQuery = useQuery({
     queryKey: projectionKey,
     queryFn: async ({ signal }) => {
-      const round = await getBriefing(briefingId, roundId, selectedOverlayId, signal, displayContext, comparisonCommit);
-      if (round.briefing_id !== briefingId || !showsRoute(round, roundId)) {
+      const round = await getBriefing(briefingId, readTarget(overlay), signal, displayContext, comparisonCommit);
+      if (round.briefing_id !== briefingId || !showsRoute(round, overlay?.roundId ?? roundId)) {
         throw new Error('The Briefing service returned a mismatched immutable round.');
       }
       return round;
@@ -270,19 +281,26 @@ export function BriefingDocumentRenderer({
     loading: projectionQuery.isFetching || identityQuery.isPending,
     error: projectionQuery.error?.message ?? identityQuery.error?.message ?? null,
   };
-  const reconcile = useCallback(async (overlayId: string | null = selectedOverlayId) => {
-    const key = browserResourceKeys.briefingProjection(briefingId, roundId, overlayId, displayContext, comparisonCommit);
+  const reconcile = useCallback(async (selection: BriefingOverlaySelection | null = overlay) => {
+    const key = browserResourceKeys.briefingProjection(briefingId, roundId, selection?.submissionId ?? null, displayContext, comparisonCommit);
     await queryClient.cancelQueries({ queryKey: key, exact: true });
     try {
       return await queryClient.fetchQuery({
         queryKey: key,
-        queryFn: ({ signal }) => getBriefing(briefingId, roundId, overlayId, signal, displayContext, comparisonCommit),
+        queryFn: ({ signal }) => getBriefing(briefingId, readTarget(selection), signal, displayContext, comparisonCommit),
         staleTime: 0,
       });
     } catch {
       return null;
     }
-  }, [briefingId, roundId, selectedOverlayId, displayContext?.groupId, displayContext?.proposalBundleId, comparisonCommit]);
+  }, [briefingId, roundId, overlay, displayContext?.groupId, displayContext?.proposalBundleId, comparisonCommit]);
+
+  useEffect(() => {
+    const latest = projectionQuery.data?.latest_round_id;
+    if (!overlay?.latestRoundId || !latest || latest === overlay.latestRoundId) return;
+    setOverlay(null);
+    currentSelection.current = selectionKey(null);
+  }, [projectionQuery.data, overlay]);
 
   useRouteLoad((register) => {
     if (projectionQuery.isStale) register(projectionQuery.refetch({ cancelRefetch: false }));
@@ -344,6 +362,8 @@ export function BriefingDocumentRenderer({
   }, [briefingId, draft, draftScope, load.round, userId]);
 
   const round = load.round;
+  const bodyRef = useRef<HTMLDivElement>(null);
+  usePersistedScrollPosition(bodyRef, round ? `briefing:${briefingId}:${round.selected_round_id ?? CURRENT_ENTRY}` : null, undefined, 'app-session');
   const setValue = (itemId: string, value: BriefingResponseValue | null) => {
     setDraft((current) => ({ ...current, [itemId]: value }));
     setValidationErrors((current) => {
@@ -485,13 +505,13 @@ export function BriefingDocumentRenderer({
         })),
       }, signal));
       if (!submission) {
-        if (mutationIsCurrent()) await reconcile(selectedOverlayId);
+        if (mutationIsCurrent()) await reconcile(overlay);
         return;
       }
       const submittedScope = draftStorageScope(briefingId, round);
       if (submittedScope) saveBriefingDraft(storageOrNull(), userId, submittedScope, {});
       if (!mutationIsCurrent()) return;
-      setSelectedOverlayId(null);
+      setOverlay(null);
       currentSelection.current = selectionKey(null);
       setResultId(submission.submission_id);
       setResultCopied(false);
@@ -507,7 +527,7 @@ export function BriefingDocumentRenderer({
       setMutationError(isApiErrorStatus(error, 409) ? `The round changed. ${message}` : message);
       // The answer batch may have landed even when submit failed. Refetch both
       // ordinary failures and 409s, preserving the unsaved local draft.
-      await reconcile(selectedOverlayId);
+      await reconcile(overlay);
     } finally {
       if (mutationIsCurrent()) setBusy(false);
     }
@@ -518,10 +538,11 @@ export function BriefingDocumentRenderer({
       onRoundChange?.(submission.round_id, submission.id);
       return;
     }
-    const overlayId = submission?.id ?? null;
-    setSelectedOverlayId(overlayId);
+    setOverlay(submission && {
+      roundId: submission.round_id, submissionId: submission.id, latestRoundId: roundId === null ? round?.latest_round_id ?? null : null,
+    });
     setResultId(null);
-    currentSelection.current = selectionKey(overlayId);
+    currentSelection.current = selectionKey(submission?.id ?? null);
   };
 
   const resetDraft = (projection: BriefingProjection) => {
@@ -736,7 +757,7 @@ export function BriefingDocumentRenderer({
                   canMutate={canEditRound && !busy && !clearBusy} draftIdentity={draftScope}
                   documentRef={documentRef} comments={comments} showChanges={showChanges} showSource={showSource}
                   suggesting={suggesting} onSuggest={() => setSuggesting(true)} onChangePosition={setChangePosition}
-                  onRefresh={() => reconcile(selectedOverlayId)} draft={draft}
+                  onRefresh={() => reconcile(overlay)} draft={draft}
                   validationErrors={validationErrors} onDirectiveValue={setValue}
                   onPendingSuggestionChange={setPendingSuggestion} onContentGateChange={setContentGate}
                   onDocumentFailureChange={setDocumentFailure} />
@@ -751,11 +772,12 @@ export function BriefingDocumentRenderer({
       className="briefing-detail"
       headerClassName="briefing-detail__header"
       bodyClassName="briefing-detail__body"
+      bodyRef={bodyRef}
       headerRef={headerRef}
       ariaBusy={load.loading}
       notice={<>
         <SignedActionNotice state={signed.states.get(briefingId)} source="briefing:signed-action"
-          onCancel={() => signed.cancel(briefingId)} onDismiss={() => signed.dismiss(briefingId)} />
+          onDismiss={() => signed.dismiss(briefingId)} />
         {load.error || exportError || mutationError || (round && !round.valid) || documentFailure ? (
         <DetailPaneNotice severity="error" density="compact" title="Briefing needs attention">
           {[
@@ -802,6 +824,7 @@ export function BriefingDocumentRenderer({
                 + (round.standing_notes?.filter(note => !note.resolved).length ?? 0)
               } />}
               {unsentPrior && <StatusIndicator entry={STATES.briefingAnnotations.unsentPrior} display="icon" />}
+              <SignedActionPending state={signed.states.get(briefingId)} onCancel={() => signed.cancel(briefingId)} />
               {round.valid && !round.selected_submission_overlay && <DetailPaneIconAction className="briefing-send" label={pendingAnnotations.length ? `Send (${pendingAnnotations.length})` : 'Send'}
                 tip={sendRestriction ?? signedActionTip('send')} aria-disabled={submitDisabled} aria-busy={busy}
                 onClick={() => { if (!submitDisabled) void submit(); }}>

@@ -16,7 +16,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { RequestQueue } from "../src/request-queue.js";
 import type { Db } from "../src/db.js";
-import { advanceMainViaAuthorizedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential, createLedgerProject, createRequestCheckRepo, createMigratedDb, git, registerWorkRepo, trackTempPath, writeFile } from "./helpers/request-queue-fixtures.js";
+import { advanceMainViaAuthorizedMerge, advanceMainViaUngatedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential, createLedgerProject, createRequestCheckRepo, createMigratedDb, git, registerWorkRepo, trackTempPath, writeFile } from "./helpers/request-queue-fixtures.js";
 import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { protectionState, replaceProtectedBranches } from "../src/protected-branches.js";
 import { repositoryIdentity } from "../src/protection-anchors.js";
@@ -114,14 +114,41 @@ describe("protected-base history audit", () => {
         missing_merges: [],
       });
       expect(audit.unexpected).toEqual([
-        { sha: stranger, subject: "Commit signed by another key", signer: f.strangerFingerprint, reason: "other_signer" },
-        { sha: unsigned, subject: "Unsigned direct commit", signer: null, reason: "unsigned" },
+        { sha: stranger, subject: "Commit signed by another key", kind: "unknown_signer", fingerprint: f.strangerFingerprint },
+        { sha: unsigned, subject: "Unsigned direct commit", kind: "unsigned" },
       ]);
 
       // The approved candidate binds the base the request showed, so the
       // warning is enough: approval proceeds to execution.
       await approveFixtureRequest(f.queue, request.id);
       await waitUntil(() => f.calls.length === 1, "the merge executor to run");
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  // Issue 5526be7 — each commit says what it is.
+  it("reports a recorded merge without an approval with its request, and names a key the ledger knows", async () => {
+    const f = fixture();
+    try {
+      commitOnBranch(f.repo, "feature/landed", { "landed.txt": "landed\n" });
+      commitOnBranch(f.repo, "feature/ungated", { "ungated.txt": "ungated\n" });
+      commitOnBranch(f.repo, "feature/topic", { "topic.txt": "topic\n" });
+      advanceMainViaAuthorizedMerge(f.db, f.repo, "feature/landed", "merge-landed");
+      const ungated = advanceMainViaUngatedMerge(f.db, f.repo, "feature/ungated", "merge-ungated");
+      f.db.prepare("INSERT INTO users (id, slug, kind, display_name, created_at, updated_at) VALUES ('colleague', 'colleague', 'human', 'Colleague', 1, 1)").run();
+      f.db.prepare(`INSERT INTO user_credentials (id, user_id, type, fingerprint, public_material, label, created_at, custody)
+        VALUES ('colleague-key', 'colleague', 'ssh_key', ?, ?, 'laptop', 1, 'external')`)
+        .run(f.strangerFingerprint, fs.readFileSync(`${f.strangerKey}.pub`, "utf8").trim());
+      const known = directCommit(f.repo, "known.txt", "Commit signed by a colleague", f.strangerKey);
+      const unsigned = directCommit(f.repo, "unsigned.txt", "Unsigned direct commit", "none");
+
+      const request = await f.submit("feature/topic");
+      expect(f.queue.baseAuditForRequest(request)!.unexpected).toEqual([
+        { sha: unsigned, subject: "Unsigned direct commit", kind: "unsigned" },
+        { sha: known, subject: "Commit signed by a colleague", kind: "known_signer", fingerprint: f.strangerFingerprint, signer: "Colleague (laptop)" },
+        { sha: ungated, subject: "Merge feature/ungated", kind: "unapproved_merge", request_id: "merge-ungated" },
+      ]);
     } finally {
       await f.cleanup();
     }
@@ -139,7 +166,7 @@ describe("protected-base history audit", () => {
       f.db.prepare("DELETE FROM request_base_audits WHERE request_id = ?").run(request.id);
 
       const refusal = approveFixtureRequest(f.queue, request.id);
-      await expect(refusal).rejects.toThrow(new RegExp(`${unsigned.slice(0, 10)} Unsigned direct commit \\(unsigned\\)`));
+      await expect(refusal).rejects.toThrow(/had not shown: 1 unsigned commit\. Review the base history on the request/);
       expect((await f.queue.getRequest(request.id))?.status).toBe("pending");
       expect(f.calls).toHaveLength(0);
       expect(storedAudit(f.db, request.id)?.unexpected.map((commit: { sha: string }) => commit.sha)).toEqual([unsigned]);
@@ -164,7 +191,7 @@ describe("protected-base history audit", () => {
 
       const request = await f.submit("feature/topic");
       expect(f.queue.baseAuditForRequest(request)).toMatchObject({
-        status: "unexpected", baseline_sha: first, unexpected: [], missing_merges: [second],
+        status: "unexpected", baseline_sha: first, unexpected: [], missing_merges: [{ sha: second, request_id: "merge-second" }],
       });
     } finally {
       await f.cleanup();
@@ -219,9 +246,9 @@ describe("protected-base history at or below a signed tip (issue 2ee4a7a)", () =
       const rogue = directCommit(f.repo, "rogue.txt", "Unsigned commit above the tip", "none");
       const later = await f.submit("feature/later");
       expect(f.queue.baseAuditForRequest(later)).toMatchObject({
-        status: "unexpected", baseline_sha: tip, unexpected: [{ sha: rogue, reason: "unsigned" }],
+        status: "unexpected", baseline_sha: tip, unexpected: [{ sha: rogue, kind: "unsigned" }],
       });
-      await expect(approveFixtureRequest(f.queue, request.id)).rejects.toThrow(/Refusal: base_transition_unaccounted/);
+      await expect(approveFixtureRequest(f.queue, request.id)).rejects.toMatchObject({ refusal: { reason: "base_transition_unaccounted" } });
       expect(f.calls).toHaveLength(0);
     } finally {
       await f.cleanup();
@@ -258,7 +285,7 @@ describe("protected-base history at or below a signed tip (issue 2ee4a7a)", () =
 
       const request = await f.submit("feature/topic");
       expect(f.queue.baseAuditForRequest(request)).toMatchObject({
-        status: "unexpected", baseline_sha: before, unexpected: [{ sha: readded, reason: "unsigned" }],
+        status: "unexpected", baseline_sha: before, unexpected: [{ sha: readded, kind: "unsigned" }],
       });
     } finally {
       await f.cleanup();
@@ -278,7 +305,7 @@ describe("protected-base history at or below a signed tip (issue 2ee4a7a)", () =
 
       const request = await f.submit("feature/topic");
       expect(f.queue.baseAuditForRequest(request)).toMatchObject({
-        status: "unexpected", baseline_sha: tip, unexpected: [{ sha: hidden, reason: "unsigned" }],
+        status: "unexpected", baseline_sha: tip, unexpected: [{ sha: hidden, kind: "unsigned" }],
       });
     } finally {
       await f.cleanup();
@@ -320,7 +347,7 @@ describe("protected-base history at or below a signed tip (issue 2ee4a7a)", () =
         title: "Merge feature/topic", repo: path.basename(copy), base_branch: "main", head_branch: "feature/topic",
         merge_head_sha: git(copy, ["rev-parse", "feature/topic"]), cwd: copy });
       expect(request.approval_required).toBe(true);
-      expect(f.queue.baseAuditForRequest(request)).toMatchObject({ status: "unexpected", baseline_sha: tip, unexpected: [{ sha: rogue, reason: "unsigned" }] });
+      expect(f.queue.baseAuditForRequest(request)).toMatchObject({ status: "unexpected", baseline_sha: tip, unexpected: [{ sha: rogue, kind: "unsigned" }] });
     } finally {
       await f.cleanup();
     }

@@ -65,6 +65,7 @@ export function installStorage(): void {
   const storage = { get length() { return rows.size; }, clear: () => rows.clear(), getItem: (key: string) => rows.get(key) ?? null,
     key: (index: number) => [...rows.keys()][index] ?? null, removeItem: (key: string) => rows.delete(key), setItem: (key: string, value: string) => rows.set(key, String(value)) } as Storage;
   Object.defineProperty(window, 'localStorage', { value: storage, configurable: true });
+  window.sessionStorage.clear();
 }
 
 export function operatorSessionResponse(): Response {

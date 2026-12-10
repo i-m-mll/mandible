@@ -24,6 +24,7 @@ import { DetailPaneIconAction } from '../components/shared/DetailPaneIconAction'
 import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { appTip } from '../components/shared/AppHoverTips';
 import { DetailPaneModal } from '../components/shared/DetailPaneModal';
+import { RequestBaseAuditNotice } from './request-base-audit';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { DetailPaneReadingColumn, DetailPaneShell, metadataItems } from '../components/shared/DetailPaneShell';
 import { ContextualAction } from '../components/shared/ContextualAction';
@@ -44,7 +45,8 @@ import type { MarkdownPreviewPolicy } from '../components/markdown/preview';
 
 import { linkifyResourceRefs as linkifyArtifactRefs } from '../resource-refs';
 import { routeWithParams, shortRouteId } from '../routing';
-import { SignedActionNotice, signedActionTip, submissionEvidence, useSignedActions, type SignedActions } from '../components/shared/SignedAction';
+import { actionErrorApplies, requestActionError, type RequestActionError as ActionError } from './request-action-error';
+import { SignedActionNotice, SignedActionPending, signedActionTip, submissionEvidence, useSignedActions, type SignedActions } from '../components/shared/SignedAction';
 import { formatRelativeTime } from '../lib/format';
 import { createCoalescedRefresh } from '../lib/coalesced-refresh';
 import { renderInlineMarkdown, renderMarkdown, stripMarkdownText } from '../lib/markdown';
@@ -78,7 +80,6 @@ import {
   type AttributionReadProjection,
   type MergeSignatureClaim,
   type ApprovalTier,
-  ApiError,
   type InstanceInfo,
   type ReadUserIdentity,
   requestApprovalReview, type ShownRequestApproval,
@@ -122,10 +123,13 @@ type RequestActionRetry =
   | { kind: 'acceptance' }
   | { kind: 'veto'; action: RequestAction; vetoed: boolean };
 
-type RequestActionError = {
-  message: string;
-  code: string | null;
-  retry: RequestActionRetry;
+type RequestActionError = ActionError<RequestActionRetry>;
+
+const ACTION_ERROR_TITLE: Record<RequestActionRetry['kind'], string> = {
+  approve: 'Approval failed',
+  retry: 'Retry failed',
+  acceptance: 'Acceptance rerun failed',
+  veto: 'Veto failed',
 };
 
 export type { RequestType } from '../../../src/contracts';
@@ -944,7 +948,7 @@ function RequestDetail({
   onSelectRequest: (id: string) => void;
   history?: boolean;
   branchMerged?: boolean;
-  /** The Actions on merge panel and the actions it shows. */
+  /** The deferred-actions panel ("Actions on merge" or "Actions on completion") and the actions it shows. */
   mergeActions: { panel: JSX.Element; actions: RequestAction[] | undefined };
   renderActions: (review: RequestReviewState, openCandidate: () => void, rejectButton: RefObject<HTMLButtonElement | null>) => JSX.Element | null;
   onReject: (id: string, reason: string) => void | Promise<void>;
@@ -1385,7 +1389,7 @@ function RequestDetail({
       panel: <AcceptancePanel acceptance={acceptance} now={acceptanceNow} />,
     }] : []),
     {
-      id: 'actions', label: 'Actions on merge', icon: 'tasks',
+      id: 'actions', label: requestType === 'merge' ? 'Actions on merge' : 'Actions on completion', icon: 'tasks',
       ...(hasMergeActions(request, mergeActions.actions ?? []) ? {
         summary: mergeActionsSummary(request, mergeActions.actions),
         panel: mergeActions.panel,
@@ -1472,25 +1476,7 @@ function RequestDetail({
             {runtimeVerification.reason}
           </DetailPaneNotice>
         )}
-        {baseAudit && (baseAudit.status === 'unexpected' || baseAudit.status === 'error') && (
-          <DetailPaneNotice severity="warning" density="compact" source="request.base-audit"
-            title={baseAudit.status === 'unexpected' ? `Unexpected history on ${baseBranch ?? 'the base'}` : 'Base history check failed'}>
-            {baseAudit.status === 'error' ? baseAudit.error : (
-              <>
-                These commits on the base are neither recorded Mandible merges nor signed by an operator signer.
-                <ul className="request-base-audit__commits">
-                  {baseAudit.unexpected.map((commit) => (
-                    <li key={commit.sha}><code>{commit.sha.slice(0, 10)}</code> {commit.subject} — {commit.signer ? `signed by ${commit.signer}` : 'unsigned'}</li>
-                  ))}
-                  {baseAudit.missing_merges.map((sha) => (
-                    <li key={sha}><code>{sha.slice(0, 10)}</code> — recorded Mandible merge no longer in the branch history</li>
-                  ))}
-                </ul>
-                {baseAudit.truncated && `Only the newest ${baseAudit.checked_commits} commits were checked.`}
-              </>
-            )}
-          </DetailPaneNotice>
-        )}
+        {baseAudit && <RequestBaseAuditNotice audit={baseAudit} baseBranch={baseBranch} />}
         {viewMode === 'diff' && targetToken && unmatchedTarget === targetToken && (
           <DetailPaneNotice severity="warning" density="compact">
             This request has no captured change matching the selected before/after paths.
@@ -1656,19 +1642,29 @@ function RequestDetail({
       )}
       <RequestReviewComments review={review} onNavigate={selectComment} />
       <DetailPaneModal open={responsibilityDialog !== null} onClose={() => setResponsibilityDialog(null)}
-        titleId="request-responsibility-title" title="Request responsibility" closeLabel="Close responsibility">
-        <p>Taking responsibility preserves authorship and existing execution. Protected effects still require human approval.</p>
-        <label>Reason<textarea value={responsibilityReason} onChange={event => setResponsibilityReason(event.currentTarget.value)} /></label>
-        {responsibilityError && <DetailPaneNotice severity="error" density="compact" placement="inline">{responsibilityError}</DetailPaneNotice>}
-        <div className="request-detail__header-actions">
-          {(['assume', 'release', 'withdraw'] as const).map(action => <button type="button"
-            disabled={responsibilityBusy || !responsibilityReason.trim()}
-            onClick={() => { void changeResponsibility(action); }}>{action === 'assume' ? 'Assume responsibility' : action === 'release' ? 'Relinquish responsibility' : 'Withdraw request'}</button>)}
+        titleId="request-responsibility-title" title="Request responsibility" closeLabel="Close responsibility"
+       >
+        <div className="detail-pane-modal__form">
+          <textarea className="detail-pane-modal__input" rows={3} placeholder="Reason" aria-label="Reason"
+            value={responsibilityReason} onChange={event => setResponsibilityReason(event.currentTarget.value)} />
+          {responsibilityError && <DetailPaneNotice severity="error" density="compact" placement="inline">{responsibilityError}</DetailPaneNotice>}
+          <div className="detail-pane-modal__form-actions">
+            {RESPONSIBILITY_ACTIONS.map(({ action, label, tip, variant }) => <button key={action} type="button"
+              className={`btn btn--xs btn--${variant}`} {...appTip(tip)}
+              disabled={responsibilityBusy || !responsibilityReason.trim()}
+              onClick={() => { void changeResponsibility(action); }}>{label}</button>)}
+          </div>
         </div>
       </DetailPaneModal>
     </DetailPaneShell>
   );
 }
+
+const RESPONSIBILITY_ACTIONS = [
+  { action: 'assume', label: 'Assume', tip: 'Make you responsible for this request', variant: 'ghost' },
+  { action: 'release', label: 'Relinquish', tip: 'Leave this request with no responsible actor', variant: 'ghost' },
+  { action: 'withdraw', label: 'Withdraw request', tip: 'Close this request without executing it', variant: 'danger' },
+] as const;
 
 /** Compact sidebar list item for the request queue sidebar layout. */
 function RequestSidebarRow({ request, selected, onSelect, actions, reorder, drag }: {
@@ -2412,7 +2408,23 @@ export function RequestQueueView({
     setActionLists((prev) => new Map(prev).set(requestId, reconcileAction(prev.get(requestId), action)));
   }, []);
 
+  const queueRows = useMemo(() => [...queue, ...(historyQueue ?? [])], [queue, historyQueue]);
+  const queueRowsRef = useRef(queueRows);
+  queueRowsRef.current = queueRows;
   const [actionErrors, setActionErrors] = useState<Map<string, RequestActionError>>(() => new Map());
+  // An action error belongs to the request state it was raised against; once the request moves on, it no longer applies.
+  useEffect(() => {
+    setActionErrors((prev) => {
+      if (prev.size === 0) return prev;
+      const rows = new Map(queueRows.map((row) => [getRequestId(row), row]));
+      let next: Map<string, RequestActionError> | null = null;
+      for (const [id, error] of prev) {
+        const row = rows.get(id);
+        if (row && !actionErrorApplies(error, row)) (next ??= new Map(prev)).delete(id);
+      }
+      return next ?? prev;
+    });
+  }, [queueRows]);
   const clearActionError = useCallback((requestId: string) => {
     setActionErrors((prev) => {
       if (!prev.has(requestId)) return prev;
@@ -2428,13 +2440,8 @@ export function RequestQueueView({
     fallback: string,
     retry: RequestActionRetry,
   ) => {
-    const message = error instanceof Error ? error.message : fallback;
-    const code = error instanceof ApiError ? error.code : null;
-    setActionErrors((prev) => {
-      const next = new Map(prev);
-      next.set(requestId, { message, code, retry });
-      return next;
-    });
+    const acceptance = queueRowsRef.current.find((row) => getRequestId(row) === requestId)?.candidate_acceptance?.state ?? null;
+    setActionErrors((prev) => new Map(prev).set(requestId, requestActionError(error, fallback, retry, acceptance)));
   }, []);
 
   const runAction = useCallback(
@@ -2599,7 +2606,6 @@ export function RequestQueueView({
     }
   }, [handleApprove, handleRerunAcceptance, handleRetry, handleToggleActionVeto]);
 
-  const queueRows = useMemo(() => [...queue, ...(historyQueue ?? [])], [queue, historyQueue]);
   const requestQuery = useEntityQuery(APPROVAL_DECLARATION, requestSearch, queueRows, projectLabel, setRequestSearch);
   const filterMode = requestQuery.filter.values.queue?.[0] ?? 'all';
 
@@ -2929,6 +2935,7 @@ export function RequestQueueView({
     return (
       <div className="request-actions">
         {rerunAcceptance}
+        <SignedActionPending state={signed.states.get(id)} onCancel={() => signed.cancel(id)} />
         <span className="request-action-tip" tabIndex={approveBlocked ? 0 : undefined} {...appTip(approvalTip)}>
           <button type="button" className="btn btn--success" disabled={Boolean(approveBlocked)}
             onClick={() => {
@@ -3062,24 +3069,26 @@ export function RequestQueueView({
               history={isHistory}
               branchMerged={isHistory && !isFailed && isBranchMerged(request, branchesByRepo)}
               executionOutput={outputs[id]}
-              notice={signed.states.has(id) ? (
+              notice={signed.states.get(id)?.kind === 'refused' ? (
                 <SignedActionNotice state={signed.states.get(id)} source="request:signed-action"
-                  onCancel={() => signed.cancel(id)} onDismiss={() => signed.dismiss(id)} />
-              ) : actionError ? (
+                  onDismiss={() => signed.dismiss(id)} />
+              ) : actionError && !signed.states.has(id) ? (
                 <DetailPaneNotice
                   severity="error"
                   density="compact"
-                  title={actionError.retry.kind === 'acceptance' ? 'Acceptance rerun failed' : 'Approval action failed'}
+                  title={ACTION_ERROR_TITLE[actionError.retry.kind]}
                   actions={(
                     <>
-                      <button
-                        type="button"
-                        className="btn btn--ghost"
-                        disabled={inFlight.has(id)}
-                        onClick={() => retryActionError(id, actionError.retry)}
-                      >
-                        Retry
-                      </button>
+                      {actionError.retryable && (
+                        <button
+                          type="button"
+                          className="btn btn--ghost"
+                          disabled={inFlight.has(id)}
+                          onClick={() => retryActionError(id, actionError.retry)}
+                        >
+                          Retry
+                        </button>
+                      )}
                       <ContextualAction
                         aria-label="Dismiss request error"
                         title="Dismiss request error"

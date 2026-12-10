@@ -13,7 +13,7 @@ import { appTip } from '../components/shared/AppHoverTips';
 import { usePersistedViewState } from '../hooks/usePersistedViewState';
 import { DocumentCommentSurface, type DocumentCommentSelection } from '../components/shared/DocumentComments';
 import type { MarkdownDirective, MarkdownDirectiveRenderer, MarkdownDocumentHandle, MarkdownSelection } from '../components/MarkdownDocument';
-import { RequestFileBriefingLinks, RequestReviewMarkdown, RequestReviewTextFile, requestReviewDocumentThreads, requestReviewMarkdownMarks, type RequestReviewBinding, type RequestReviewState } from './RequestReview';
+import { RequestFileBriefingLinks, RequestReviewMarkdown, RequestReviewSectionDraftControls, RequestReviewTextFile, requestReviewDocumentThreads, requestReviewMarkdownMarks, type RequestReviewBinding, type RequestReviewState } from './RequestReview';
 import { BRIEFING_MARKDOWN_PREVIEW, BriefingDirectiveControls } from './feedback/BriefingDirectiveControls';
 import { requestReviewHref } from './request-review-navigation';
 
@@ -107,6 +107,8 @@ export function RequestReviewNarrative({ id, review, briefingGroups, onFile }: {
   }
   const change = (entry: FileReview, index: number, hunk: NarrativeHunk) =>
     <RequestReviewTextFile review={review} pair={entry.pair} index={index} view={sectionView} section={hunk} />;
+  const draftControls = (entry: FileReview, index: number, sections: readonly NarrativeHunk[]) =>
+    <RequestReviewSectionDraftControls review={review} pair={entry.pair} index={index} sections={sections} />;
 
   return <div className="request-review__narrative">
     <RequestReviewMarkdown review={review} binding={binding} value={source} label="Review narrative"
@@ -119,7 +121,7 @@ export function RequestReviewNarrative({ id, review, briefingGroups, onFile }: {
         const entry = loaded.get(reference.index);
         const hunk = matched.get(reference);
         return createPortal(panel(`change:${reference.start}`, reference.index,
-          entry && hunk ? change(entry, reference.index, hunk)
+          entry && hunk ? <>{draftControls(entry, reference.index, [hunk])}{change(entry, reference.index, hunk)}</>
             : loaded.has(reference.index) && <UnresolvedQuote quote={reference.quote} />), element);
       }
       if (embed?.kind === 'question') {
@@ -130,9 +132,10 @@ export function RequestReviewNarrative({ id, review, briefingGroups, onFile }: {
     {[...loaded].sort(([a], [b]) => a - b).map(([index, entry]) => {
       const remaining = entry?.hunks.filter(hunk => !covered.has(hunk));
       return entry && remaining?.length ? <Fragment key={index}>
-        {panel(`remaining:${index}`, index, remaining.map(hunk => <div key={hunk.before.start + ':' + hunk.after.start}>
-          {change(entry, index, hunk)}
-        </div>))}
+        {panel(`remaining:${index}`, index, <>
+          {draftControls(entry, index, remaining)}
+          {remaining.map(hunk => <div key={hunk.before.start + ':' + hunk.after.start}>{change(entry, index, hunk)}</div>)}
+        </>)}
       </Fragment> : null;
     })}
     {remainingFiles.length > 0 && <ChangeList

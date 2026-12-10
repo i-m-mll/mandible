@@ -43,9 +43,14 @@ printf '%s\n' "$response" | jq -r '
     elif $a.status == "no_baseline" then "  base history: not checked (no recorded Mandible merge into this branch)"
     elif $a.status == "error" then "  base history: check failed: \($a.error)"
     else
-      "  base history: commits that are neither recorded Mandible merges nor operator-signed:",
-      ($a.unexpected[] | "    \(.sha[0:10]) \(.subject) (\(if .signer then "signed by \(.signer)" else "unsigned" end))"),
-      ($a.missing_merges[] | "    \(.[0:10]) recorded Mandible merge no longer in the branch history"),
+      "  base history: commits that are not operator-signed:",
+      ($a.unexpected[] | "    \(.sha[0:10]) \(.subject) (\(
+        if .kind == "unapproved_merge" then "Mandible merge of request:\(.request_id[0:8]) without an approval"
+        elif .kind == "known_signer" then "signed by \(.signer), not an operator key"
+        elif .kind == "unknown_signer" then "signed by unknown key \(.fingerprint)"
+        elif .kind == "invalid_signature" then "invalid signature"
+        else "unsigned" end))"),
+      ($a.missing_merges[] | "    \(.sha[0:10]) Mandible merge of request:\(.request_id[0:8]) no longer in the branch history"),
       (if $a.truncated then "    only the newest \($a.checked_commits) commits were checked" else empty end)
     end),
   (.outcome_report // empty | .steps as $steps |

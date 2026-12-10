@@ -10,6 +10,7 @@
  */
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { CandidateAcceptancePhase, CandidateAcceptanceProjection } from "./contracts.js";
 import { getDaemonLogger } from "./daemon-log.js";
@@ -356,10 +357,79 @@ function prepareAcceptanceCheckoutPath(): string {
 
 const checkoutIdleMs = ACCEPTANCE_STAGES.checkout.idleMs!;
 
-async function git(cwd: string, args: string[], env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<string> {
-  const { stdout, stdoutTruncated } = await runSupervisedCommand("git", args, { cwd, env: { ...env, GIT_OPTIONAL_LOCKS: "0" }, capture: true, idleMs: checkoutIdleMs, graceMs: 750, maxBuffer: 4 * 1024 * 1024, signal });
+async function git(cwd: string, args: string[], env: NodeJS.ProcessEnv, signal: AbortSignal, timeout?: number): Promise<string> {
+  const { stdout, stdoutTruncated } = await runSupervisedCommand("git", args, { cwd, env: { ...env, GIT_OPTIONAL_LOCKS: "0" }, capture: true, idleMs: checkoutIdleMs, timeout, graceMs: 750, maxBuffer: 4 * 1024 * 1024, signal });
   if (stdoutTruncated) throw new Error(`Git ${args[0]} output exceeded the acceptance limit.`);
   return stdout.trim();
+}
+
+/** How long acceptance waits for a submodule's remote to answer whether it has a pinned commit. */
+const REMOTE_PROBE_MS = 20_000;
+
+type SubmodulePin = { path: string; sha: string; remote: string };
+
+/** The host of a remote URL, or the URL itself when it names a local path. */
+function remoteHost(url: string): string {
+  return /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]+@)?([^/:]+)/i.exec(url)?.[1] ?? /^(?:[^@/]+@)?([^:/]+):(?!\/)/.exec(url)?.[1] ?? url;
+}
+
+/**
+ * Explain why `git submodule update --init` failed: find each pinned commit
+ * missing locally, at any depth, and ask its submodule's remote for it.
+ */
+async function submoduleUpdateFailure(checkout: string, env: NodeJS.ProcessEnv, signal: AbortSignal, exitCode: number | null) {
+  const probeEnv = { ...env, GIT_TERMINAL_PROMPT: "0" };
+  const lacking: SubmodulePin[] = [];
+  const unreachable: SubmodulePin[] = [];
+  const rethrowStopped = (error: SupervisedCommandFailure) => { if (error.aborted || hasUnsettledGroup(error)) throw error; };
+  const answers = async (run: () => Promise<unknown>) => run().then(() => true, (error: SupervisedCommandFailure) => { rethrowStopped(error); return false; });
+  const missingPins = async (directory: string, prefix: string): Promise<SubmodulePin[]> => {
+    const gitmodules = path.join(directory, ".gitmodules");
+    if (!fs.existsSync(gitmodules)) return [];
+    const names = new Map((await git(directory, ["config", "-f", gitmodules, "--get-regexp", "^submodule\\..*\\.path$"], env, signal).catch(() => ""))
+      .split("\n").filter(Boolean).map(line => {
+        const [key, ...value] = line.split(" ");
+        return [value.join(" "), key.slice("submodule.".length, -".path".length)] as const;
+      }));
+    const missing: SubmodulePin[] = [];
+    for (const line of (await git(directory, ["ls-files", "--stage", "-z"], env, signal)).split("\0")) {
+      const match = /^160000 ([0-9a-f]+) \d\t(.+)$/.exec(line);
+      const name = match && names.get(match[2]);
+      if (!match || !name) continue;
+      const [, sha, relative] = match;
+      const moduleDir = path.resolve(directory, await git(directory, ["rev-parse", "--git-path", `modules/${name}`], env, signal));
+      const present = fs.existsSync(moduleDir)
+        && await answers(() => git(directory, [`--git-dir=${moduleDir}`, "cat-file", "-e", `${sha}^{commit}`], env, signal));
+      if (present) {
+        if (fs.existsSync(path.join(directory, relative, ".git"))) missing.push(...await missingPins(path.join(directory, relative), `${prefix}${relative}/`));
+        continue;
+      }
+      const remote = await git(directory, ["config", "--get", `submodule.${name}.url`], env, signal).catch(() => "");
+      if (remote) missing.push({ path: `${prefix}${relative}`, sha, remote });
+    }
+    return missing;
+  };
+  for (const pin of await missingPins(checkout, "")) {
+    const tips = await git(checkout, ["ls-remote", "--", pin.remote], probeEnv, signal, REMOTE_PROBE_MS)
+      .catch((error: SupervisedCommandFailure) => { rethrowStopped(error); return null; });
+    if (tips === null) { unreachable.push(pin); continue; }
+    if (tips.split("\n").some(line => line.startsWith(`${pin.sha}\t`))) continue;
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-submodule-probe-"));
+    try {
+      await git(scratch, ["init", "-q", "--bare"], env, signal);
+      const fetched = await answers(() => git(scratch, ["fetch", "-q", "--depth=1", "--no-tags", "--", pin.remote, pin.sha], probeEnv, signal, REMOTE_PROBE_MS));
+      if (!fetched) lacking.push(pin);
+    } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+  }
+  const describe = (pins: SubmodulePin[], verb: string) => pins.map(pin => `${pin.path} is pinned to ${pin.sha.slice(0, 8)}, which its remote at ${remoteHost(pin.remote)} ${verb}`).join("; ");
+  if (lacking.length) {
+    return acceptanceFailure("candidate", `${describe(lacking, "does not have")}. Publish ${lacking.length === 1 ? "that commit" : "those commits"} to ${lacking.length === 1 ? "its remote" : "their remotes"}`,
+      { lacking: lacking.map(({ path, sha, remote }) => ({ path, sha, remote: remoteHost(remote) })) });
+  }
+  if (unreachable.length) {
+    return acceptanceFailure("environment", `Checking out the candidate's pinned submodules failed: ${unreachable.map(pin => `the remote of ${pin.path} at ${remoteHost(pin.remote)}`).join(" and ")} could not be reached`);
+  }
+  return acceptanceFailure("either", `Checking out the candidate's pinned submodules (git submodule update --init) failed with exit code ${exitCode}. A pinned commit its remote does not have points at the branch; a network problem points at the environment.`);
 }
 
 function hasUnsettledGroup(error: unknown): boolean {
@@ -411,9 +481,9 @@ class AcceptanceWorkspace {
       await git(this.checkout, ["checkout", "--detach", "--force", pinSha], env, signal);
       await git(this.checkout, ["clean", "-ffd"], env, signal);
     }
-    await git(this.checkout, ["submodule", "update", "--init", "--force", "--recursive"], env, signal).catch((error: SupervisedCommandFailure) => {
+    await git(this.checkout, ["submodule", "update", "--init", "--force", "--recursive"], env, signal).catch(async (error: SupervisedCommandFailure) => {
       if (error.code === "HUNG" || error.aborted || error.exitCode == null) throw error;
-      throw acceptanceFailure("either", `Checking out the candidate's pinned submodules (git submodule update --init) failed with exit code ${error.exitCode}. A pinned commit its remote does not have points at the branch; a network problem points at the environment.`);
+      throw await submoduleUpdateFailure(this.checkout, env, signal, error.exitCode);
     });
     await git(this.checkout, ["submodule", "foreach", "--quiet", "--recursive", "git clean -ffdx"], env, signal);
   }

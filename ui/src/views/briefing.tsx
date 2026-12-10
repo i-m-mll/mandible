@@ -25,7 +25,7 @@ import { rememberEntityRoute } from '../query/entityRoute';
 import { useEntityRoute } from '../hooks/useEntityRoute';
 import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
 import { readPersistedViewState } from '../hooks/usePersistedViewState';
-import { BriefingDocumentRenderer } from './feedback/BriefingDocumentRenderer';
+import { BriefingDocumentRenderer, type BriefingOverlaySelection } from './feedback/BriefingDocumentRenderer';
 import { BriefingGroupDetail } from './feedback/BriefingGroupDetail';
 import { CollectionShell } from './feedback/CollectionShell';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
@@ -33,7 +33,9 @@ import { feedbackCollectionIdentity, type FeedbackCollection } from './feedback/
 import {
   BRIEFING_VIEW_STATE_KEY,
   DEFAULT_BRIEFING_COLLECTION_VIEW_STATE,
+  briefingSelectedRound,
   normalizeBriefingCollectionViewState,
+  useBriefingSelectedRounds,
   useBriefingCollectionViewState,
   type BriefingCollectionViewState,
 } from './feedback/collection-view-state';
@@ -71,7 +73,7 @@ function briefingTargetQuery(ref: string, roundId: string | null, displayContext
   return {
     queryKey: browserResourceKeys.briefingProjection(ref, roundId, null, displayContext),
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
-      const projection = await getBriefing(ref, roundId, null, signal, displayContext);
+      const projection = await getBriefing(ref, { roundId }, signal, displayContext);
       if (projection.briefing_id !== ref) {
         queryClient.setQueryData(browserResourceKeys.briefingProjection(projection.briefing_id, roundId, null, displayContext), projection);
       }
@@ -109,7 +111,7 @@ function resolveBriefingSelection(
       status: 'resolved',
       briefing: savedBriefing,
       group: null,
-      roundId: viewState.selectedRoundIds[savedBriefing.id] ?? null,
+      roundId: briefingSelectedRound.get(savedBriefing.id),
     };
   }
 
@@ -120,7 +122,7 @@ function resolveBriefingSelection(
     status: fallbackBriefing ? 'resolved' : 'empty',
     briefing: fallbackBriefing,
     group: null,
-    roundId: fallbackBriefing ? viewState.selectedRoundIds[fallbackBriefing.id] ?? null : null,
+    roundId: fallbackBriefing ? briefingSelectedRound.get(fallbackBriefing.id) : null,
   };
 }
 
@@ -173,6 +175,7 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
     ? routeResolution.entity.id : null;
   const viewActive = useViewActive();
   const [viewState, setViewState] = useBriefingCollectionViewState();
+  useBriefingSelectedRounds();
   const groupUnavailable = Boolean(initialGroupKey && !entityRef && !canReadBriefingLayouts(instance));
   const sidebarQuery = useQuery({
     queryKey: browserResourceKeys.briefingSidebar,
@@ -239,16 +242,9 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
   const selectedGroupId = selectedGroup?.id ?? null;
   useEffect(() => {
     if (!appShell.active || routeStatus !== 'resolved') return;
-    setViewState((current) => {
-      const roundMatches = !selectedCollectionId || (current.selectedRoundIds[selectedCollectionId] ?? null) === explicitRoundId;
-      if (current.selectedCollectionId === selectedCollectionId && current.selectedGroupId === selectedGroupId && roundMatches) return current;
-      const selectedRoundIds = { ...current.selectedRoundIds };
-      if (selectedCollectionId) {
-        if (explicitRoundId) selectedRoundIds[selectedCollectionId] = explicitRoundId;
-        else delete selectedRoundIds[selectedCollectionId];
-      }
-      return { ...current, selectedCollectionId, selectedGroupId, selectedRoundIds };
-    });
+    if (selectedCollectionId) briefingSelectedRound.set(selectedCollectionId, explicitRoundId);
+    setViewState((current) => current.selectedCollectionId === selectedCollectionId && current.selectedGroupId === selectedGroupId
+      ? current : { ...current, selectedCollectionId, selectedGroupId });
     if (!hasExplicitTarget) {
       if (selectedGroup) replaceBriefingGroupRoute(selectedGroup.key);
       else if (selected) replaceBriefingRoute(selected.collectionId, explicitRoundId);
@@ -266,7 +262,7 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
 
   const selectBriefing = (briefing: FeedbackCollection) => {
     setViewState((current) => ({ ...current, selectedCollectionId: briefing.id, selectedGroupId: null }));
-    replaceBriefingRoute(briefing.collectionId, viewState.selectedRoundIds[briefing.id] ?? null);
+    replaceBriefingRoute(briefing.collectionId, briefingSelectedRound.get(briefing.id));
   };
 
   const selectGroup = (group: BriefingGroup) => {
@@ -295,16 +291,12 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
     replaceBriefingGroupRoute(selectedGroup.key);
   }, [appShell.active, initialRequestRef, selectedGroup, routeStatus]);
 
-  const [openingSet, setOpeningSet] = useState<{ round: string; overlayId: string } | null>(null);
+  const [openingSet, setOpeningSet] = useState<{ route: string; overlay: BriefingOverlaySelection } | null>(null);
   const selectRound = (roundId: string | null, overlayId?: string) => {
     if (!selected) return;
-    setOpeningSet(overlayId ? { round: `${selected.collectionId}:${roundId ?? 'latest'}`, overlayId } : null);
-    setViewState((current) => {
-      const selectedRoundIds = { ...current.selectedRoundIds };
-      if (roundId) selectedRoundIds[selected.id] = roundId;
-      else delete selectedRoundIds[selected.id];
-      return { ...current, selectedRoundIds };
-    });
+    setOpeningSet(roundId && overlayId
+      ? { route: `${selected.collectionId}:${roundId}`, overlay: { roundId, submissionId: overlayId, latestRoundId: null } } : null);
+    briefingSelectedRound.set(selected.id, roundId);
     replaceBriefingRoute(selected.collectionId, roundId);
   };
 
@@ -386,7 +378,7 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
           briefingDescription={selected.description}
           projectIds={selected.projectIds}
           roundId={explicitRoundId}
-          initialOverlayId={openingSet?.round === `${selected.collectionId}:${explicitRoundId ?? 'latest'}` ? openingSet.overlayId : null}
+          initialOverlay={openingSet?.route === `${selected.collectionId}:${explicitRoundId ?? 'latest'}` ? openingSet.overlay : null}
           displayContext={selectedDisplayContext}
           instance={instance}
           onRoundChange={selectRound}

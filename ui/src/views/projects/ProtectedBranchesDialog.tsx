@@ -91,10 +91,9 @@ export function ProtectedBranchesDialog({ repo, branches, onClose, onSaved }: {
       titleId={titleId}
       title={`Protected branches of ${repoTitle(repo)}`}
       closeLabel="Close protected branches"
-      panelClassName="projects-overview__dialog"
     >
       <form
-        className="projects-overview__dialog-form"
+        className="detail-pane-modal__form"
         onSubmit={(event) => {
           event.preventDefault();
           if (editable && changed) void save([...checked]);
@@ -103,7 +102,7 @@ export function ProtectedBranchesDialog({ repo, branches, onClose, onSaved }: {
         {saved.kind === 'failed' ? <DetailPaneNotice severity="error" density="compact" placement="inline">{saved.error}</DetailPaneNotice> : null}
         {saved.kind === 'loaded' ? (
           <>
-            <div className="projects-overview__dialog-list">
+            <div className="projects-overview__list">
               {rows.map((branch) => (
                 <ReferenceRow
                   key={branch}
@@ -121,7 +120,7 @@ export function ProtectedBranchesDialog({ repo, branches, onClose, onSaved }: {
             </div>
             <div className="projects-overview__protect-add">
               <input
-                className="projects-overview__dialog-input"
+                className="detail-pane-modal__input"
                 aria-label="Branch to protect"
                 placeholder="Branch"
                 list={listId}
@@ -144,7 +143,7 @@ export function ProtectedBranchesDialog({ repo, branches, onClose, onSaved }: {
           </>
         ) : null}
         {error ? <DetailPaneNotice severity="error" density="compact" placement="inline">{error}</DetailPaneNotice> : null}
-        <div className="projects-overview__dialog-actions">
+        <div className="detail-pane-modal__form-actions">
           <button type="button" className="btn btn--xs btn--ghost" disabled={signing} onClick={onClose}>Cancel</button>
           <button type="submit" className="btn btn--xs" disabled={!editable || !changed} {...appTip('Asks for Touch ID')}>
             {signing ? 'Waiting for Touch ID' : 'Save'}

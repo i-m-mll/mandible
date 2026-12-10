@@ -476,18 +476,33 @@ export interface CandidateAcceptanceProjection {
   phases: CandidateAcceptancePhase[];
 }
 
-/** Issue 117ba80 — one protected-base commit that is neither a recorded Mandible merge nor operator-signed. */
-export interface ProtectedBaseAuditCommit {
+/**
+ * Issue 117ba80 — one protected-base commit above the audit's baseline that is
+ * not operator-signed, classified by what it is (issue 5526be7).
+ */
+export type ProtectedBaseAuditCommit = { sha: string; subject: string } & (
+  /** A recorded Mandible merge whose approval does not verify. */
+  | { kind: "unapproved_merge"; request_id: string }
+  /** A valid signature by a key the ledger holds as a credential that does not count for the check. */
+  | { kind: "known_signer"; fingerprint: string; signer: string }
+  /** A valid signature by a key the ledger does not know. */
+  | { kind: "unknown_signer"; fingerprint: string }
+  /** A bad, expired, revoked or uncheckable signature. */
+  | { kind: "invalid_signature"; fingerprint: string | null }
+  | { kind: "unsigned" }
+);
+
+export type ProtectedBaseAuditCommitKind = ProtectedBaseAuditCommit["kind"];
+
+/** A recorded Mandible merge newer than the audit's baseline that the base no longer contains. */
+export interface ProtectedBaseAuditMissingMerge {
   sha: string;
-  subject: string;
-  /** SSH fingerprint of the signing key; null when the commit is unsigned. */
-  signer: string | null;
-  reason: "unsigned" | "other_signer" | "invalid_signature";
+  request_id: string;
 }
 
 /**
  * Issue 117ba80 — audit of a merge request's protected base: the first-parent
- * commits since the newest recorded Mandible merge on that history.
+ * commits since the newest approved Mandible merge on that history.
  * `missing_merges` are recorded Mandible merges newer than that baseline that
  * the base no longer contains, which means its history was rewritten.
  */
@@ -498,9 +513,31 @@ export interface ProtectedBaseAudit {
   checked_commits: number;
   truncated: boolean;
   unexpected: ProtectedBaseAuditCommit[];
-  missing_merges: string[];
+  missing_merges: ProtectedBaseAuditMissingMerge[];
   error: string | null;
   checked_at: number;
+}
+
+const BASE_AUDIT_KIND_NOUNS: Record<ProtectedBaseAuditCommitKind | "missing_merge", readonly [string, string]> = {
+  unapproved_merge: ["Mandible merge without an approval", "Mandible merges without an approval"],
+  known_signer: ["commit signed by a non-operator key", "commits signed by non-operator keys"],
+  unknown_signer: ["commit signed by an unknown key", "commits signed by unknown keys"],
+  invalid_signature: ["commit with an invalid signature", "commits with invalid signatures"],
+  unsigned: ["unsigned commit", "unsigned commits"],
+  missing_merge: ["recorded Mandible merge missing from the branch", "recorded Mandible merges missing from the branch"],
+};
+
+/** Counts of an audit's findings by kind, e.g. "3 Mandible merges without an approval, 1 unsigned commit". */
+export function summarizeBaseAuditFindings(findings: Pick<ProtectedBaseAudit, "unexpected" | "missing_merges">): string {
+  const counts = new Map<keyof typeof BASE_AUDIT_KIND_NOUNS, number>();
+  for (const commit of findings.unexpected) counts.set(commit.kind, (counts.get(commit.kind) ?? 0) + 1);
+  if (findings.missing_merges.length) counts.set("missing_merge", findings.missing_merges.length);
+  return (Object.keys(BASE_AUDIT_KIND_NOUNS) as (keyof typeof BASE_AUDIT_KIND_NOUNS)[])
+    .flatMap((kind) => {
+      const count = counts.get(kind);
+      return count ? [`${count} ${BASE_AUDIT_KIND_NOUNS[kind][count === 1 ? 0 : 1]}`] : [];
+    })
+    .join(", ");
 }
 
 export const REQUEST_CHANGE_REPORT_FILE_ROLE_PRECEDENCE = [
