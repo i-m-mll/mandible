@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject, lazy, Suspense } from 'react';
 import { useRequestReviewDrafts, type RequestReviewFileDraft } from './useRequestReviewDrafts';
-import { ChangeFileHeaderActions, type ChangeTextFileView } from '../components/ChangeList';
-import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
+import { ChangeFileHeaderActions, HeaderActionsPanel, type ChangeTextFileView } from '../components/ChangeList';
 import { narrativeDraftSpan, narrativeHunkPair, type NarrativeHunk, type TextSpan } from '../../../src/feedback/request-narrative';
 import type { RequestReviewComment } from '../../../src/feedback/request-review';
 import type { ReviewRange, ReviewThreadMutation } from '../../../src/feedback/review-types';
@@ -398,8 +397,8 @@ function RequestReviewMarkdownChange({ review, pair, index, wholeFile, onEdit, d
   const binding = review.readOnly ? undefined : review.data?.round.bindings.find(item => item.source.kind === 'request_file'
     && item.source.file_index === index && item.source.side === active);
   return <>
-    {!draft && <SegmentedControl label="Markdown side" options={markdownSides} value={active}
-      onChange={which => { onSideChange(which); review.setNavigation(null); }} />}
+    {!draft && <ChangeFileHeaderActions lead><SegmentedControl label="Markdown side" options={markdownSides} value={active}
+      size="compact" onChange={which => { onSideChange(which); review.setNavigation(null); }} /></ChangeFileHeaderActions>}
     <RequestReviewMarkdown key={active} review={review} binding={binding} value={pair[active].contents} onEdit={active === 'after' ? onEdit : undefined}
       comparison={active === 'after' ? pair.before.contents : undefined}
       operatorComparison={active === 'after' ? pair.operator_baseline : undefined} headerControls={headerControls}
@@ -578,23 +577,17 @@ export function RequestReviewTextFile({ review, pair, index, view, section, head
 }) {
   const [side, setSide] = useState<MarkdownSide>('after');
   const shown = useMemo(() => section ? narrativeHunkPair(pair, section) : pair, [pair, section?.after.start, section?.after.end, section?.before.start, section?.before.end]);
-  const bindings = review.data?.round.bindings ?? [];
-  const binding = bindings.find(({ source }) => source.kind === 'request_file' && source.file_index === index && source.side === 'after');
-  const markdown = binding?.source.kind === 'request_file' ? binding.source.format === 'markdown' : isMarkdownFile(pair.after.name);
-  const fileDraft = !review.readOnly ? review.drafts.forFile(index, pair) : null;
+  const { binding, markdown, fileDraft, toggleEditing } = fileDraftEditor(review, pair, index);
   const path = fileDraft?.path;
   useLayoutEffect(() => {
     if (!headerControls || !path) return;
     review.activateFile(path, markdown ? 'markdown' : 'lines');
     return () => review.clearActiveFile(path);
   }, [headerControls, path, markdown, review.activateFile, review.clearActiveFile]);
-  const openTextEdit = fileDraft && review.available ? () => {
-    review.setNavigation(null);
-    review.clearSelection();
-    review.activateFile(fileDraft.path, markdown ? 'markdown' : 'lines');
+  const openTextEdit = toggleEditing && (() => {
     setSide('after');
-    fileDraft.toggle();
-  } : undefined;
+    toggleEditing();
+  });
   const span = fileDraft && section && narrativeDraftSpan(pair.after.contents, fileDraft.source, section.after);
   const draft = fileDraft && (span ? { ...fileDraft, source: fileDraft.source.slice(span.start, span.end),
     change: (source: string) => fileDraft.change(fileDraft.source.slice(0, span.start) + source + fileDraft.source.slice(span.end)) } : fileDraft);
@@ -609,23 +602,50 @@ export function RequestReviewTextFile({ review, pair, index, view, section, head
         headerControls={headerControls} draft={editing} side={side} onSideChange={setSide} />
     : review.readOnly ? view.defaultContent
       : <RequestReviewLineDiff review={review} pair={pair} shown={shown} index={index} view={view} section={section} />;
-  if (!draft || section && !span) return <>{pinned}</>;
+  const content = editing && !markdown ? <>
+    {section && pinned}
+    <PierreReviewDraft key={`${editing.externalVersion}:${Boolean(review.available)}`}
+      editable={Boolean(review.available)} draft={editing} pair={shown} view={{ ...view, defaultContent: null }} />
+  </> : pinned;
+  if (!draft || section) return content;
   return <>
     <RequestReviewDraftControls draft={{ ...draft, toggle: openTextEdit ?? draft.toggle }} available={Boolean(review.available)} />
-    {editing && !markdown ? <>
-        {section && pinned}
-        <PierreReviewDraft key={`${draft.externalVersion}:${Boolean(review.available)}`}
-          editable={Boolean(review.available)} draft={draft} pair={shown} view={{ ...view, defaultContent: null }} />
-      </> : pinned}
+    {content}
   </>;
+}
+
+/** A file's review draft, and the action that opens or closes its editor. */
+function fileDraftEditor(review: RequestReviewState, pair: TextPair, index: number) {
+  const binding = review.data?.round.bindings.find(({ source }) => source.kind === 'request_file' && source.file_index === index && source.side === 'after');
+  const markdown = binding?.source.kind === 'request_file' ? binding.source.format === 'markdown' : isMarkdownFile(pair.after.name);
+  const fileDraft = !review.readOnly ? review.drafts.forFile(index, pair) : null;
+  const toggleEditing = fileDraft && review.available ? () => {
+    review.setNavigation(null);
+    review.clearSelection();
+    review.activateFile(fileDraft.path, markdown ? 'markdown' : 'lines');
+    fileDraft.toggle();
+  } : undefined;
+  return { binding, markdown, fileDraft, toggleEditing };
+}
+
+/**
+ * The draft actions of a file shown as `sections`, once for all of them: a box of narrative hunks has one header.
+ * They appear when the draft maps onto at least one section, since only those sections can be edited.
+ */
+export function RequestReviewSectionDraftControls({ review, pair, index, sections }: {
+  review: RequestReviewState; pair: TextPair; index: number; sections: readonly NarrativeHunk[];
+}) {
+  const { fileDraft, toggleEditing } = fileDraftEditor(review, pair, index);
+  if (!fileDraft || !sections.some(section => narrativeDraftSpan(pair.after.contents, fileDraft.source, section.after))) return null;
+  return <RequestReviewDraftControls draft={{ ...fileDraft, toggle: toggleEditing ?? fileDraft.toggle }} available={Boolean(review.available)} />;
 }
 
 function DetachedDraft({ draft, available }: { draft: RequestReviewFileDraft; available: boolean }) {
   const [expanded, setExpanded] = useState(true);
-  return <CollapsiblePanel title={draft.path} expanded={expanded} onExpandedChange={setExpanded}>
+  return <HeaderActionsPanel title={draft.path} expanded={expanded} onExpandedChange={setExpanded}>
     <RequestReviewDraftControls draft={draft} available={available} />
     <pre className="request-review__detached-draft">{draft.source}</pre>
-  </CollapsiblePanel>;
+  </HeaderActionsPanel>;
 }
 
 export function RequestReviewDetachedDrafts({ review }: { review: RequestReviewState }) {
