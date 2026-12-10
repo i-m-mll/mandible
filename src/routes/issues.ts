@@ -5,6 +5,8 @@ import { ancestorHolderSession, ancestorRefusal, custodyGate, responsibilityActo
 import { describeCustodyHolder } from "../work-unit-custody.js";
 import { shellQuote } from "../shell-quote.js";
 import type { LedgerReader } from "../ledger-reads/index.js";
+import { resolveLedgerIssueId, type IssueDetailParams } from "../ledger-reads/issue-detail.js";
+import { readRoutes, sendReply } from "../read-routes.js";
 import { existsSync } from "node:fs";
 import { RepoScanner } from "../repo-scanner.js";
 import { getDb, type Db } from "../db.js";
@@ -55,9 +57,7 @@ import { resolveTag, setTags, tagAliases, type TagWrite } from "../tags/store.js
 import { tagErrorMessage } from "../tags/tag.js";
 import { batchIssueBranches, effectiveWorkerStatusSql, issueProgressByIssue, type IssueProgress } from "../ledger/issue-work-state.js";
 import {
-  buildLedgerIssueDetailInitialProjection,
   buildLedgerIssueDetailProjection,
-  buildLedgerIssueDetailProjectionWithProfile,
   type LedgerIssueDetailProjection,
 } from "../ledger/issue-detail.js";
 import {
@@ -78,9 +78,8 @@ import {
 import {
   batchTagsByIssue,
   getLedgerIssueDetailForRoute,
-  resolveLedgerIssueIdForRoute,
 } from "../ledger/issue-projection.js";
-import { issueSearchExpression, searchLedgerIssues } from "../ledger/issue-search.js";
+import { issueSearchExpression } from "../ledger/issue-search.js";
 import {
   linkCommitToLedgerIssue,
   resolveOperationalIssueRef,
@@ -232,24 +231,7 @@ function applyMarkdownBodyPolicy(
   };
 }
 
-function withMarkdownBodyWarnings<T extends object>(
-  payload: T,
-  warnings: MarkdownBodyPolicyWarning[],
-): T & { markdown_body_warnings?: MarkdownBodyPolicyWarning[] } {
-  return warnings.length > 0 ? { ...payload, markdown_body_warnings: warnings } : payload;
-}
-
 const COMMENT_ATTACHMENT_ROLE = "comment_attachment";
-
-function resolveLedgerIssueId(
-  db: Db,
-  issueRef: string,
-): { ok: true; issue_id: string } | { ok: false; status: 404 | 409; error: string } {
-  const resolved = resolveOperationalIssueRef(db, issueRef);
-  if (resolved.ok) return { ok: true, issue_id: resolved.issue_id };
-  if (resolved.error === "ambiguous") return { ok: false, status: 409, error: "ambiguous issue reference" };
-  return { ok: false, status: 404, error: "ledger issue not found" };
-}
 
 function resolveRelationshipEntityRef(
   db: Db,
@@ -274,32 +256,8 @@ function resolveRelationshipEntityRef(
   return resolvedIssue;
 }
 
-function sendLedgerIssueProjection(
-  res: unknown,
-  db: Db,
-  issueId: string,
-  warnings: MarkdownBodyPolicyWarning[] = [],
-  options: { stage?: "initial" | "full"; profile?: boolean; extra?: Record<string, unknown> } = {},
-): void {
-  try {
-    if (options.profile) {
-      const profiled = buildLedgerIssueDetailProjectionWithProfile(db, issueId, {
-        stage: options.stage ?? "full",
-        includeProfile: true,
-      });
-      sendJson(res, 200, withMarkdownBodyWarnings({
-        ...profiled.projection,
-        profile: profiled.profile,
-      }, warnings));
-      return;
-    }
-    const projection = options.stage === "initial"
-      ? buildLedgerIssueDetailInitialProjection(db, issueId)
-      : buildLedgerIssueDetailProjection(db, issueId);
-    sendJson(res, 200, withMarkdownBodyWarnings({ ...projection, ...options.extra }, warnings));
-  } catch (error) {
-    sendJson(res, 404, { error: error instanceof Error ? error.message : "ledger issue not found" });
-  }
+async function sendIssueDetail(res: ResponseLike, reader: LedgerReader, params: IssueDetailParams): Promise<void> {
+  sendReply(res, await reader.run("issue_detail", params));
 }
 
 function checkpointPayload(row: LedgerIssueCheckpoint): unknown {
@@ -962,6 +920,7 @@ export function registerIssueRoutes(
   reader: LedgerReader,
 ): void {
   const sessionAliasResolver = deps?.sessionAliasResolver ?? resolveSessionAlias;
+  const reads = readRoutes(server, reader);
   /**
    * The resolver for a parent-role decision about `issueId`, whose Codex
    * answers come from lock scans made for it: a stopped holder may be
@@ -1009,7 +968,7 @@ export function registerIssueRoutes(
     }
   }, { operation: { id: "get:/api/issues", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
-  server.get("/api/issues/search", (req, res) => {
+  server.get("/api/issues/search", async (req, res) => {
     const expression = issueSearchExpression(getQueryParam(req, "q") ?? "");
     const status = getQueryParam(req, "status") ?? "all";
     const limit = Number(getQueryParam(req, "limit") ?? 20);
@@ -1028,27 +987,19 @@ export function registerIssueRoutes(
       projectIds = [resolved.project.id];
     }
 
-    sendJson(res, 200, searchLedgerIssues(db, { expression, projectIds, status: status as LedgerIssueStatus | "all", limit }));
-  }, { operation: { id: "get:/api/issues/search", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+    sendJson(res, 200, await reader.run("issue_search", { expression, projectIds, status: status as LedgerIssueStatus | "all", limit }));
+  }, { operation: { id: "get:/api/issues/search", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow",
+    onLoop: "project-ref resolution over ledger_projects only; the search itself runs on a reader" });
 
   // GET /api/ledger/issues/:issueId — canonical ledger issue detail projection
-  server.get("/api/ledger/issues/:issueId", (req, res) => {
-    const issueRef = getParam(req, "issueId");
-    if (!issueRef) {
-      sendJson(res, 400, { error: "missing issueId" });
-      return;
-    }
-    const db = getDb();
-    const resolved = resolveLedgerIssueId(db, issueRef);
-    if (!resolved.ok) {
-      sendJson(res, resolved.status, { error: resolved.error });
-      return;
-    }
-
-    sendLedgerIssueProjection(res, db, resolved.issue_id, [], {
-      stage: getQueryParam(req, "stage") === "initial" ? "initial" : "full",
-      profile: getQueryParam(req, "profile") === "1",
-    });
+  reads.get("/api/ledger/issues/:issueId", {
+    read: "issue_detail",
+    params: (req) => {
+      const ref = getParam(req, "issueId");
+      return ref
+        ? { ok: true, value: { ref, stage: getQueryParam(req, "stage") === "initial" ? "initial" : "full", profile: getQueryParam(req, "profile") === "1" } }
+        : { ok: false, status: 400, body: { error: "missing issueId" } };
+    },
   }, { operation: { id: "get:/api/ledger/issues/:issueId", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   // Issue 9395f25 — open issues whose work landed and that nothing holds open.
@@ -1544,23 +1495,15 @@ export function registerIssueRoutes(
 
   // GET /api/issues/:repoId/:issueId/ledger-detail — resolve a route issue ref
   // into the canonical projection used by graph and issue detail panes.
-  server.get("/api/issues/:repoId/:issueId/ledger-detail", (req, res) => {
-    const repoId = getParam(req, "repoId");
-    const issueId = getParam(req, "issueId");
-    if (!repoId || !issueId) {
-      sendJson(res, 400, { error: "missing repoId or issueId" });
-      return;
-    }
-    const db = getDb();
-    const resolved = resolveLedgerIssueIdForRoute(db, repoScanner, repoId, issueId);
-    if (!resolved.ok) {
-      sendJson(res, resolved.status, { error: resolved.error });
-      return;
-    }
-    sendLedgerIssueProjection(res, db, resolved.issue_id, [], {
-      stage: getQueryParam(req, "stage") === "initial" ? "initial" : "full",
-      profile: getQueryParam(req, "profile") === "1",
-    });
+  reads.get("/api/issues/:repoId/:issueId/ledger-detail", {
+    read: "issue_detail",
+    params: (req) => {
+      const repo = getParam(req, "repoId");
+      const ref = getParam(req, "issueId");
+      return repo && ref
+        ? { ok: true, value: { ref, checkout: { repo, repos: repoScanner.getRepos() }, stage: getQueryParam(req, "stage") === "initial" ? "initial" : "full", profile: getQueryParam(req, "profile") === "1" } }
+        : { ok: false, status: 400, body: { error: "missing repoId or issueId" } };
+    },
   }, { operation: { id: "get:/api/issues/:repoId/:issueId/ledger-detail", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   // POST /api/issues/resolutions — record a commit that resolved an issue
@@ -1606,7 +1549,7 @@ export function registerIssueRoutes(
     sendJson(res, 200, { ok: true, ledger_issue_id: ledgerIssueId });
   }, { operation: { id: "post:/api/issues/resolutions", effects: ["ledger:write"], requestSchema: null, reportingCategory: "issues" }, fileRpc: "allow" });
 
-  server.post("/api/issues/:repoId/maintenance", (req, res) => {
+  server.post("/api/issues/:repoId/maintenance", async (req, res) => {
     const repoRef = getParam(req, "repoId");
     if (!repoRef) {
       sendJson(res, 400, { error: "missing repoId" });
@@ -1620,10 +1563,10 @@ export function registerIssueRoutes(
       author_display: "Mandible",
       attribution: attributionForRequest(db, req),
     });
-    sendLedgerIssueProjection(res, db, issue.id);
+    await sendIssueDetail(res, reader, { ref: issue.id });
   }, { operation: { id: "post:/api/issues/:repoId/maintenance", effects: ["ledger:write"], requestSchema: null, reportingCategory: "issues" }, fileRpc: "allow" });
 
-  server.post("/api/issues/:repoId", (req, res) => {
+  server.post("/api/issues/:repoId", async (req, res) => {
     const repoRef = getParam(req, "repoId");
     if (!repoRef) {
       sendJson(res, 400, { error: "missing repoId" });
@@ -1705,10 +1648,10 @@ export function registerIssueRoutes(
       if (sendMaintenanceIssueConflict(res, error)) return;
       throw error;
     }
-    sendLedgerIssueProjection(res, db, created.id, markdownPolicy.warnings, { extra: { tag_writes: created.tag_writes } });
+    await sendIssueDetail(res, reader, { ref: created.id, warnings: markdownPolicy.warnings, extra: { tag_writes: created.tag_writes } });
   }, { operation: { id: "post:/api/issues/:repoId", effects: ["ledger:write"], requestSchema: null, reportingCategory: "issues" }, fileRpc: { allowWhen: ({ params }) => !["migration", "reconcile", "scan"].includes(params.repoId ?? "") } });
 
-  server.post("/api/ledger/issues/:issueId/comments", (req, res) => {
+  server.post("/api/ledger/issues/:issueId/comments", async (req, res) => {
     const issueRef = getParam(req, "issueId");
     const body = getBody(req);
     const message = typeof body?.body === "string"
@@ -1769,7 +1712,7 @@ export function registerIssueRoutes(
       if (sendMaintenanceIssueConflict(res, error)) return;
       throw error;
     }
-    sendLedgerIssueProjection(res, db, resolved.issue_id, markdownPolicy.warnings);
+    await sendIssueDetail(res, reader, { ref: resolved.issue_id, warnings: markdownPolicy.warnings });
   }, { operation: { id: "post:/api/ledger/issues/:issueId/comments", effects: ["ledger:write"], requestSchema: null, reportingCategory: "ledger" }, fileRpc: "allow" });
 
   server.post("/api/ledger/issues/:issueId/attachments", (req, res) => {
@@ -1886,7 +1829,7 @@ export function registerIssueRoutes(
     sendJson(res, 200, { checkpoints });
   }, { operation: { id: "get:/api/ledger/issues/:issueId/checkpoints", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow", refs: { query: { id: entityRefs.checkpoint } } });
 
-  server.patch?.("/api/ledger/comments/:commentId", (req, res) => {
+  server.patch?.("/api/ledger/comments/:commentId", async (req, res) => {
     const commentId = getParam(req, "commentId");
     if (!commentId) {
       sendJson(res, 400, { error: "missing commentId" });
@@ -1921,8 +1864,9 @@ export function registerIssueRoutes(
     }
 
     const store = new LedgerStore(db);
+    let issueId: string;
     try {
-      const comment = store.updateComment(commentId, patch, {
+      issueId = store.updateComment(commentId, patch, {
         actor_type: "mandible_user",
         author_display: "Mandible",
         attribution: attributionForRequest(db, req),
@@ -1932,19 +1876,20 @@ export function registerIssueRoutes(
             ? body.base_body_revision_id
             : undefined,
         base_body_hash: typeof body.base_body_hash === "string" ? body.base_body_hash : undefined,
-      });
-      sendLedgerIssueProjection(res, db, comment.issue_id, markdownWarnings);
+      }).issue_id;
     } catch (error) {
       if (isBodyRevisionConflict(error)) {
         sendJson(res, 409, { error: error instanceof Error ? error.message : "stale body revision" });
         return;
       }
       sendJson(res, 404, { error: error instanceof Error ? error.message : "comment not found" });
+      return;
     }
+    await sendIssueDetail(res, reader, { ref: issueId, warnings: markdownWarnings });
   }, { operation: { id: "patch:/api/ledger/comments/:commentId", effects: ["ledger:write"], requestSchema: null, reportingCategory: "ledger" }, fileRpc: "allow",
     refs: { params: { commentId: entityRefs.comment }, body: { base_body_revision_id: entityRefs.bodyRevision, base_revision_id: entityRefs.bodyRevision } } });
 
-  server.patch?.("/api/ledger/issues/:issueId", (req, res) => {
+  server.patch?.("/api/ledger/issues/:issueId", async (req, res) => {
     const issueRef = getParam(req, "issueId");
     if (!issueRef) {
       sendJson(res, 400, { error: "missing issueId" });
@@ -2070,10 +2015,10 @@ export function registerIssueRoutes(
       }
       throw error;
     }
-    sendLedgerIssueProjection(res, db, resolved.issue_id, markdownWarnings);
+    await sendIssueDetail(res, reader, { ref: resolved.issue_id, warnings: markdownWarnings });
   }, { operation: { id: "patch:/api/ledger/issues/:issueId", effects: ["ledger:write"], requestSchema: null, reportingCategory: "ledger" }, fileRpc: "allow", refs: { body: { base_body_revision_id: entityRefs.bodyRevision, base_revision_id: entityRefs.bodyRevision, expected_work_notes_revision: entityRefs.bodyRevision } } });
 
-  server.post("/api/ledger/issues/:issueId/worker-status", (req, res) => {
+  server.post("/api/ledger/issues/:issueId/worker-status", async (req, res) => {
     const issueRef = getParam(req, "issueId");
     if (!issueRef) {
       sendJson(res, 400, { error: "missing issueId" });
@@ -2099,11 +2044,11 @@ export function registerIssueRoutes(
       { actor_type: "mandible_user", author_display: "Mandible", attribution: attributionForRequest(db, req) },
       "mandible",
     );
-    sendLedgerIssueProjection(res, db, resolved.issue_id);
+    await sendIssueDetail(res, reader, { ref: resolved.issue_id });
   }, { operation: { id: "post:/api/ledger/issues/:issueId/worker-status", effects: ["ledger:write"], requestSchema: null, reportingCategory: "ledger" }, fileRpc: "allow" });
 
   // Issue 9395f25 — what remains of an open issue; null clears it.
-  server.post("/api/ledger/issues/:issueId/remainder", (req, res) => {
+  server.post("/api/ledger/issues/:issueId/remainder", async (req, res) => {
     const issueRef = getParam(req, "issueId");
     if (!issueRef) return sendJson(res, 400, { error: "missing issueId" });
     const body = getBody(req) ?? {};
@@ -2123,10 +2068,10 @@ export function registerIssueRoutes(
     } catch (error) {
       return sendJson(res, 422, { error: error instanceof Error ? error.message : String(error) });
     }
-    sendLedgerIssueProjection(res, db, resolved.issue_id);
+    await sendIssueDetail(res, reader, { ref: resolved.issue_id });
   }, { operation: { id: "post:/api/ledger/issues/:issueId/remainder", effects: ["ledger:write"], requestSchema: null, reportingCategory: "ledger" }, fileRpc: "allow" });
 
-  server.post("/api/ledger/issues/:issueId/branches", (req, res) => {
+  server.post("/api/ledger/issues/:issueId/branches", async (req, res) => {
     const issueRef = getParam(req, "issueId");
     if (!issueRef) {
       sendJson(res, 400, { error: "missing issueId" });
@@ -2157,7 +2102,7 @@ export function registerIssueRoutes(
       { actor_type: "mandible_user", author_display: "Mandible", attribution: attributionForRequest(db, req) },
       "mandible",
     );
-    sendLedgerIssueProjection(res, db, resolved.issue_id);
+    await sendIssueDetail(res, reader, { ref: resolved.issue_id });
   }, { operation: { id: "post:/api/ledger/issues/:issueId/branches", effects: ["ledger:write"], requestSchema: null, reportingCategory: "ledger" }, fileRpc: "allow" });
 
   // GET /api/issues/resolutions/:issueId — get resolutions for an issue

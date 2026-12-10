@@ -61,6 +61,7 @@ import { backfillClaudeSubagentSpawnersOnce } from "./conversations/subagent-spa
 import { backfillConversationEffortOnce } from "./conversations/effort-backfill.js";
 import { backfillConversationForkOriginOnce } from "./conversations/fork-origin-backfill.js";
 import { sparseConversationBlockId } from "./conversations/structure-cache.js";
+import { attribute } from "./main-thread-work.js";
 
 // --- Watch configuration ---
 
@@ -271,7 +272,7 @@ function defaultRecursiveWatchFactory(
   base: string,
   listener: (eventType: string, filename: string | Buffer | null) => void,
 ): fs.FSWatcher {
-  return fs.watch(base, { recursive: true, persistent: true }, listener);
+  return fs.watch(base, { recursive: true, persistent: true }, attribute("watch:conversation_sources", listener));
 }
 
 /**
@@ -294,11 +295,11 @@ function createChokidarPerFileWatcher(
       return !matchesGlob(watchedPath);
     },
   });
-  const onWatchedFileEvent = (filePath: string) => {
+  const onWatchedFileEvent = attribute("watch:conversation_sources", (filePath: string) => {
     if (matchesGlob(filePath)) {
       handlers.onFile(filePath);
     }
-  };
+  });
   fallback.on("add", onWatchedFileEvent);
   fallback.on("change", onWatchedFileEvent);
   fallback.on("unlink", onWatchedFileEvent);
@@ -469,13 +470,13 @@ function superviseWatchRoot(root: WatchRoot, ctx: WatchSupervisorContext): RootS
       platform: ctx.platform,
     });
     ctx.onDegraded(root.base, reason);
-    pollTimer = setInterval(() => {
+    pollTimer = setInterval(attribute("timer:ingestion_degraded_poll", () => {
       if (closed) return;
       // One cheap re-attach attempt per tick; if it fails, keep ingestion alive
       // at a bounded cadence by asking the caller to reconcile.
       if (attach()) return;
       ctx.onDegraded(root.base, "degraded_poll");
-    }, ctx.degradedPollIntervalMs);
+    }), ctx.degradedPollIntervalMs);
     unrefTimer(pollTimer);
   };
 
@@ -502,11 +503,11 @@ function superviseWatchRoot(root: WatchRoot, ctx: WatchSupervisorContext): RootS
     const delay = ctx.retryDelaysMs[retryIndex];
     retryIndex += 1;
     clearRetry();
-    retryTimer = setTimeout(() => {
+    retryTimer = setTimeout(attribute("timer:ingestion_watcher_retry", () => {
       retryTimer = null;
       if (closed) return;
       if (!attach()) scheduleRetryOrFallback();
-    }, delay);
+    }), delay);
     unrefTimer(retryTimer);
   }
 
@@ -798,9 +799,9 @@ export function startBackgroundIngestion():void {
   scheduleReconcile(true);
 
   // Periodic reconciliation
-  reconcileTimer = setInterval(() => {
+  reconcileTimer = setInterval(attribute("timer:ingestion_reconcile", () => {
     scheduleReconcile();
-  }, RECONCILE_INTERVAL_MS);
+  }), RECONCILE_INTERVAL_MS);
   if (typeof reconcileTimer === "object" && "unref" in reconcileTimer) {
     reconcileTimer.unref();
   }
@@ -894,28 +895,36 @@ export interface TargetedIngestInput {
 
 export interface TargetedIngestResult {
   ok: boolean;
-  status: "ingested" | "rate_limited" | "no_target" | "unsupported";
+  status: "ingested" | "queued" | "inactive" | "rate_limited" | "no_target" | "unsupported";
   transcript_path: string | null;
   session_ref: string | null;
 }
 
-export async function triggerTargetedIngest(input: TargetedIngestInput): Promise<TargetedIngestResult> {
+type TargetedIngestClaim =
+  | { kind: "claimed"; sessionRef: string | null; transcriptPath: string }
+  | { kind: "declined"; result: TargetedIngestResult };
+
+/** Resolve a hook's target and take its rate-limit slot, cancelling any debounced watcher pass for it. */
+async function claimTargetedIngest(input: TargetedIngestInput, accepting = true): Promise<TargetedIngestClaim> {
   const sessionRef = normalizeTargetRef(input.sessionRef);
   const transcriptPath = normalizeTargetPath(input.transcriptPath) ?? await findTranscriptPathForSession(sessionRef);
   if (!transcriptPath) {
-    return { ok: true, status: "no_target", transcript_path: null, session_ref: sessionRef };
+    return { kind: "declined", result: { ok: true, status: "no_target", transcript_path: null, session_ref: sessionRef } };
   }
 
   if (!isWorkflowIngestArtifactPath(transcriptPath) && !getParserForFile(transcriptPath)) {
     logger("debug", "ingestion_targeted_unsupported", { file: transcriptPath, session_ref: sessionRef });
-    return { ok: true, status: "unsupported", transcript_path: transcriptPath, session_ref: sessionRef };
+    return { kind: "declined", result: { ok: true, status: "unsupported", transcript_path: transcriptPath, session_ref: sessionRef } };
+  }
+  if (!accepting) {
+    return { kind: "declined", result: { ok: true, status: "inactive", transcript_path: transcriptPath, session_ref: sessionRef } };
   }
 
   const now = input.now ?? Date.now();
   const key = `${sessionRef ?? ""}\u0000${transcriptPath}`;
   const last = targetedIngestLastRun.get(key) ?? 0;
   if (now - last < TARGETED_INGEST_MIN_INTERVAL_MS) {
-    return { ok: true, status: "rate_limited", transcript_path: transcriptPath, session_ref: sessionRef };
+    return { kind: "declined", result: { ok: true, status: "rate_limited", transcript_path: transcriptPath, session_ref: sessionRef } };
   }
   targetedIngestLastRun.set(key, now);
 
@@ -924,8 +933,30 @@ export async function triggerTargetedIngest(input: TargetedIngestInput): Promise
     clearTimeout(pendingTimer);
     debounceTimers.delete(transcriptPath);
   }
-  queuedIngestPaths.delete(transcriptPath);
+  return { kind: "claimed", sessionRef, transcriptPath };
+}
 
+/**
+ * Queue a hook's transcript on the worker's dirty-path queue and return. The
+ * pass's failures are the worker's to log and retry, never the hook's response.
+ * `inactive` means no ingestion run accepts paths, as before startup or during shutdown.
+ */
+export async function queueTargetedIngest(input: TargetedIngestInput): Promise<TargetedIngestResult> {
+  const runToken = ingestionRunToken;
+  const claim = await claimTargetedIngest(input, isCurrentIngestionRun(runToken));
+  if (claim.kind === "declined") return claim.result;
+  const { sessionRef, transcriptPath } = claim;
+  enqueueIngest(transcriptPath, runToken);
+  clearHookNotificationAttention({ sessionRef, transcriptPath });
+  return { ok: true, status: "queued", transcript_path: transcriptPath, session_ref: sessionRef };
+}
+
+/** Ingest a target now and wait for the pass. */
+export async function triggerTargetedIngest(input: TargetedIngestInput): Promise<TargetedIngestResult> {
+  const claim = await claimTargetedIngest(input);
+  if (claim.kind === "declined") return claim.result;
+  const { sessionRef, transcriptPath } = claim;
+  queuedIngestPaths.delete(transcriptPath);
   if (ingestionActor) {
     await ingestionActor.ingest([transcriptPath]);
   } else {
@@ -1176,14 +1207,14 @@ function debouncedIngest(filePath: string): void {
   const existing = debounceTimers.get(filePath);
   if (existing) clearTimeout(existing);
 
-  const timer = setTimeout(() => {
+  const timer = setTimeout(attribute("timer:ingestion_debounce", () => {
     if (!isCurrentIngestionRun(runToken)) {
       debounceTimers.delete(filePath);
       return;
     }
     debounceTimers.delete(filePath);
     enqueueIngest(filePath, runToken);
-  }, DEBOUNCE_MS);
+  }), DEBOUNCE_MS);
 
   debounceTimers.set(filePath, timer);
 }
@@ -1215,10 +1246,10 @@ function enqueueIngest(filePath: string, runToken = ingestionRunToken): void {
 function scheduleWatcherRetry(filePath: string, runToken: number): void {
   if (watcherRetryAttempted.has(filePath) || !isCurrentIngestionRun(runToken)) return;
   watcherRetryAttempted.add(filePath);
-  const timer = setTimeout(() => {
+  const timer = setTimeout(attribute("timer:ingestion_reparse_retry", () => {
     watcherRetryTimers.delete(filePath);
     enqueueIngest(filePath, runToken);
-  }, REQUESTED_REPARSE_RETRY_MS);
+  }), REQUESTED_REPARSE_RETRY_MS);
   watcherRetryTimers.set(filePath, timer);
 }
 
@@ -2487,6 +2518,8 @@ async function ingestFilePass(
   let sourceEpochNeedsRebuild = false;
   let sourceGenerationChanged = false;
   let appendCheckpointNeedsFullParse = false;
+  let sourceReady = false;
+  let sealedByteLength: number | null = null;
   if (existing) {
     const actualCount = existing.actual_count ?? 0;
     const expectedCount = existing.block_count ?? 0;
@@ -2509,7 +2542,9 @@ async function ingestFilePass(
     sourceGenerationChanged = !currentSource
       || currentSource.filesystem_inode !== stat.physicalGeneration.inode
       || currentSource.filesystem_ctime_ns !== stat.physicalGeneration.ctimeNs;
+    sealedByteLength = currentSource?.source_byte_length ?? null;
     const readiness = readConversationSourceReadiness(db, existing.id);
+    sourceReady = readiness.status === "ready";
     sourceEpochNeedsRebuild = readiness.status !== "ready" && readiness.reason !== "projection_incomplete";
     appendCheckpointNeedsFullParse = Boolean(currentSource && appendState
       && appendState.byte_offset !== currentSource.source_byte_length);
@@ -2579,6 +2614,24 @@ async function ingestFilePass(
       logger("debug", "ingestion_same_mtime_unchanged", { file: filePath });
       return;
     }
+  }
+  // A request can arrive after an earlier pass already consumed the write that
+  // caused it. The sealed version's filesystem identity (inode and nanosecond
+  // ctime) changes on every write, so when it, the sealed extent and the tail
+  // all still match, the source is the one already published: the freshness
+  // shortcut's proof. Codex keeps its native identity probe above.
+  if (
+    !options.forceFull
+    && parser.source !== "codex"
+    && sourceReady
+    && !sourceGenerationChanged
+    && sameMtimeAsExisting
+    && sealedByteLength === stat.size
+    && appendState?.byte_offset === stat.size
+    && await hashFileTailAt(filePath, stat.size) === appendState.tail_hash
+  ) {
+    logger("debug", "ingestion_source_unchanged", { file: filePath });
+    return;
   }
   // Same-mtime writes are common on coarse filesystems and can still replace
   // or truncate a path. They must parse the complete provider identity before

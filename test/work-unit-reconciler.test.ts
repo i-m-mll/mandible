@@ -8,6 +8,7 @@ import { resolveSessionAlias, type SessionAliasResolution } from "../src/session
 import { computeWorkUnitLiveness, mapWorkUnitRow, type WorkUnitSessionResolver } from "../src/work-unit-utils.js";
 import { WorkUnitReconciler } from "../src/work-unit-reconciler.js";
 import { seedCurrentPath } from "./helpers/conversation-path.js";
+import { withLossyRefReads } from "./helpers/lossy-ref-reads.js";
 
 let db: Db;
 let logs: Array<{ level: string; event: string; data: Record<string, unknown> | undefined }>;
@@ -220,6 +221,17 @@ describe("work unit reconciler", () => {
       { id: "wu-uncached", state: "committed" },
       { id: "wu-unresolvable", state: "committed" },
     ]);
+  });
+
+  it.each(["empty", "truncated"] as const)("keeps committed work whose branch exists when a branch read is %s", async (loss) => {
+    const repo = createRequestCheckRepo();
+    git(repo, ["branch", "feature/exists"]);
+    db.prepare("INSERT INTO work_units (id, state, branch, repo_id) VALUES ('wu-exists', 'committed', 'feature/exists', ?)").run(repo);
+
+    await withLossyRefReads(loss, () => reconciler().reconcile());
+
+    expect(db.prepare("SELECT state FROM work_units WHERE id = 'wu-exists'").get()).toEqual({ state: "committed" });
+    expect(logs.map(entry => entry.event)).toContain("work_unit_branch_read_failed");
   });
 
   it("does not abandon a deleted branch while its exact provider task is live", async () => {

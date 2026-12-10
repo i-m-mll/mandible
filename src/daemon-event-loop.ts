@@ -1,6 +1,7 @@
 import { monitorEventLoopDelay, type IntervalHistogram } from "node:perf_hooks";
 import type { Logger } from "./types.js";
 import { EVENT_LOOP_STALL_BUDGET_MS, type DiagnosticInterval } from "./runtime-health-contract.js";
+import { StallAttributor, type StallAttribution } from "./main-thread-work.js";
 
 export { EVENT_LOOP_STALL_BUDGET_MS } from "./runtime-health-contract.js";
 
@@ -21,6 +22,11 @@ export interface EventLoopLagSnapshot extends DiagnosticInterval {
   backgroundBackoffMs: number;
 }
 
+/** A closed health window and the holders of its stalled turns. */
+export interface EventLoopWindow extends EventLoopLagSnapshot {
+  attribution: StallAttribution;
+}
+
 /** Constant-space event-loop delay diagnostics with warning hysteresis. */
 export class EventLoopLagDiagnostics {
   private readonly histogram: IntervalHistogram;
@@ -32,11 +38,14 @@ export class EventLoopLagDiagnostics {
   private last: EventLoopLagSnapshot;
   private turnTimer: ReturnType<typeof setInterval> | null = null;
   private turnMaxMs = 0;
+  private readonly attributor: StallAttributor;
 
   constructor(logger: Logger, private readonly resolutionMs = 20, now = Date.now()) {
     this.logger = logger;
     this.histogram = monitorEventLoopDelay({ resolution: resolutionMs });
     this.histogram.enable();
+    this.attributor = new StallAttributor(EVENT_LOOP_STALL_BUDGET_MS, resolutionMs);
+    this.attributor.start();
     this.intervalStartedAt = now;
     this.last = emptySnapshot(now);
   }
@@ -63,10 +72,15 @@ export class EventLoopLagDiagnostics {
     return { collectorTurnMs: this.resolutionMs, eventLoop: this.current() };
   }
 
-  sample(intervalEndedAt = Date.now()): EventLoopLagSnapshot {
-    const current = this.current(intervalEndedAt);
+  sample(intervalEndedAt = Date.now()): EventLoopWindow {
+    const attribution = this.attributor.drain();
+    const measured = this.current(intervalEndedAt);
+    // The histogram records a turn only when its own timer next fires, so a
+    // turn that ends just before the window closes may reach the attributor first.
+    const maxMs = Math.max(measured.maxMs, attribution.stalls[0]?.ms ?? 0);
+    const current = { ...measured, maxMs, highWaterMs: Math.max(measured.highWaterMs, maxMs) };
     if (current.maxMs >= EVENT_LOOP_STALL_BUDGET_MS) {
-      this.logger("warn", "daemon_event_loop_stall", { max_ms: current.maxMs, p95_ms: current.p95Ms, budget_ms: EVENT_LOOP_STALL_BUDGET_MS });
+      this.logger("warn", "daemon_event_loop_stall", { max_ms: current.maxMs, p95_ms: current.p95Ms, budget_ms: EVENT_LOOP_STALL_BUDGET_MS, ...attribution });
     }
     if (!this.warning && current.warning) {
       this.logger("warn", "daemon_event_loop_lag", { p95_ms: current.p95Ms, max_ms: current.maxMs });
@@ -78,7 +92,7 @@ export class EventLoopLagDiagnostics {
     this.last = { ...current, sequence: ++this.sequence };
     this.intervalStartedAt = intervalEndedAt;
     this.histogram.reset();
-    return { ...this.last };
+    return { ...this.last, attribution };
   }
 
   snapshot(): EventLoopLagSnapshot {
@@ -110,6 +124,7 @@ export class EventLoopLagDiagnostics {
 
   close(): void {
     this.histogram.disable();
+    this.attributor.stop();
     if (this.turnTimer) clearInterval(this.turnTimer);
   }
 }

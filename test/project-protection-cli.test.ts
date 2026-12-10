@@ -33,10 +33,10 @@ beforeEach(async () => {
   db = migratedFileDb(path.join(root, "db"));
   setDb(db);
   const operatorId = setupOperator(db, { display_name: "Operator" }).id;
-  const auth = new ClientAuthenticator(db, { secretsDir: path.join(root, "auth") });
-  const token = auth.mintApiToken(operatorId).token;
+  const clientAuth = new ClientAuthenticator(db, { secretsDir: path.join(root, "auth") });
+  const token = clientAuth.mintApiToken(operatorId).token;
   signer = new SoftwareOperatorSigner();
-  const router = new Router({ clientAuth: auth });
+  const router = new Router({ clientAuth });
   const signing = new OperatorSigningAuthority(db, signer, path.join(root, "approval-keys"));
   registerUserRoutes(router, signing);
   registerProjectRoutes(router, signing);

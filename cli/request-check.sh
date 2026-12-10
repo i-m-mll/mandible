@@ -103,10 +103,7 @@ payload=$(jq -nc \
   } + (if $approval_required == "1" then {approval_required: true} else {} end)
     + (if $narrative == "" then {} else {narrative: $narrative} end)')
 
-response=$(api_send POST "/api/requests/check" "$payload") || {
-  echo "Error: could not reach Mandible daemon at ${MANDIBLE_BASE}." >&2
-  exit 1
-}
+response=$(api_send POST "/api/requests/check" "$payload") || exit 1
 
 # Issue 2c30125 — what submission would decide for every issue the branch lands.
 accounting_refused=$(printf '%s' "$response" | jq -r 'if .issue_accounting_refusal then "1" else "0" end')

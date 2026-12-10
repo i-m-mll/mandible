@@ -19,6 +19,8 @@ import { reconcileGeneratedScratch, recordScratchProcess } from './generated-scr
 import SqliteDatabase from "../src/sqlite.ts";
 import { conversationStructureCachePath } from "../src/conversations/structure-cache-path.ts";
 import { isProtectedIdentitySettingKey } from "../src/settings-key-policy.js";
+import { WORK_UNIT_HOLDERS_SQL } from "../src/work-unit-holders.ts";
+import { effectiveTagMembersSql } from "../src/tags/store.ts";
 import { numericSourceExtent } from "../src/conversations/source-observer.ts";
 import { resolveLedgerDbPath } from "../src/db-read.ts";
 import { EVENT_LOOP_STALL_BUDGET_MS, HANDLER_TURN_BUDGET_MS } from "../src/runtime-health-contract.ts";
@@ -157,15 +159,23 @@ const READS: Record<string, RouteEntry> = {
   "GET /api/requests/history": (fx) => [
     req("/api/requests/history"),
     req("/api/requests/history?limit=200"),
-    ...(fx.tag ? [req(`/api/requests/history?limit=200&tag=${enc(fx.tag)}`)] : []),
+    ...(fx.requestTag ? [req(`/api/requests/history?limit=200&tag=${enc(fx.requestTag)}`)] : []),
+  ],
+  "GET /api/requests/queue": (fx) => [
+    req("/api/requests/queue"),
+    ...(fx.requestTag ? [req(`/api/requests/queue?tag=${enc(fx.requestTag)}`)] : []),
   ],
   "GET /api/tags": (fx) => [req("/api/tags"), req(`/api/tags?ref=issue:${fx.issue}`), req(`/api/tags?ref=request:${fx.request}`)],
   "GET /api/repos": () => [req("/api/repos"), req("/api/repos?include_excluded=true")],
   "GET /api/repos/:id/branches": (fx) => [req(`/api/repos/${enc(fx.workRepo)}/branches`)],
   "GET /api/repos/:id/worktrees": (fx) => [req(`/api/repos/${enc(fx.workRepo)}/worktrees`)],
   "GET /api/repos/:id/branch/:name": (fx) => [req(`/api/repos/${enc(fx.workRepo)}/branch/${enc(fx.branch)}`)],
-  "GET /api/issues/search": (fx) => [req(`/api/issues/search?q=${enc(fx.searchWord)}`), req(`/api/issues/search?q=${enc(fx.searchWord)}&status=all&limit=50`)],
-  "GET /api/ledger/issues/:issueId": (fx) => [req(`/api/ledger/issues/${fx.issue}?stage=initial`), req(`/api/ledger/issues/${fx.issue}`), req(`/api/ledger/issues/${fx.umbrella}`)],
+  "GET /api/issues/search": (fx) => [fx.searchWord, ...fx.broadSearches].flatMap((q) =>
+    [req(`/api/issues/search?q=${enc(q)}`), req(`/api/issues/search?q=${enc(q)}&status=all&limit=50`)]),
+  "GET /api/ledger/issues/:issueId": (fx) => [
+    req(`/api/ledger/issues/${fx.issue}?stage=initial`),
+    ...[...new Set([fx.issue, fx.umbrella, fx.commentedIssue.id, fx.heldIssue.id])].map((id) => req(`/api/ledger/issues/${id}`)),
+  ],
   "GET /api/ledger/issues/:issueId/umbrella-status": (fx) => [req(`/api/ledger/issues/${fx.umbrella}/umbrella-status`), req(`/api/ledger/issues/${fx.umbrella}/umbrella-status?deep=1`)],
   "GET /api/ledger/issues/:issueId/parent-role": (fx) => [req(`/api/ledger/issues/${fx.umbrella}/parent-role`)],
   "GET /api/ledger/issues/:issueId/head": (fx) => [req(`/api/ledger/issues/${fx.umbrella}/head`)],
@@ -173,7 +183,12 @@ const READS: Record<string, RouteEntry> = {
   "GET /api/ledger/issues/:issueId/work-notes/history": (fx) => [req(`/api/ledger/issues/${fx.issue}/work-notes/history`)],
   "GET /api/ledger/comments/:commentId/revisions": (fx) => [req(`/api/ledger/comments/${fx.comment}/revisions`)],
   "GET /api/ledger/body-revisions/:revisionId": (fx) => [req(`/api/ledger/body-revisions/${fx.bodyRevision}`)],
-  "GET /api/issues/:repoId/:issueId/ledger-detail": (fx) => [req(`/api/issues/${enc(fx.issueRepo)}/${fx.issueShort}/ledger-detail?stage=initial`), req(`/api/issues/${enc(fx.issueRepo)}/${fx.issueShort}/ledger-detail`)],
+  "GET /api/issues/:repoId/:issueId/ledger-detail": (fx) => [
+    req(`/api/issues/${enc(fx.issueRepo)}/${fx.issueShort}/ledger-detail?stage=initial`),
+    req(`/api/issues/${enc(fx.issueRepo)}/${fx.issueShort}/ledger-detail`),
+    ...[fx.commentedIssue, fx.heldIssue].flatMap((issue) => issue.repo && issue.id !== fx.issue
+      ? [req(`/api/issues/${enc(issue.repo)}/${issue.short_id}/ledger-detail`)] : []),
+  ],
   "GET /api/ledger/issues/:issueId/checkpoints": (fx) => [req(`/api/ledger/issues/${fx.umbrella}/checkpoints`)],
   // The route answers 409 for an issue whose project has several checkouts.
   "GET /api/issues/find/:issueId": (fx) => [req(`/api/issues/find/${fx.soloIssue.slice(0, 7)}`)],
@@ -188,7 +203,7 @@ const READS: Record<string, RouteEntry> = {
   "GET /api/sessions/by-pid/:pid": (fx) => [req(`/api/sessions/by-pid/${fx.sessionPid}`)],
   "GET /api/sessions/:id": (fx) => [req(`/api/sessions/${fx.session}`)],
   "GET /api/sessions/:id/tree": (fx) => [req(`/api/sessions/${fx.session}/tree`)],
-  "GET /api/sessions/:id/overview": (fx) => [req(`/api/sessions/${fx.session}/overview`)],
+  "GET /api/sessions/:id/overview": (fx) => [...new Set([fx.session, fx.subagentSession])].map((id) => req(`/api/sessions/${enc(id)}/overview`)),
   "GET /api/graph": () => [
     ...["issue", "work", "activity", "provenance", "provider-lineage", "artifact-lineage"]
       .map((mode) => req(`/api/graph?mode=${mode}&limit=120`)),
@@ -638,7 +653,6 @@ export function readFixtures(dbPath: string) {
   const bodyRevision = lazy((db) => one<{ id: string }>(db, "body revision", `
       SELECT id FROM ledger_body_revisions WHERE entity_type = 'issue_body' AND issue_id = ? ORDER BY revision_no DESC LIMIT 1`, issue().id));
   const searchWord = "daemon";
-  const tag = lazy((db) => maybe<{ tag: string }>(db, "SELECT tag FROM entity_tags WHERE deleted_at IS NULL GROUP BY tag ORDER BY count(*) DESC LIMIT 1"));
   const request = lazy((db) => one<{ id: string }>(db, "request", `
       SELECT r.id FROM requests r JOIN request_actions a ON a.request_id = r.id
       GROUP BY r.id ORDER BY count(*) DESC, r.created_at DESC LIMIT 1`));
@@ -709,6 +723,41 @@ export function readFixtures(dbPath: string) {
   const settingKeys = lazy((db) => fixtureRows("generic settings keys",
     (db.prepare("SELECT key FROM settings ORDER BY length(value) DESC").all() as { key: string }[])
       .map((row) => row.key).filter((key) => !isProtectedIdentitySettingKey(key)).slice(0, 3)));
+  const issueWithRepo = `SELECT i.id, i.short_id,
+      (SELECT work_repo_id FROM ledger_project_checkouts c WHERE c.project_id = i.project_id AND c.work_repo_id IS NOT NULL ORDER BY length(c.root) LIMIT 1) AS repo
+    FROM ledger_issues i`;
+  const commentedIssue = lazy((db) => one<{ id: string; short_id: string; repo: string | null; comments: number }>(db, "commented issue", `
+      SELECT i.*, (SELECT count(*) FROM ledger_comments c WHERE c.issue_id = i.id) AS comments FROM (${issueWithRepo}) i
+      WHERE i.short_id != '' ORDER BY comments DESC LIMIT 1`));
+  const heldIssue = lazy((db) => one<{ id: string; short_id: string; repo: string | null; holders: number }>(db, "issue held by work-unit sessions", `
+      SELECT i.*, count(DISTINCT h.session_key) AS holders FROM (${WORK_UNIT_HOLDERS_SQL}) h
+      JOIN work_units w ON w.id = h.work_unit_id JOIN (${issueWithRepo}) i ON i.id = w.ledger_issue_id
+      WHERE i.short_id != '' GROUP BY i.id ORDER BY holders DESC LIMIT 1`));
+  // The most frequent term matches the most issues; the one-character prefix covering the most terms merges the most doclists.
+  const broadSearches = lazy((db) => {
+    db.exec("CREATE VIRTUAL TABLE temp.issue_search_vocab USING fts5vocab(main, issue_search, 'row')");
+    const term = one<{ term: string }>(db, "issue search term", "SELECT term FROM temp.issue_search_vocab ORDER BY doc DESC LIMIT 1").term;
+    const prefix = one<{ prefix: string }>(db, "issue search prefix",
+      "SELECT substr(term, 1, 1) AS prefix FROM temp.issue_search_vocab GROUP BY prefix ORDER BY count(*) DESC LIMIT 1").prefix;
+    return { term, prefix, expressions: [term, `${term} ${prefix}`] };
+  });
+  const subagentSession = lazy((db) => one<{ session_id: string; subagents: number }>(db, "session with subagents", `
+      SELECT p.session_id, count(*) AS subagents FROM conversations c JOIN conversations p ON p.id = c.parent_conversation_id
+      WHERE p.parent_conversation_id IS NULL AND p.session_id != '' GROUP BY p.id ORDER BY subagents DESC LIMIT 1`));
+  const subagentConversation = lazy((db) => {
+    const value = (db.prepare(`
+      SELECT c.id, (SELECT count(*) FROM conversations child WHERE child.parent_conversation_id = c.id) AS subagents, ${INDEXED_SOURCE_COLUMNS} ${INDEXED_SOURCE_JOINS}
+       ORDER BY subagents DESC LIMIT 200`).all({ idle_before: Date.now() - FIXTURE_IDLE_MS }) as (IndexedSourceRow & { id: string; subagents: number })[])
+      .find(sourceIsIndexed);
+    return value?.subagents ? value : null;
+  });
+  const requestTag = lazy((db) => {
+    const members = db.prepare(`SELECT count(*) AS n FROM (${effectiveTagMembersSql("request")})`);
+    const tags = (db.prepare("SELECT DISTINCT tag FROM entity_tags WHERE deleted_at IS NULL").all() as { tag: string }[])
+      .map(({ tag }) => ({ tag, requests: (members.get({ tag }) as { n: number }).n }))
+      .sort((a, b) => b.requests - a.requests);
+    return tags[0]?.requests ? tags[0] : null;
+  });
 
   return {
     get project() { return project().id; },
@@ -724,7 +773,6 @@ export function readFixtures(dbPath: string) {
     get comment() { return comment().entity_id; },
     get bodyRevision() { return bodyRevision().id; },
     searchWord,
-    get tag() { return tag()?.tag ?? null; },
     get request() { return request().id; },
     get acceptedRequest() { return acceptedRequest().request_id; },
     get branch() { return branch().branch; },
@@ -739,7 +787,12 @@ export function readFixtures(dbPath: string) {
     get artifactRef() { return artifact().id; },
     get artifactVersionA() { return versions()[1].id; },
     get artifactVersionB() { return versions()[0].id; },
-    get conversations() { return [...bigConversations().map((row) => row.id), recentConversation().id]; },
+    get conversations() { return [...new Set([...bigConversations().map((row) => row.id), recentConversation().id, ...(subagentConversation() ? [subagentConversation()!.id] : [])])]; },
+    get commentedIssue() { return commentedIssue(); },
+    get heldIssue() { return heldIssue(); },
+    get broadSearches() { return broadSearches().expressions; },
+    get subagentSession() { return subagentSession().session_id; },
+    get requestTag() { return requestTag()?.tag ?? null; },
     get bigConversation() { return bigConversations()[0].id; },
     get bigConversationSession() { return bigConversations()[0].session_id; },
     get sizes() {
@@ -750,7 +803,10 @@ export function readFixtures(dbPath: string) {
         return { tables, selected: { umbrella: umbrella(),
           session: { id: session().id, children: (db.prepare("SELECT count(*) AS n FROM sessions WHERE parent_id = ?").get(session().id) as { n: number }).n },
           briefing: { id: briefing().id, rounds: (db.prepare("SELECT round_count AS n FROM briefings WHERE id = ?").get(briefing().id) as { n: number }).n },
-          conversation: { id: bigConversations()[0].id, blocks: bigConversations()[0].block_count } } };
+          conversation: { id: bigConversations()[0].id, blocks: bigConversations()[0].block_count },
+          subagentConversation: subagentConversation() && { id: subagentConversation()!.id, subagents: subagentConversation()!.subagents },
+          subagentSession: subagentSession(), commentedIssue: commentedIssue(), heldIssue: heldIssue(),
+          issueSearch: broadSearches(), requestTag: requestTag() } };
       } finally { db.close(); }
     },
     get consoleSession() { return consoleSession()?.id ?? null; },

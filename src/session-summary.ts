@@ -9,10 +9,9 @@ import { readOpeningLine } from "./lineage-marker.js";
 
 import type { ConversationParent, SessionDescendant, SessionOverviewFork, SessionProcess, SessionSummary } from "./contracts.js";
 import type { Db } from "./db.js";
-import { tableExists } from "./db-introspection.js";
 import {
-  resolveSessionAlias,
   sessionAliasIds,
+  sessionAliasResolverFor,
   sessionLinkKey,
   type SessionAliasResolution,
 } from "./session-liveness.js";
@@ -43,67 +42,110 @@ interface ConversationFacts {
 }
 
 export function sessionConversationTarget(key: string, alias = "c"): { where: string; params: (string | null)[] } {
-  const identity = parseExactAgentRef(key);
-  return identity ? { where: `${alias}.source = ?1 AND ${alias}.session_id = ?2 AND (${alias}.source != 'claude_code' OR COALESCE(${alias}.agent_id, ${alias}.session_id) = ?3)`,
-    params: [identity.provider === "claude" ? "claude_code" : identity.provider,
-      identity.provider === "claude" ? identity.session_id : identity.agent_id, identity.agent_id] }
+  const exact = exactConversationTarget(key);
+  return exact ? { where: `${alias}.source = ?1 AND ${alias}.session_id = ?2 AND ${alias}.session_id != '' AND (${alias}.source != 'claude_code' OR COALESCE(${alias}.agent_id, ${alias}.session_id) = ?3)`,
+    params: [exact.source, exact.session_id, exact.agent_id] }
     : { where: sessionConversationsSql(alias, "?1"), params: [key] };
 }
 
-function conversationFacts(db: Db, key: string): ConversationFacts | null {
-  if (!tableExists(db, "conversations")) return null;
-  const target = sessionConversationTarget(key);
-  const spawnTasks = tableExists(db, "subagent_spawn_tasks");
-  const row = db.prepare(`SELECT c.id, NULLIF(c.title, '') AS title, c.agent_id, c.opening_line, ${spawnTasks ? "spawn.task" : "NULL"} AS task,
-           c.cwd, c.branch, c.started_at, c.ended_at, c.model, c.effort
-    FROM conversations c
-    ${spawnTasks ? "LEFT JOIN subagent_spawn_tasks spawn ON spawn.source = c.source AND spawn.session_id = c.session_id AND spawn.agent_id = c.agent_id" : ""}
-    WHERE ${target.where}`)
-    .get(...target.params) as ConversationFacts | undefined;
-  return row ?? null;
+/** The conversation identity an exact agent ref names; `session_id != ''` lets SQLite use `idx_conv_identity`. */
+function exactConversationTarget(key: string): { source: string; session_id: string; agent_id: string } | null {
+  const identity = parseExactAgentRef(key);
+  if (!identity) return null;
+  const agentId = identity.agent_id!;
+  return { source: identity.provider === "claude" ? "claude_code" : identity.provider,
+    session_id: identity.provider === "claude" ? identity.session_id! : agentId, agent_id: agentId };
 }
 
-function processRow(db: Db, sessionId: string | null): SessionProcess | null {
-  if (!sessionId || !tableExists(db, "sessions")) return null;
-  const row = db.prepare(`
+/**
+ * One statement selecting `columns` for the conversation rows, as `alias`, of
+ * every session in `keys`, each row carrying the key it records as `key`.
+ * `joins` may join further tables to `alias`.
+ */
+function sessionsConversationsQuery(keys: readonly string[], alias: string, columns: string, joins = ""): { sql: string; params: [string, string] } {
+  const exact: Array<{ key: string; source: string; session_id: string; agent_id: string }> = [];
+  const bare: string[] = [];
+  for (const key of new Set(keys)) {
+    const target = exactConversationTarget(key);
+    if (target) exact.push({ key, ...target });
+    else bare.push(key);
+  }
+  const field = (name: string) => `json_extract(t.value, '$.${name}')`;
+  return {
+    sql: `SELECT ${field("key")} AS key, ${columns} FROM json_each(?1) t
+      JOIN conversations ${alias} ON ${alias}.source = ${field("source")} AND ${alias}.session_id = ${field("session_id")}
+        AND ${alias}.session_id != '' AND (${alias}.source != 'claude_code' OR COALESCE(${alias}.agent_id, ${alias}.session_id) = ${field("agent_id")})
+      ${joins}
+      UNION ALL
+      SELECT t.value AS key, ${columns} FROM json_each(?2) t
+      JOIN conversations ${alias} ON ${sessionConversationsSql(alias, "t.value")}
+      ${joins}`,
+    params: [JSON.stringify(exact), JSON.stringify(bare)],
+  };
+}
+
+type ProcessRow = SessionProcess & { cwd: string | null; branch: string | null };
+
+/** The facts of each key's conversation, the earliest started where a session has several rows. */
+function conversationFacts(db: Db, keys: readonly string[]): Map<string, ConversationFacts> {
+  const query = sessionsConversationsQuery(keys, "c", `c.id, NULLIF(c.title, '') AS title, c.agent_id, c.opening_line, spawn.task AS task,
+           c.cwd, c.branch, c.started_at, c.ended_at, c.model, c.effort`,
+  "LEFT JOIN subagent_spawn_tasks spawn ON spawn.source = c.source AND spawn.session_id = c.session_id AND spawn.agent_id = c.agent_id");
+  const rows = db.prepare(`SELECT * FROM (${query.sql}) ORDER BY key, started_at, id`).all(...query.params) as Array<ConversationFacts & { key: string }>;
+  const facts = new Map<string, ConversationFacts>();
+  for (const { key, ...row } of rows) if (!facts.has(key)) facts.set(key, row);
+  return facts;
+}
+
+function processRows(db: Db, sessionIds: readonly string[]): Map<string, ProcessRow> {
+  const rows = sessionIds.length === 0 ? [] : db.prepare(`
     SELECT id, app, status, pid, task, agent_type, terminal, multiplexer, nav_session, nav_tab,
            nav_pane_id, worktree, cwd, branch, created_at, ended_at, last_active, owner_user_id
-      FROM sessions WHERE id = ?
-  `).get(sessionId) as (SessionProcess & { cwd: string | null; branch: string | null }) | undefined;
-  return row ?? null;
+      FROM sessions WHERE id IN (SELECT value FROM json_each(?))
+  `).all(JSON.stringify(sessionIds)) as ProcessRow[];
+  return new Map(rows.map((row) => [row.id, row]));
 }
 
 /** Summarize a resolved session. */
 export function summarizeResolvedSession(db: Db, resolution: SessionAliasResolution): SessionSummary {
-  const id = sessionLinkKey(resolution);
-  const conversation = conversationFacts(db, id);
-  const process = processRow(db, resolution.mandible_session_id) as
-    (SessionProcess & { cwd: string | null; branch: string | null }) | null;
-  const providerAgent = conversation?.agent_id && conversation.agent_id !== id ? conversation.agent_id : null;
-  const opening = conversation?.opening_line ? readOpeningLine(conversation.opening_line) : null;
-  const markedRole = opening?.kind === "marker" ? opening.marker.role : null;
-  return {
-    id,
-    provider: resolution.provider,
-    provider_session_id: resolution.provider_session_id,
-    liveness: resolution.liveness,
-    execution: resolution.execution ?? null,
-    conversation_id: conversation?.id ?? null,
-    title: conversation?.title ?? process?.task ?? null,
-    task: conversation?.task ?? null,
-    agent: process?.agent_type ?? markedRole ?? providerAgent,
-    cwd: conversation?.cwd ?? process?.cwd ?? null,
-    branch: conversation?.branch ?? process?.branch ?? null,
-    started_at: conversation?.started_at ?? process?.created_at ?? null,
-    ended_at: conversation?.ended_at ?? process?.ended_at ?? null,
-    last_activity: resolution.last_activity,
-    process: process ? withoutLocation(process) : null,
-    model: conversation?.model ?? null,
-    effort: conversation?.effort ?? null,
-  };
+  return summarizeResolutions(db, [resolution])[0];
 }
 
-function withoutLocation(row: SessionProcess & { cwd: string | null; branch: string | null }): SessionProcess {
+/** Summarize resolved sessions, in a fixed number of statements. */
+export function summarizeResolutions(db: Db, resolutions: readonly SessionAliasResolution[]): SessionSummary[] {
+  const ids = resolutions.map(sessionLinkKey);
+  const conversations = conversationFacts(db, ids);
+  const processes = processRows(db, resolutions.flatMap((resolution) => resolution.mandible_session_id ? [resolution.mandible_session_id] : []));
+  return resolutions.map((resolution, index) => {
+    const id = ids[index];
+    const conversation = conversations.get(id) ?? null;
+    const process = resolution.mandible_session_id ? processes.get(resolution.mandible_session_id) ?? null : null;
+    const providerAgent = conversation?.agent_id && conversation.agent_id !== id ? conversation.agent_id : null;
+    const opening = conversation?.opening_line ? readOpeningLine(conversation.opening_line) : null;
+    const markedRole = opening?.kind === "marker" ? opening.marker.role : null;
+    return {
+      id,
+      provider: resolution.provider,
+      provider_session_id: resolution.provider_session_id,
+      liveness: resolution.liveness,
+      execution: resolution.execution ?? null,
+      conversation_id: conversation?.id ?? null,
+      title: conversation?.title ?? process?.task ?? null,
+      task: conversation?.task ?? null,
+      agent: process?.agent_type ?? markedRole ?? providerAgent,
+      cwd: conversation?.cwd ?? process?.cwd ?? null,
+      branch: conversation?.branch ?? process?.branch ?? null,
+      started_at: conversation?.started_at ?? process?.created_at ?? null,
+      ended_at: conversation?.ended_at ?? process?.ended_at ?? null,
+      last_activity: resolution.last_activity,
+      process: process ? withoutLocation(process) : null,
+      model: conversation?.model ?? null,
+      effort: conversation?.effort ?? null,
+    };
+  });
+}
+
+function withoutLocation(row: ProcessRow): SessionProcess {
   const { cwd: _cwd, branch: _branch, ...process } = row;
   return process;
 }
@@ -114,8 +156,25 @@ function withoutLocation(row: SessionProcess & { cwd: string | null; branch: str
  * liveness signal.
  */
 export function summarizeSessionKey(db: Db, key: string): SessionSummary {
-  const resolution = resolveSessionAlias(db, key);
-  if (resolution) return summarizeResolvedSession(db, resolution);
+  return summarizeSessionKeys(db, [key]).get(key)!;
+}
+
+/** {@link summarizeSessionKey} for every key, in a fixed number of statements. */
+export function summarizeSessionKeys(db: Db, keys: readonly string[]): Map<string, SessionSummary> {
+  const resolve = sessionAliasResolverFor(db, keys);
+  const resolved: Array<{ key: string; resolution: SessionAliasResolution }> = [];
+  const summaries = new Map<string, SessionSummary>();
+  for (const key of keys) {
+    const resolution = resolve(db, key);
+    if (resolution) resolved.push({ key, resolution });
+    else summaries.set(key, unresolvedSummary(key));
+  }
+  const resolvedSummaries = summarizeResolutions(db, resolved.map(({ resolution }) => resolution));
+  resolved.forEach(({ key }, index) => summaries.set(key, resolvedSummaries[index]));
+  return summaries;
+}
+
+function unresolvedSummary(key: string): SessionSummary {
   return {
     id: key,
     provider: null,
@@ -174,40 +233,44 @@ export const SESSION_DESCENDANT_COUNT_LIMIT = 200;
 
 
 /**
- * The sessions created by `rootKey`'s session, and theirs, from conversation
- * lineage, breadth first, bounded in depth and count. Each parent's children
- * are in `compareSessionsByLiveness` order, so the count bound drops stopped
- * agents before live ones. An in-session child has no children of its own.
+ * The sessions created by `root`, and theirs, from conversation lineage,
+ * breadth first, bounded in depth and count, in a fixed number of statements
+ * per generation. Each parent's children are in `compareSessionsByLiveness`
+ * order, so the count bound drops stopped agents before live ones. An
+ * in-session child has no children of its own.
  */
 export function sessionDescendants(
   db: Db,
-  rootKey: string,
+  root: SessionSummary,
 ): { items: SessionDescendant[]; truncated: boolean } {
-  if (!tableExists(db, "conversations")) return { items: [], truncated: false };
-  const root = summarizeSessionKey(db, rootKey);
   const seen = new Set<string>([root.id]);
   const items: SessionDescendant[] = [];
-  let frontier = [{ key: root.id, conversationId: root.conversation_id }];
+  let frontier = root.conversation_id ? [root.id] : [];
   for (let depth = 1; frontier.length > 0; depth += 1) {
-    const next: typeof frontier = [];
+    const query = sessionsConversationsQuery(frontier, "parent", "c.source, c.session_id, c.agent_id, c.started_at, c.id",
+      "JOIN conversations c ON c.parent_conversation_id = parent.id");
+    const rows = db.prepare(`SELECT * FROM (${query.sql}) ORDER BY started_at, id`).all(...query.params) as Array<{
+      key: string; source: string; session_id: string; agent_id: string | null;
+    }>;
+    const childKeys = new Map<string, string[]>(frontier.map((key) => [key, []]));
+    const claimed = new Set<string>();
+    for (const row of rows) {
+      const key = conversationAgentRef(row);
+      if (key === null || seen.has(key) || claimed.has(key)) continue;
+      claimed.add(key);
+      childKeys.get(row.key)!.push(key);
+    }
+    if (claimed.size > 0 && depth > SESSION_DESCENDANT_DEPTH_LIMIT) return { items, truncated: true };
+    const summaries = summarizeSessionKeys(db, [...claimed]);
+    const next: string[] = [];
     for (const parent of frontier) {
-      if (!parent.conversationId) continue;
-      const parentTarget = sessionConversationTarget(parent.key, "parent");
-      const rows = db.prepare(`SELECT c.source, c.session_id, c.agent_id FROM conversations c
-        JOIN conversations parent ON parent.id = c.parent_conversation_id
-        WHERE ${parentTarget.where}
-        ORDER BY c.started_at ASC, c.id ASC`).all(...parentTarget.params) as Array<{
-          source: string; session_id: string; agent_id: string | null;
-        }>;
-      const keys = [...new Set(rows.map(conversationAgentRef).filter((key): key is string => key !== null && !seen.has(key)))];
-      if (keys.length > 0 && depth > SESSION_DESCENDANT_DEPTH_LIMIT) return { items, truncated: true };
-      const children = keys.map((key) => ({ key, summary: summarizeSessionKey(db, key) }))
+      const children = childKeys.get(parent)!.map((key) => ({ key, summary: summaries.get(key)! }))
         .sort((a, b) => compareSessionsByLiveness(a.summary, b.summary));
       for (const { key, summary } of children) {
         if (items.length >= SESSION_DESCENDANT_COUNT_LIMIT) return { items, truncated: true };
         seen.add(key);
-        items.push({ ...summary, parent_id: parent.key, depth });
-        next.push({ key, conversationId: summary.conversation_id });
+        items.push({ ...summary, parent_id: parent, depth });
+        if (summary.conversation_id) next.push(key);
       }
     }
     frontier = next;

@@ -178,4 +178,44 @@ describe("Bun SQLite boundary", () => {
       expect(fs.readdirSync(path.dirname(filename)).some(name => name.startsWith(".mandible-snapshot-"))).toBe(false);
     } finally { db.close(); }
   }));
+
+  it("completes a backup while another connection commits continuously, and holds a state the writer committed", async () => temporaryDatabase(async filename => {
+    const db = new SqliteDatabase(filename);
+    const snapshot = `${filename}.snapshot`;
+    try {
+      db.exec("PRAGMA journal_mode=WAL; CREATE TABLE item(id INTEGER PRIMARY KEY, body BLOB)");
+      db.transaction(() => { for (let i = 0; i < 20_000; i++) db.prepare("INSERT INTO item(body) VALUES(randomblob(1000))").run(); })();
+      const count = () => (db.prepare("SELECT count(*) n FROM item").get() as { n: number }).n;
+      const before = count();
+      let writing = true;
+      const writer = (async () => {
+        while (writing) {
+          db.prepare("INSERT INTO item(body) VALUES(randomblob(1000))").run();
+          await new Promise(resolve => setImmediate(resolve));
+        }
+      })();
+      try { await db.backup(snapshot, { budgetMs: 15_000 }); }
+      finally { writing = false; await writer; }
+      const after = count();
+      expect(after).toBeGreaterThan(before);
+      const copy = new SqliteDatabase(snapshot, { readonly: true });
+      try {
+        expect(copy.pragma("integrity_check", { simple: true })).toBe("ok");
+        const copied = (copy.prepare("SELECT count(*) n FROM item").get() as { n: number }).n;
+        expect(copied).toBeGreaterThanOrEqual(before);
+        expect(copied).toBeLessThanOrEqual(after);
+      } finally { copy.close(); }
+    } finally { db.close(); }
+  }));
+
+  it("kills a stuck backup child at its budget and names the phase", async () => temporaryDatabase(async filename => {
+    const db = new SqliteDatabase(filename);
+    try {
+      db.exec("CREATE TABLE item(id INTEGER); BEGIN EXCLUSIVE; INSERT INTO item VALUES(1)");
+      await expect(db.backup(`${filename}.snapshot`, { budgetMs: 2_000 })).rejects.toThrow(/exceeded its 2 s budget during copy/);
+      expect(() => db.durableCompressedBackup(`${filename}.zst`, 1, 2_000)).toThrow(/exceeded its 2 s budget during copy/);
+      expect(fs.existsSync(`${filename}.zst`)).toBe(false);
+      db.exec("ROLLBACK");
+    } finally { db.close(); }
+  }));
 });

@@ -10,7 +10,7 @@ import { artifactDescriptiveMetadata as descriptiveArtifactMetadata } from './ar
 import { fileURLToPath } from "node:url";
 import { artifactFailure, artifactSourceLineage, getArtifactCurrentSource, lookupArtifactCurrentSource, sourceKey, validateArtifactSource, type ArtifactSource, type ArtifactLifecycleResult } from './artifact-source.js';
 import crypto from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync } from "./sync-child.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

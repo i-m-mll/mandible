@@ -2,6 +2,8 @@ import { DOTFILES_INSTRUCTION_COMMAND, DOTFILES_INSTRUCTION_LABEL } from "./dotf
 import type { Db } from "./db.js";
 import { TAG_SCHEMA_STATEMENTS } from "./tags/schema.js";
 import { OVERVIEW_ITEM_SCHEMA } from "./session-overview/schema.js";
+import { ISSUE_SEARCH_TABLE_SQL } from "./ledger/issue-search.js";
+import { WORK_UNIT_HOLDER_INDEXES } from "./work-unit-holders.js";
 import { PROTECTED_BRANCHES_RULE_INDEX, PROTECTED_BRANCHES_TABLE } from "./db-migrations-protection-anchors.js";
 
 /**
@@ -14,7 +16,7 @@ import { PROTECTED_BRANCHES_RULE_INDEX, PROTECTED_BRANCHES_TABLE } from "./db-mi
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 290;
+export const BASELINE_SCHEMA_VERSION = 292;
 
 export const REQUEST_NARRATIVE_REVISIONS_TABLE = "CREATE TABLE request_narrative_revisions (\n    request_id TEXT NOT NULL REFERENCES requests(id),\n    sha256 TEXT NOT NULL,\n    narrative TEXT NOT NULL,\n    PRIMARY KEY (request_id, sha256)\n  ) STRICT, WITHOUT ROWID";
 
@@ -438,7 +440,7 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE TRIGGER artifact_version_custody_update BEFORE UPDATE OF blob_id,content_hash,custody_mode,source_project_id,commit_sha,repo_path ON artifact_version\nWHEN NEW.blob_id IS NOT OLD.blob_id OR NEW.content_hash IS NOT OLD.content_hash OR NEW.custody_mode IS NOT OLD.custody_mode OR NEW.source_project_id IS NOT OLD.source_project_id OR NEW.commit_sha IS NOT OLD.commit_sha OR NEW.repo_path IS NOT OLD.repo_path\nBEGIN SELECT RAISE(ABORT,'artifact version custody is immutable'); END",
   "CREATE TABLE request_candidate_acceptances (\n    id TEXT PRIMARY KEY,\n    request_id TEXT NOT NULL REFERENCES requests(id) ON DELETE RESTRICT,\n    pin_sha TEXT NOT NULL CHECK(trim(pin_sha) != ''),\n    tree_sha TEXT NOT NULL CHECK(trim(tree_sha) != ''),\n    base_sha TEXT NOT NULL CHECK(trim(base_sha) != ''),\n    head_sha TEXT NOT NULL CHECK(trim(head_sha) != ''),\n    status TEXT NOT NULL CHECK(status IN ('running', 'passed', 'failed', 'unavailable')),\n    started_at INTEGER NOT NULL,\n    finished_at INTEGER,\n    result_json TEXT CHECK(result_json IS NULL OR json_valid(result_json)),\n    error TEXT,\n    CHECK((status = 'running') = (finished_at IS NULL))\n  )",
   "CREATE INDEX idx_request_candidate_acceptances_request\n     ON request_candidate_acceptances(request_id, started_at)",
-  "CREATE VIRTUAL TABLE issue_search USING fts5(title, body, comments, tokenize='unicode61 remove_diacritics 2')",
+  ISSUE_SEARCH_TABLE_SQL,
   "CREATE TRIGGER issue_search_issue_insert AFTER INSERT ON ledger_issues BEGIN INSERT INTO issue_search(rowid, title, body, comments) VALUES (NEW.rowid, NEW.title, NEW.body, ''); END",
   "CREATE TRIGGER issue_search_issue_update AFTER UPDATE OF title, body ON ledger_issues BEGIN UPDATE issue_search SET title = NEW.title, body = NEW.body WHERE rowid = NEW.rowid; END",
   "CREATE TRIGGER ledger_issues_maintenance_insert BEFORE INSERT ON ledger_issues WHEN NEW.kind = 'maintenance' AND NEW.status != 'open' BEGIN SELECT RAISE(ABORT, 'a maintenance issue stays open'); END",
@@ -519,6 +521,7 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE INDEX idx_work_units_repo_issue ON work_units(repo_id, issue_id)",
   "CREATE INDEX idx_work_units_state ON work_units(state)",
   "CREATE INDEX idx_work_units_worker_binding ON work_units(worker_provider, worker_provider_session_id, state) WHERE worker_provider_session_id IS NOT NULL",
+  ...WORK_UNIT_HOLDER_INDEXES,
   "CREATE TRIGGER trg_work_units_assigned_session_insert_normalize\n     AFTER INSERT ON work_units\n     WHEN NEW.assigned_session_id IS NOT NULL AND trim(NEW.assigned_session_id) = ''\n     BEGIN\n       UPDATE work_units SET assigned_session_id = NULL WHERE id = NEW.id;\n     END",
   "CREATE TRIGGER trg_work_units_assigned_session_update_normalize\n     AFTER UPDATE OF assigned_session_id ON work_units\n     WHEN NEW.assigned_session_id IS NOT NULL AND trim(NEW.assigned_session_id) = ''\n     BEGIN\n       UPDATE work_units SET assigned_session_id = NULL WHERE id = NEW.id;\n     END",
   "CREATE TRIGGER conversation_control_journal_immutable_update\n    BEFORE UPDATE ON conversation_control_journal\n    WHEN NEW.id IS NOT OLD.id OR NEW.revision IS NOT OLD.revision OR NEW.generation IS NOT OLD.generation\n      OR NEW.event_kind IS NOT OLD.event_kind OR NEW.event_json IS NOT OLD.event_json OR NEW.created_at IS NOT OLD.created_at\n      OR NEW.conversation_id IS NOT (SELECT canonical_id FROM conversation_identity_aliases WHERE alias_id = OLD.conversation_id)\n    BEGIN\n      SELECT RAISE(ABORT, 'conversation control journal is immutable');\n    END",

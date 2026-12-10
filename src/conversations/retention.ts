@@ -15,6 +15,7 @@ import type { Logger, SSEEvent } from "../types.js";
 import { DOMAIN_EVENTS, type SessionExecutionObservation } from "../contracts.js";
 import { broadcast } from "../sse.js";
 import { systemAction } from "../identity/resolver.js";
+import { attribute } from "../main-thread-work.js";
 
 interface RetentionRow {
   conversation_id: string; role: string; last_activity_at: number | null; last_terminal_at: number | null;
@@ -103,10 +104,10 @@ export class ChildRetentionScheduler {
     if (this.stopped) return;
     const next = recoverPendingWorkerAssignments(this.db, cursor, this.batchSize);
     if (next === null) return;
-    this.recoveryTimer = setTimeout(() => {
+    this.recoveryTimer = setTimeout(attribute("timer:conversation_retention_recovery", () => {
       this.recoveryTimer = null;
       this.recoverAssignments(next);
-    }, 0);
+    }), 0);
     this.recoveryTimer.unref?.();
   }
 
@@ -162,9 +163,9 @@ export class ChildRetentionScheduler {
     const row = this.db.prepare(`SELECT due_at FROM conversation_retention_state
       WHERE due_at IS NOT NULL ORDER BY due_at,conversation_id LIMIT 1`).get() as { due_at: number } | undefined;
     if (!row) return;
-    this.timer = setTimeout(() => { this.timer = null; void this.runDue().catch(error => {
+    this.timer = setTimeout(attribute("timer:conversation_retention", () => { this.timer = null; void this.runDue().catch(error => {
       this.logger("error", "child_retention_failed", { error: String(error) });
-    }); }, Math.min(2147483647, Math.max(0, row.due_at - this.now())));
+    }); }), Math.min(2147483647, Math.max(0, row.due_at - this.now())));
     this.timer.unref?.();
   }
 

@@ -25,6 +25,7 @@ import { OperatorNotConfiguredError } from "./identity/resolver.js";
 import { INTERFACE_NOTES_EMBED } from "./interface-notes/contract.js";
 import { ClientAuthzError } from "./client-auth/authz.js";
 import { requestOriginForRequest, withRequestOrigin } from "./request-origin.js";
+import { currentWork, runAs, runWork, type Work } from "./main-thread-work.js";
 import { ENTITY_TAB, parseAppPath } from "./app-routes.js";
 import { injectStartupFrame, stampThemeMode } from "./startup-frame.js";
 import type { HostAppTheme } from "./host-user-preferences.js";
@@ -205,6 +206,12 @@ export interface RouteOptions {
    * 409 `ambiguous_ref`, and leaves an unknown one for the handler to refuse.
    */
   refs?: RouteRefs;
+  /**
+   * Why this route reads the main connection rather than a reader thread: each
+   * of its statements is bounded by a key. `bun run check` refuses a `GET`
+   * handler that reads the main connection without it (scripts/main-thread-reads.mjs).
+   */
+  onLoop?: string;
 }
 
 export interface RouteRefs {
@@ -503,6 +510,11 @@ export class Router implements RouteRegistrar {
     });
   }
 
+  /** The operation id of the route that serves this request, if any. */
+  operationId(method: string, pathname: string): string | null {
+    return this.matchRoute(method.toUpperCase(), pathname)?.route.options.operation.id ?? null;
+  }
+
   resolveRequestOperation(method: string, requestUrl: string, body?: unknown) {
     const match = this.matchRoute(method.toUpperCase(), new URL(requestUrl, "http://localhost").pathname);
     return match ? resolveOperation(match.route.options.operation, { instanceRole: this.instance.role, instanceEffects: this.instance.allowed_effects, body, params: match.params }) : null;
@@ -790,9 +802,11 @@ export class Router implements RouteRegistrar {
       try {
         this.ingress.add(request);
         const origin = requestOriginForRequest(request, this.options.clientAuth?.resolveManagedOrigin?.bind(this.options.clientAuth));
-        await withRequestOrigin(origin, () => withLedgerMutationActor({
+        const operationId = route.options.operation.id;
+        const invokeHandler = () => withRequestOrigin(origin, () => withLedgerMutationActor({
           attribution: this.options.clientAuth?.mutationAttribution?.(request) ?? null,
         }, () => route.handler(request, response)));
+        await (currentWork()?.label === operationId ? invokeHandler() : runAs(operationId, invokeHandler));
       } catch (error) {
         if (error instanceof OperatorNotConfiguredError) {
           response.status(409).json({
@@ -1094,10 +1108,7 @@ export function createServer(options: ServerOptions, transport: "http" | "local-
   }, { operation: { id: "get:/api/instance", effects: [], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
   }
 
-  return http.createServer(async (req, res) => {
-    const method = req.method ?? "GET";
-    const url = req.url ? new URL(req.url, "http://localhost") : null;
-    const pathname = url?.pathname ?? "/";
+  async function serveRequest(req: http.IncomingMessage, res: http.ServerResponse, method: string, url: URL | null, pathname: string, work: Work): Promise<void> {
     const isApi = isApiPath(pathname);
     const requestStartedAt = performance.now();
     let loggedRequest = false;
@@ -1113,6 +1124,7 @@ export function createServer(options: ServerOptions, transport: "http" | "local-
         pathname,
         status,
         duration_ms: Math.round(performance.now() - requestStartedAt),
+        on_loop_ms: Math.round(work.onLoopMs),
         origin: headerValue(req.headers.origin) ?? null,
         request_id: headerValue(req.headers["x-request-id"]) ?? null,
         aborted,
@@ -1224,6 +1236,15 @@ export function createServer(options: ServerOptions, transport: "http" | "local-
       logger("error", "handler_error", { error: String(error) });
       writeJsonResponse(res, 500, { error: "internal_error" });
     }
+  }
+
+  return http.createServer((req, res) => {
+    const method = req.method ?? "GET";
+    const url = req.url ? new URL(req.url, "http://localhost") : null;
+    const pathname = url?.pathname ?? "/";
+    const label = router.operationId(method, pathname) ?? (isApiPath(pathname) ? "http:unrouted" : "http:static");
+    const work: Work = { label, parent: null, onLoopMs: 0 };
+    return runWork(work, () => serveRequest(req, res, method, url, pathname, work));
   });
 }
 

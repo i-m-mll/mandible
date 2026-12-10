@@ -5,6 +5,7 @@ import { Worker } from "node:worker_threads";
 import type { Db } from "./db.js";
 import type { Logger } from "./types.js";
 import { resolveMetadataBackupPath, type MetadataBackupResult } from "./ledger/backup.js";
+import { attribute } from "./main-thread-work.js";
 
 export type BackupWorkerInput = { database: string; staging: string };
 export type BackupWorkerResponse = { ok: true; value: MetadataBackupResult } | { ok: false; error: string };
@@ -87,10 +88,10 @@ export class MetadataBackupService {
     const interval = this.integerSetting("backup.interval_hours", 6) * 3_600_000;
     const previous = this.setting("backup.last_run_at");
     if (!previous || Date.now() - parseInt(previous, 10) >= interval) {
-      this.startupTimer = setTimeout(() => { this.startupTimer = undefined; this.tick(); }, 5_000);
+      this.startupTimer = setTimeout(attribute("timer:metadata_backup", () => { this.startupTimer = undefined; this.tick(); }), 5_000);
       this.startupTimer.unref();
     }
-    this.intervalTimer = setInterval(() => this.tick(), interval);
+    this.intervalTimer = setInterval(attribute("timer:metadata_backup", () => this.tick()), interval);
     this.intervalTimer.unref();
   }
 

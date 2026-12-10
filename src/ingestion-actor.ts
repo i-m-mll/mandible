@@ -8,6 +8,7 @@ import type {
   IngestionWorkerResponse,
 } from "./ingestion-worker-protocol.js";
 import { ConversationSourceChangedError } from "./conversations/source-store.js";
+import { runAs } from "./main-thread-work.js";
 
 interface PendingRequest {
   resolve: (value: unknown) => void;
@@ -111,7 +112,7 @@ export class IngestionActor {
     });
     this.worker = worker;
     worker.on("message", (message: IngestionWorkerResponse) => {
-      if (this.worker === worker) this.onMessage(message);
+      if (this.worker === worker) runAs(`ingestion_worker:${message.kind}`, () => this.onMessage(message));
     });
     worker.on("error", (error) => {
       this.options.logger("warn", "ingestion_worker_error", { error: String(error) });

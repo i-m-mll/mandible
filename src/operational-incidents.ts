@@ -4,6 +4,7 @@ import {
   OPERATIONAL_INCIDENT_RECEIPT_SCHEMA,
   OPERATIONAL_INCIDENT_SCHEMA,
   OPERATIONAL_INCIDENT_SCHEMA_V1,
+  type EventLoopHolder,
   type OperationalIncidentAttention,
   type OperationalIncidentAcknowledgementResponse,
   type OperationalIncidentCondition,
@@ -536,6 +537,7 @@ export function raiseDaemonIncident(
     exitClass: (typeof EXIT_CLASSES)[number];
     observedAt?: number;
     measurements?: Record<string, number>;
+    holders?: EventLoopHolder[];
   },
 ): { incident_id: string; raised: boolean } {
   const open = openDaemonIncident(db, input.task);
@@ -558,6 +560,7 @@ export function raiseDaemonIncident(
         exit_class: input.exitClass,
         finished_at: observedAt,
         ...(input.measurements ? { measurements: input.measurements } : {}),
+        ...(input.holders ? { holders: input.holders } : {}),
       },
       recovery: null,
     }],

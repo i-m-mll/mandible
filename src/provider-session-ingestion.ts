@@ -3,6 +3,7 @@ import { parseExactAgentRef } from "./ambient-provider-identity.js";
 import type { Db } from "./db.js";
 import { columnExists } from "./db-introspection.js";
 import { currentPathSql } from "./conversations/current-path.js";
+import { CONVERSATION_IDENTITY_AGENT_KEY_SQL } from "./conversations/identity.js";
 
 import { CONVERSATION_SOURCE_TO_PROVIDER } from "./provider-identities.js";
 export { CONVERSATION_SOURCE_TO_PROVIDER, PROVIDER_TO_CONVERSATION_SOURCE } from "./provider-identities.js";
@@ -61,21 +62,25 @@ export function resolveProviderSessionIngestions(
   const rowsById = groupRows(select("session_id", " AND (source != 'claude_code' OR agent_id IS NULL OR agent_id = session_id)", bare));
   const exactTargets = ids.flatMap(alias => {
     const identity = parseExactAgentRef(alias);
-    return identity ? [{ alias, source: identity.provider === "claude" ? "claude_code" : identity.provider,
-      session_id: identity.provider === "claude" ? identity.session_id : identity.agent_id, agent_id: identity.agent_id }] : [];
+    if (!identity) return [];
+    return identity.provider === "claude"
+      ? [{ alias, source: "claude_code", session_id: identity.session_id,
+        agent_key: identity.agent_id === identity.session_id ? "" : identity.agent_id }]
+      : [{ alias, source: identity.provider, session_id: identity.agent_id, agent_key: "" }];
   });
   if (exactTargets.length) {
     const exactRows = db.prepare(`SELECT json_extract(target.value, '$.alias') AS alias,
       c.session_id, c.agent_id, c.source, ${pathColumn} AS source_path, c.cwd, c.branch, c.updated_at, c.ended_at, c.source_mtime
       FROM json_each(?) target JOIN conversations c ON c.source = json_extract(target.value, '$.source')
-      AND c.session_id = json_extract(target.value, '$.session_id')
-      AND (c.source != 'claude_code' OR COALESCE(c.agent_id, c.session_id) = json_extract(target.value, '$.agent_id'))
+      AND c.session_id = json_extract(target.value, '$.session_id') AND c.session_id != ''
+      AND ${CONVERSATION_IDENTITY_AGENT_KEY_SQL} = json_extract(target.value, '$.agent_key')
       ORDER BY c.updated_at DESC, c.id ASC`).all(JSON.stringify(exactTargets)) as IngestionRow[];
     for (const [id, rows] of groupRows(exactRows)) rowsById.set(id, rows);
   }
   const children = bare;
   if (children.length > 0 && columnExists(db, "conversations", "parent_session_id")) {
-    for (const [id, rows] of groupRows(select("agent_id", " AND source = 'claude_code' AND agent_id != session_id", children)))
+    // Unary plus keeps the planner on idx_conv_agent rather than scanning every Claude conversation by source.
+    for (const [id, rows] of groupRows(select("agent_id", " AND +source = 'claude_code' AND agent_id != session_id", children)))
       rowsById.set(id, [...(rowsById.get(id) ?? []), ...rows]);
   }
   return new Map(ids.map((id) => [id, ingestionFromRows(id, rowsById.get(id) ?? [])]));

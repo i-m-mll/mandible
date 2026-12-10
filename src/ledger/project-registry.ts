@@ -3,7 +3,7 @@ import { isSqliteConstraint } from "../sqlite.js";
 import { PROJECT_REFERENCE_POLICIES, projectReferenceCoverage, projectReferenceRows, quoteIdentifier, observeProjectRepositories, type ProjectRepositoryObservation } from "./project-reference-policy.js";
 import { mutateLedgerRecord } from "./mutation-history.js";
 import { childOutput } from "../child-observation.js";
-import { execFileSync } from "node:child_process";
+import { execFileSync } from "../sync-child.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { Db } from "../db.js";

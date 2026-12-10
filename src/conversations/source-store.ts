@@ -1,8 +1,8 @@
 import { blockRevision, deriveDisplayFragments } from './display-indexing.js';
 import { preparePositionSpace, type PositionSpacePublication } from './position-space.js';
 import {
-  openLogicalSource, canonicalSourcePath, sameSourceFilesystemIdentity, sourceFilesystemIdentity,
-  type LogicalSourceHandle, type SourceFilesystemIdentity,
+  openLogicalSource, canonicalSourcePath, sourceFilesystemIdentity,
+  type SourceFilesystemIdentity,
 } from "./logical-source.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -18,8 +18,13 @@ import type {
 } from "./source-types.js";
 import {
   ConversationSourceChangedError,
+  holdsSealedExtent,
   observeStableSourceAliasRanges,
   numericSourceExtent,
+  PrefixDigest,
+  prefixDigestFrom,
+  provenSealedPrefix,
+  type SealedExtent,
 } from "./source-observer.js";
 export { ConversationSourceChangedError } from "./source-observer.js";
 import { getConversationStructureCache, parseSparseConversationBlockId } from "./structure-cache.js";
@@ -37,8 +42,12 @@ interface SourceSnapshot {
   contentHash: string;
   size: number;
   mtimeMs: number;
+  /** Records with ordinals from `recordBase`; an append resumed from a proved prefix scans only the records after it. */
+  recordBase: number;
   records: RecordRange[];
   filesystemIdentity: SourceFilesystemIdentity;
+  /** SHA-256 of the last block of `[0, size)`, which later checks compare to accept growth and refuse a rewrite. */
+  tailSha256: string;
   mode: number;
 }
 
@@ -117,6 +126,13 @@ async function stepped<T>(steps: Generator<void, T, void>, cooperate: (() => Pro
   }
 }
 
+function sealedRecord(snapshot: SourceSnapshot, ordinal: number): RecordRange | undefined {
+  if (ordinal < snapshot.recordBase) {
+    throw new Error(`block record ${ordinal} precedes the resumed append scan at record ${snapshot.recordBase}`);
+  }
+  return snapshot.records[ordinal - snapshot.recordBase];
+}
+
 /** Whether a record is only whitespace; an early ASCII byte settles it without decoding a long record. */
 function blankRecord(pieces: readonly Buffer[]): boolean {
   for (const piece of pieces) {
@@ -168,30 +184,39 @@ async function snapshotJsonl(
       throw new ConversationSourceChangedError("conversation source file changed after parser snapshot");
     }
 
-    const contentHash = createHash("sha256");
-    const priorContentHash = expected?.kind === "append" ? createHash("sha256") : null;
+    // An append whose sealed prefix was proved earlier extends that proof: it
+    // checks the prefix's last block and reads only the record left open at
+    // its end and the appended bytes.
+    const sealedLength = expected?.kind === "append" ? expected.appendRanges[0].byteStart : 0;
+    const proven = expected?.kind === "append" && expectedPriorContentHash
+      ? await provenSealedPrefix(handle, { identity: beforeIdentity, byteLength: observedSize }, { byteLength: sealedLength, contentSha256: expectedPriorContentHash })
+      : null;
+    const resume = proven?.records ? { proof: proven, records: proven.records } : null;
+    const contentHash = resume ? prefixDigestFrom(resume.proof) : new PrefixDigest();
+    const hashFrom = resume ? sealedLength : 0;
+    const priorContentHash = expected?.kind === "append" && !resume ? createHash("sha256") : null;
     const appendRangeHashes = expected?.kind === "append"
       ? expected.appendRanges.map(() => createHash("sha256"))
       : [];
+    const recordBase = resume?.records.count ?? 0;
     const records: RecordRange[] = [];
     // The pieces of the record in progress, which starts at `recordStart`; only new chunks are searched for its end.
     let carry: Buffer[] = [];
-    let recordStart = 0;
-    let total = 0;
+    let recordStart = resume?.records.start ?? 0;
+    let total = recordStart;
     const pushRecord = (pieces: Buffer[], length: number) => {
       if (blankRecord(pieces)) return;
       const hash = createHash("sha256");
       for (const piece of pieces) hash.update(piece);
-      records.push({ ordinal: records.length, offset: recordStart, length, hash: hash.digest("hex") });
+      records.push({ ordinal: recordBase + records.length, offset: recordStart, length, hash: hash.digest("hex") });
     };
 
-    if (size > 0) {
-      const stream = expected
-        ? handle.createReadStream({ start: 0, end: size - 1, autoClose: false })
-        : handle.createReadStream({ autoClose: false });
+    if (size > total) {
+      const stream = handle.createReadStream({ start: total, end: size - 1, autoClose: false });
       for await (const rawChunk of stream) {
         const chunk = rawChunk as Buffer;
-        contentHash.update(chunk);
+        const hashed = chunk.subarray(Math.max(0, hashFrom - total));
+        if (hashed.length > 0) contentHash.update(hashed);
         if (expected?.kind === "append") {
           const priorLength = Math.max(0, Math.min(chunk.length, expected.appendRanges[0].byteStart - total));
           if (priorLength > 0) priorContentHash?.update(chunk.subarray(0, priorLength));
@@ -214,34 +239,20 @@ async function snapshotJsonl(
         total += chunk.length;
       }
     }
+    const openRecord = { count: recordBase + records.length, start: recordStart };
     pushRecord(carry, total - recordStart);
 
-    const after = await handle.stat({ bigint: true });
-    const afterSize = Number(after.size);
-    const afterIdentity = sourceFilesystemIdentity(after);
-    if (expected) {
-      const pathAfter = await handle.stat({ bigint: true });
-      if (
-        total !== size || afterSize < size
-        || beforeIdentity.inode !== afterIdentity.inode
-        || !pathAfter.isFile()
-        || pathAfter.ino.toString(10) !== beforeIdentity.inode
-      ) {
-        throw new ConversationSourceChangedError("conversation source changed while being indexed");
-      }
-    } else if (
-      total !== size || afterSize !== size || before.mtimeNs !== after.mtimeNs
-      || !sameSourceFilesystemIdentity(beforeIdentity, afterIdentity)
-    ) {
-      throw new ConversationSourceChangedError("conversation source changed while being indexed");
-    }
-    const snapshotHash = contentHash.digest("hex");
+    // The snapshot is `[0, size)`; bytes appended meanwhile are the next pass's.
+    const tailSha256 = contentHash.tailSha256();
+    const after = total === size ? holdsSealedExtent(handle, { ...beforeIdentity, byteLength: size, tailSha256 }) : null;
+    if (!after) throw new ConversationSourceChangedError("conversation source changed while being indexed");
+    const snapshotHash = contentHash.digest({ handle, identity: beforeIdentity, byteLength: size, records: openRecord });
     if (expected?.kind === "full" && snapshotHash !== expected.contentHash) {
       throw new ConversationSourceChangedError("conversation source changed after parser snapshot");
     }
     if (expected?.kind === "append") {
       if (!expectedPriorContentHash
-        || priorContentHash?.digest("hex") !== expectedPriorContentHash
+        || (priorContentHash && priorContentHash.digest("hex") !== expectedPriorContentHash)
         || appendRangeHashes.some((hash, index) => hash.digest("hex") !== expected.appendRanges[index].contentHash)) {
         throw new ConversationSourceChangedError("conversation source changed after append parser snapshot");
       }
@@ -250,8 +261,10 @@ async function snapshotJsonl(
       contentHash: snapshotHash,
       size,
       mtimeMs: numericSourceExtent(after).fileMtimeMs,
+      recordBase,
       records,
-      filesystemIdentity: afterIdentity,
+      filesystemIdentity: sourceFilesystemIdentity(after),
+      tailSha256,
       mode: Number(after.mode),
     };
   } finally {
@@ -591,7 +604,7 @@ export class ConversationSourceStore {
       const recordOrdinal = numericMetadata(metadata, "source_record_ordinal");
       const range = recordOrdinal === null
           ? { ordinal: -1, offset: 0, length: snapshot.size, hash: snapshot.contentHash }
-          : snapshot.records[recordOrdinal];
+          : sealedRecord(snapshot, recordOrdinal);
       if (!range) return [];
       const subBlockOrdinal = numericMetadata(metadata, "source_sub_block_ordinal") ?? block.position;
       return [{ block, range, subBlockOrdinal }];
@@ -649,33 +662,23 @@ export class ConversationSourceStore {
       }
     }
     await cooperate?.();
-    let proof: LogicalSourceHandle | undefined;
-    let publicationIdentity = snapshot.filesystemIdentity;
-    {
-      const verified = await observeStableSourceAliasRanges({
-        id: aliasId, sourceId, rootKind: "provider", rootPath: alias.rootPath,
-        relativePath: alias.relativePath, path: aliasPath, aliasKind: alias.aliasKind, availability: "available",
-      }, [], { prefix: { byteLength: snapshot.size, contentSha256: snapshot.contentHash,
-        filesystemIdentity: snapshot.filesystemIdentity } });
-      publicationIdentity = verified.filesystemIdentity;
-      snapshot.filesystemIdentity = verified.filesystemIdentity;
-      snapshot.mtimeMs = verified.fileMtimeMs;
-      proof = await openLogicalSource(input.filePath, { rootPath: alias.rootPath });
-      try {
-        const observed = proof.statSync();
-        if (Number(observed.size) < snapshot.size
-            || !sameSourceFilesystemIdentity(sourceFilesystemIdentity(observed), publicationIdentity)) {
-          throw new ConversationSourceChangedError("conversation source changed after prefix validation");
-        }
-      } catch (error) { await proof.close(); throw error; }
-    }
+    const verified = await observeStableSourceAliasRanges({
+      id: aliasId, sourceId, rootKind: "provider", rootPath: alias.rootPath,
+      relativePath: alias.relativePath, path: aliasPath, aliasKind: alias.aliasKind, availability: "available",
+    }, [], { prefix: { byteLength: snapshot.size, contentSha256: snapshot.contentHash,
+      filesystemIdentity: snapshot.filesystemIdentity } });
+    snapshot.filesystemIdentity = verified.filesystemIdentity;
+    snapshot.mtimeMs = verified.fileMtimeMs;
+    const extent: SealedExtent = { ...verified.filesystemIdentity, byteLength: snapshot.size, tailSha256: snapshot.tailSha256 };
+    const proof = await openLogicalSource(input.filePath, { rootPath: alias.rootPath });
+    try {
+      if (!holdsSealedExtent(proof, extent)) {
+        throw new ConversationSourceChangedError("conversation source changed after prefix validation");
+      }
+    } catch (error) { await proof.close(); throw error; }
     const publish = () => {
-      if (proof) {
-        const observed = proof.statSync();
-        if (Number(observed.size) < snapshot.size
-            || !sameSourceFilesystemIdentity(sourceFilesystemIdentity(observed), publicationIdentity)) {
-          throw new ConversationSourceChangedError("conversation source changed before publication");
-        }
+      if (!holdsSealedExtent(proof, extent)) {
+        throw new ConversationSourceChangedError("conversation source changed before publication");
       }
       const current = this.db.prepare(`SELECT id, current_version_id, position_space_id, position_count, position_fingerprint, position_fingerprint_version, publication_revision, parser_format, parser_version,
         normalization_version, redaction_epoch FROM conversation_sources WHERE conversation_id = ? AND provider = ?`)
@@ -757,7 +760,7 @@ export class ConversationSourceStore {
         positionSpace.position_fingerprint, positionSpace.position_fingerprint_version, sourceId);
 
     };
-    return { versionId, recurringTurns, publish, dispose: async () => { await proof?.close(); } };
+    return { versionId, recurringTurns, publish, dispose: async () => { await proof.close(); } };
   }
 
   recordUnavailable(filePath: string, reason = "source file missing"): void {

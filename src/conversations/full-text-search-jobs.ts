@@ -6,6 +6,7 @@ import type { Db } from "../db.js";
 import { getConversationExactScanner, SourceBackedConversationSearchSourceAdapter, type ConversationSearchMatch } from "./exact-scan.js";
 import { readConversationSourceReadiness } from "./source-readiness.js";
 import { EXACT_SEARCH_DEADLINE_MS, FULL_TEXT_SEARCH_OBSERVER_LEASE_MS, FULL_TEXT_SEARCH_RETRY_MS, unsettledCoverage, type FullTextSearchCoverage, type FullTextSearchPending, type FullTextSearchReason, type FullTextSearchResponse, type FullTextSearchTerminal, type FullTextSearchUnreadReason } from "./full-text-search-contract.js";
+import { attribute } from "../main-thread-work.js";
 export type SearchQuery = Record<string, string | undefined>;
 export type SearchRoute = "conversation_search";
 export class SearchSnapshotProjectionError extends Error {
@@ -139,7 +140,7 @@ export class FullTextSearchJobs {
   private readonly timer: ReturnType<typeof setInterval>;
   constructor(private db: Db, private runtime: SearchJobRuntime) {
     this.reader = new ConversationSourceReader(db);
-    this.timer = setInterval(() => this.sweep(), 1000);
+    this.timer = setInterval(attribute("timer:full_text_search_sweep", () => this.sweep()), 1000);
     this.timer.unref();
   }
   close(): void {
@@ -212,7 +213,7 @@ export class FullTextSearchJobs {
           }
       this.jobs.set(id, job);
       const admitted = job;
-      admitted.deadlineTimer = setTimeout(() => this.expire(admitted), searchDeadlineMs(query));
+      admitted.deadlineTimer = setTimeout(attribute("timer:full_text_search_deadline", () => this.expire(admitted)), searchDeadlineMs(query));
       setImmediate(() => { void this.pump(); });
     }
     if (job.key !== key)

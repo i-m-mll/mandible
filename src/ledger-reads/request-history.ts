@@ -3,12 +3,18 @@ import { requestDependencies } from "../request-dependency.js";
 import { requestChangesBuildInputs } from "../runtime-build-scope.js";
 import { latestCandidateAcceptances, type CandidateAcceptanceRead } from "../candidate-acceptance.js";
 import type { Db } from "../db.js";
-import type { RequestSummary, RequestConvergence } from "../types.js";
-import { mapRow, parseChangeReport } from "../request-row.js";
+import type { MandibleRequest, RequestSummary, RequestConvergence } from "../types.js";
+import { listActiveRequests, mapRow, parseChangeReport, RESOLVED_REQUEST_STATUSES } from "../request-row.js";
 import { AttributionReadResolver, requestAttributionReadFields } from "../identity/read-projection.js";
 import { effectiveTagMembersSql } from "../tags/store.js";
 import type { Tag } from "../tags/tag.js";
 import { latestRequestReturnCause, listRequestExecutionAttempts } from "../request-lifecycle.js";
+import { readEntityTags } from "../tags/store.js";
+import { filterByTag, tagFilter, withTags, type TagInputError } from "../tags/entity-payload.js";
+import { mergeCoverageReader, protectedBaseAuditFor } from "../merge-target.js";
+import type { ProtectedBaseAudit } from "../contracts.js";
+import type { Result } from "../tags/tag.js";
+import { createApprovalProjectResolver } from "../ledger/resource-projects.js";
 
 // Columns selected for the history list projection. Deliberately excludes the
 // unbounded body blobs `diff_summary`, `spec_content`, and `output` so a
@@ -56,7 +62,7 @@ export function listRequestHistorySummaries(db: Db, { limit = 50, type, tag }: R
   const rows = db
     .prepare(
       `SELECT ${REQUEST_HISTORY_SUMMARY_COLUMNS} FROM requests INDEXED BY idx_requests_history ` +
-        "WHERE status IN ('completed', 'failed', 'rejected', 'withdrawn', 'superseded', 'dismissed', 'returned') " +
+        `WHERE ${RESOLVED_REQUEST_STATUSES} ` +
         (type === undefined ? "" : "AND type = @type ") +
         (tag === undefined ? "" : `AND id IN (${effectiveTagMembersSql("request")}) `) +
         "ORDER BY resolved_at DESC LIMIT @limit"
@@ -97,9 +103,15 @@ function countActionsForRequests(db: Db, ids: string[]): Map<string, number> {
   return counts;
 }
 
-export function requestHistory(db: Db, params: RequestHistoryFilter & { limit: number }) {
+/**
+ * The ledger fields every request list carries, and what the main thread needs
+ * to finish each row: whether merging it self-updates the runtime and its
+ * stored candidate acceptance, which it joins with the runs this daemon holds.
+ */
+function requestReadFields<Row extends Omit<RequestSummary, "action_count">>(db: Db, requests: readonly Row[]) {
   const resolver = new AttributionReadResolver(db);
-  const requests = listRequestHistorySummaries(db, params);
+  const tags = readEntityTags(db, "request", requests.map(row => row.id));
+  const approvalProjects = createApprovalProjectResolver(db);
   const hooks = new RequestHookManager(db);
   const selfUpdatingRepos = hooks.selfUpdatingRepos([...new Set(requests.filter(row => row.type === "merge").flatMap(row => row.repo ? [row.repo] : []))]);
   const selfUpdates = requests.filter(row => row.type === "merge" && selfUpdatingRepos.has(row.repo ?? ""));
@@ -125,6 +137,8 @@ export function requestHistory(db: Db, params: RequestHistoryFilter & { limit: n
   return requests.map(row => ({
     request: {
       ...row,
+      tags: tags.get(row.id)!.tags,
+      project_ids: approvalProjects(row.repo),
       dependencies: (row.depends_on_ids ?? []).map(id => dependencies.get(id)!),
       convergence: convergence.get(row.id)!,
       execution_attempts: listRequestExecutionAttempts(db, row.id),
@@ -134,4 +148,32 @@ export function requestHistory(db: Db, params: RequestHistoryFilter & { limit: n
     selfUpdates: row.type === "merge" && selfUpdatingRepos.has(row.repo ?? ""),
     acceptance: { applies: acceptanceIds.has(row.id), latest: acceptances.get(row.id) ?? null } satisfies CandidateAcceptanceRead,
   }));
+}
+
+export function requestHistory(db: Db, params: RequestHistoryFilter & { limit: number }) {
+  return requestReadFields(db, listRequestHistorySummaries(db, params));
+}
+
+/** The history route's read: its `?tag=` resolved through the alias table, then the rows. */
+export function requestHistoryRoute(db: Db, { tag, ...params }: Omit<RequestHistoryFilter, "tag"> & { limit: number; tag: unknown }): Result<ReturnType<typeof requestHistory>, TagInputError> {
+  const resolved = tagFilter(db, tag);
+  if (!resolved.ok) return resolved;
+  return { ok: true, value: requestHistory(db, { ...params, ...(resolved.value === null ? {} : { tag: resolved.value }) }) };
+}
+
+/** The queue route's read: requests not yet resolved, or resolved since `cutoff`, with their action counts and base audits. */
+export function requestQueueRoute(db: Db, { cutoff, type, tag }: { cutoff: number; type?: string; tag: unknown }): Result<ReturnType<typeof requestReadFields<Omit<MandibleRequest, "narrative"> & { action_count: number; base_audit: ProtectedBaseAudit | null }>>, TagInputError> {
+  const resolved = tagFilter(db, tag);
+  if (!resolved.ok) return resolved;
+  const rows = listActiveRequests(db, cutoff)
+    .map(({ narrative: _narrative, ...request }) => request)
+    .filter(request => type === undefined || request.type === type);
+  const tagged = resolved.value === null ? rows : filterByTag(withTags(db, "request", rows), resolved.value);
+  const counts = countActionsForRequests(db, tagged.map(request => request.id));
+  const coverage = mergeCoverageReader(db);
+  return { ok: true, value: requestReadFields(db, tagged.map(request => ({
+    ...request,
+    action_count: counts.get(request.id) ?? 0,
+    base_audit: protectedBaseAuditFor(db, request, coverage),
+  }))) };
 }

@@ -4,6 +4,7 @@ import { getProseIndexSearch, proseQueryNeedles, type ProseHit, type ProseIndexC
 import { sparseConversationBlockId } from "../conversations/structure-cache.js";
 import { maskUnverifiedCandidates } from "../credential-leak-scan.js";
 import { readSnapshot } from "./snapshot.js";
+import { reply } from "./reply.js";
 import { childrenOfConversationSql } from "../conversation-lineage.js";
 import { claudeSubagentSql, resolveConversationId } from "../conversations/identity.js";
 import type { Db } from "../db.js";
@@ -25,9 +26,6 @@ function listSelect(groupMode:boolean,fields="c.*"):string {
 function frozenSearchMetadata(db: Db, ids: readonly string[]): Map<string, FrozenSearchMetadata> {
   const rows = db.prepare(`SELECT ${frozenSearchSelect} FROM conversations c WHERE c.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as FrozenSearchMetadata[];
   return new Map(rows.map(row => [row.id, row]));
-}
-function response(status: number, body: unknown) {
-  return { status, json: JSON.stringify(body) };
 }
 /** A full-text filter's matches: conversations holding every query word, each with its best-matching block. */
 async function fullTextMatches(db: Db, text: string): Promise<{ targets: Map<string, string | null>; coverage: ProseIndexCoverage }> {
@@ -52,10 +50,10 @@ export async function conversationSidebar(db: Db, input: {
   return readSnapshot(db, () => {
     const candidates = conversationSidebarCandidates(db, { query: pageQuery });
     if (!candidates.ok)
-      return response(400, candidates.error);
+      return reply(400, candidates.error);
     const { pendingSpawns, projects, groupBy, pinnedIds, placedIds, limit, groupKey, cursor, sort, querySignature, fullTextSearch } = candidates;
     const groupSorts = parseSidebarGroupSorts(pageQuery.group_sorts);
-    if (!groupSorts.ok) return response(400, { error: groupSorts.error });
+    if (!groupSorts.ok) return reply(400, { error: groupSorts.error });
     const rows = matches ? candidates.rows.filter((row) => matches.targets.has(row.id)) : candidates.rows;
     try {
       const groups = buildConversationSidebar({
@@ -72,7 +70,7 @@ export async function conversationSidebar(db: Db, input: {
         placedIds,
       });
       if ((pageQuery.group_key || groupKey) && groups.length === 0) {
-        return response(400, { error: "Unknown conversation sidebar group_key" });
+        return reply(400, { error: "Unknown conversation sidebar group_key" });
       }
       const pageRows = groups.flatMap((group) => group.rows);
       const hydrated = hydrateSidebarConversations(db, {
@@ -92,7 +90,7 @@ export async function conversationSidebar(db: Db, input: {
       }));
       const externalNavigation = projectConversationExternalNavigation(db, pages.flatMap((page) => page.rows));
       const tags = conversationTags(db, pages.flatMap((page) => page.rows.map((row) => row.id)));
-      return response(200, {
+      return reply(200, {
         groups: pages.map(({ group, rows: pageConversations }) => ({
           key: group.key,
           kind: group.kind,
@@ -119,7 +117,7 @@ export async function conversationSidebar(db: Db, input: {
     }
     catch (error) {
       if (error instanceof ConversationSidebarCursorError) {
-        return response(400, { error: error.message });
+        return reply(400, { error: error.message });
       }
       throw error;
     }
@@ -162,7 +160,7 @@ export async function conversationSearch(db: Db, input: {
   const query = input.query ?? {};
   const text = (query.q || query.query || "").trim();
   if (!text)
-    return response(400, { error: "Missing search query" });
+    return reply(400, { error: "Missing search query" });
   if (isExactSearchJob("conversation_search", query))
     return exactConversationSearch(db, query, input.searchStart);
   const limit = Math.min(100, Math.max(1, parseInt(query.limit || "20", 10) || 20));
@@ -219,7 +217,7 @@ export async function conversationSearch(db: Db, input: {
   for (const [index, item] of (await Promise.all(page.map(shown))).entries()) {
     if (item) results.push({ conversation: mapSearchConversation(item.conversation, tags.get(page[index].id)!), block: item.block, snippet: item.snippet });
   }
-  return response(200, { results, total: ranked.length, limit, ...(prose ? { coverage: prose.coverage } : {}) });
+  return reply(200, { results, total: ranked.length, limit, ...(prose ? { coverage: prose.coverage } : {}) });
 }
 /** `exact=true`: a literal scan of every candidate transcript, run as a deadline-bounded job. */
 function exactConversationSearch(db: Db, query: SearchQuery, searchStart?: boolean) {
@@ -360,7 +358,7 @@ export async function conversationList(db: Db, input: {
       const rows = new Map((db.prepare(`SELECT ${listSelect(groupMode)} FROM conversations c WHERE c.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(pageIds)) as ConversationRow[]).map(row => [row.id, row]));
       const conversations = pageIds.map(id => rows.get(id)!);
       const tags = conversationTags(db, pageIds);
-      return response(200, {
+      return reply(200, {
         conversations: conversations.map(row => mapSearchConversation(row, tags.get(row.id)!)),
         total: ids.length, page, limit, pages: Math.ceil(ids.length / limit), coverage: matches.coverage,
       });
@@ -384,7 +382,7 @@ export async function conversationList(db: Db, input: {
       .prepare(`SELECT ${selectCols} FROM conversations c ${where} ORDER BY c.${safeSortField} ${sortOrder} LIMIT ? OFFSET ?`)
       .all(...params, limit, offset) as ConversationRow[];
     const externalNavigation = projectConversationExternalNavigation(db, rows);
-    return response(200, {
+    return reply(200, {
       conversations: (() => {
         const tags = conversationTags(db, rows.map((row) => row.id));
         return rows.map((row) => mapConversation(row, tags.get(row.id)!, externalNavigation.get(row.id)));

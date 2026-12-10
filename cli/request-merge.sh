@@ -42,7 +42,7 @@ local_git_repo_root() {
 # an unknown or ambiguous ref fails after the API reports why.
 resolve_registered_project() {
   local ref="$1" response
-  response=$(api_get "/api/projects/$(urlencode "$ref")") || return 1
+  response=$(api_get "/api/projects/$(urlencode "$ref")") || return
   printf '%s' "$response" | jq -er '.project | select(.id and .project_key) | "\(.id)\t\(.project_key)"'
 }
 
@@ -78,15 +78,15 @@ if [[ -z "$local_repo_root" ]]; then
   echo "Run mandible request merge from the target repo worktree, or submit through the daemon/API route when local git context is unavailable." >&2
   exit 1
 fi
-if ! local_project=$(resolve_registered_project "$local_repo_root"); then
-  echo "Error: cannot resolve cwd git repo '${local_repo_root}' to a registered Mandible project." >&2
+local_project=$(resolve_registered_project "$local_repo_root") || {
+  (( $? == API_NO_ANSWER )) || echo "Error: cannot resolve cwd git repo '${local_repo_root}' to a registered Mandible project." >&2
   exit 1
-fi
+}
 if [[ -n "$repo" ]]; then
-  if ! target_project=$(resolve_registered_project "$repo"); then
-    echo "Error: cannot resolve target repo '${repo}' to a registered Mandible project." >&2
+  target_project=$(resolve_registered_project "$repo") || {
+    (( $? == API_NO_ANSWER )) || echo "Error: cannot resolve target repo '${repo}' to a registered Mandible project." >&2
     exit 1
-  fi
+  }
   if [[ "${target_project%%$'\t'*}" != "${local_project%%$'\t'*}" ]]; then
     echo "Error: cwd git repo '${local_repo_root}' is project '${local_project#*$'\t'}', which does not match target repo '${repo}' (project '${target_project#*$'\t'}')." >&2
     echo "Run mandible request merge from the target repo worktree, or submit through the daemon/API route when local git context is unavailable." >&2
@@ -102,9 +102,11 @@ repo="${local_project#*$'\t'}"
 # same rule.
 if [[ -n "$target_override" ]]; then
   base_branch="$target_override"
-elif ! base_branch=$(mandible_request_resolve_merge_base "$repo" "$local_repo_root" "$branch"); then
-  echo "Error: Mandible could not choose a target branch for '${branch}'; pass --target." >&2
-  exit 1
+else
+  base_branch=$(mandible_request_resolve_merge_base "$repo" "$local_repo_root" "$branch") || {
+    (( $? == API_NO_ANSWER )) || echo "Error: Mandible could not choose a target branch for '${branch}'; pass --target." >&2
+    exit 1
+  }
 fi
 
 # --- Auto-detect cwd (protected branch worktree) ---

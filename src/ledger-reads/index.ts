@@ -4,7 +4,9 @@ import { FULL_TEXT_SEARCH_OBSERVER_LEASE_MS, unsettledCoverage, type FullTextSea
 import { repairConversationSourceReadiness } from "../ingestion.js";
 import { Worker } from "node:worker_threads";
 import { getDb, type Db } from "../db.js";
+import { getDaemonLogger } from "../daemon-log.js";
 import { isConversationRead, runLedgerRead, type LedgerReadKind, type LedgerReadParams, type LedgerReadResult, type LedgerReadResponse } from "./registry.js";
+import { attribute, runAs } from "../main-thread-work.js";
 export type { LedgerReadKind, LedgerReadParams, LedgerReadResult } from "./registry.js";
 export interface LedgerReader {
   run<K extends LedgerReadKind>(kind: K, params: LedgerReadParams<K>, options?: {
@@ -29,6 +31,15 @@ interface ReaderSlot {
   worker: Worker | null;
   pending: Map<number, PendingRead>;
 }
+interface QueuedRead {
+  kind: LedgerReadKind;
+  params: unknown;
+  enqueued: number;
+  resolve(value: unknown): void;
+  reject(error: Error): void;
+}
+/** A read that waited longer than this for a thread is logged: the pool is too small for its load. */
+export const LEDGER_READ_WAIT_BUDGET_MS = 50;
 export function workerLedgerReaderPool(dbPath: string, { size, conversationSize = size }: {
   size: number;
   conversationSize?: number;
@@ -37,7 +48,21 @@ export function workerLedgerReaderPool(dbPath: string, { size, conversationSize 
     throw new Error("ledger reader pool size must be a positive integer");
   let closing = false;
   let nextId = 1;
+  /** Ordinary reads are synchronous on a worker, so each thread takes one at a time from a shared queue: a slow read holds its own thread and no other read. */
   const slots: ReaderSlot[] = Array.from({ length: size }, () => ({ worker: null, pending: new Map() }));
+  const queue: QueuedRead[] = [];
+  function pump(): void {
+    while (queue.length > 0) {
+      const slot = slots.find(candidate => candidate.pending.size === 0);
+      if (!slot)
+        return;
+      const read = queue.shift()!;
+      const waited = performance.now() - read.enqueued;
+      if (waited > LEDGER_READ_WAIT_BUDGET_MS)
+        getDaemonLogger()("warn", "ledger_read_wait", { kind: read.kind, wait_ms: Math.round(waited), queued: queue.length, threads: size });
+      workerRun(slot, read.kind, read.params as LedgerReadParams<LedgerReadKind>).then(read.resolve, read.reject).finally(pump);
+    }
+  }
   /** Conversation reads parse transcripts; their own threads keep them from queueing ordinary reads. */
   const conversationSlots: ReaderSlot[] = Array.from({ length: conversationSize }, () => ({ worker: null, pending: new Map() }));
   /** Full-text scans run here, so a long scan never queues the ordinary conversation reads behind it. */
@@ -82,7 +107,7 @@ export function workerLedgerReaderPool(dbPath: string, { size, conversationSize 
     mirror.observers.delete(observer);
     void workerRun(searchSlot, mirror.kind, { query: { ...mirror.query, search_id: searchId, observer_token: observer, cancel: "true" } } as LedgerReadParams<typeof mirror.kind>).catch(() => { });
   }
-  const leaseTimer = setInterval(() => {
+  const leaseTimer = setInterval(attribute("timer:ledger_read_leases", () => {
     const now = Date.now();
     for (const [id, mirror] of searches) {
       for (const [token, expiry] of mirror.observers)
@@ -94,7 +119,7 @@ export function workerLedgerReaderPool(dbPath: string, { size, conversationSize 
           searchKeys.delete(mirror.key);
       }
     }
-  }, 1000);
+  }), 1000);
   leaseTimer.unref();
   function rejectPending(slot: ReaderSlot, error: Error): void {
     for (const pending of slot.pending.values())
@@ -118,7 +143,7 @@ export function workerLedgerReaderPool(dbPath: string, { size, conversationSize 
       kind: "source_repair";
       id: number;
       conversationId: string;
-    }) => {
+    }) => runAs(`ledger_reader:${"kind" in message ? message.kind : "result"}`, () => {
       if ("kind" in message) {
         if (message.kind === "search_update") {
           const mirror = searches.get(message.update.search_id);
@@ -146,7 +171,7 @@ export function workerLedgerReaderPool(dbPath: string, { size, conversationSize 
         pending.resolve(message.value);
       else
         pending.reject(new Error(message.message));
-    });
+    }));
     worker.on("error", error => rejectPending(slot, error));
     worker.on("exit", code => {
       if (slot.worker !== worker)
@@ -244,12 +269,20 @@ export function workerLedgerReaderPool(dbPath: string, { size, conversationSize 
           return value;
         });
       }
-      const slot = (isConversationRead(kind) ? conversationSlots : slots).reduce((best, candidate) => candidate.pending.size < best.pending.size ? candidate : best);
-      return workerRun(slot, kind, params);
+      if (isConversationRead(kind)) {
+        const slot = conversationSlots.reduce((best, candidate) => candidate.pending.size < best.pending.size ? candidate : best);
+        return workerRun(slot, kind, params);
+      }
+      return new Promise((resolve, reject) => {
+        queue.push({ kind, params, enqueued: performance.now(), resolve: value => resolve(value as LedgerReadResult<K>), reject });
+        pump();
+      });
     },
     async close() {
       closing = true;
       clearInterval(leaseTimer);
+      for (const read of queue.splice(0))
+        read.reject(new Error("ledger reader pool stopped"));
       await Promise.all(allSlots.map(async (slot) => {
         rejectPending(slot, new Error("ledger reader pool stopped"));
         if (slot.worker)

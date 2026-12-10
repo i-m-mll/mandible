@@ -2,6 +2,7 @@
 // session, with answer fields only in an `ask`; and the overview payload's
 // derived rows for the session and its descendants.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 
 import type { AmbientProviderIdentity } from "../src/ambient-provider-identity.js";
 import { setDb, type Db } from "../src/db.js";
@@ -40,9 +41,9 @@ beforeEach(() => {
   db = migratedMemoryDb();
   setDb(db);
   router = new Router();
-  registerSessionRoutes(router, new SessionRegistry(db), ORIGIN);
+  registerSessionRoutes(router, new SessionRegistry(db));
   const turns = new OverviewTurns();
-  registerOverviewRoutes(router, db, ORIGIN, turns, async () => undefined);
+  registerOverviewRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, turns, async () => undefined);
   const noRoute = async () => ({ ok: false as const, error: { code: "no_route" as const } });
   registerNoticeRoutes(router, new NoticeLog(db, () => null, () => null), db, { reconciler: new WakeReconciler({ db,
     routes: new WakeRouteStore(), executors: { claude: noRoute, codex: noRoute, antigravity: noRoute },

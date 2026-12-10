@@ -5,6 +5,7 @@ import { countUnreadUserNotifications } from "./notices/user-notifications.js";
 import type { SseManager } from "./sse.js";
 import { countActiveTaskActivationConditions } from "./task-inventory.js";
 import type { Logger } from "./types.js";
+import { attribute } from "./main-thread-work.js";
 
 export function readDashboardBadgeCounts(db: Db = getDb()): DashboardBadgeCounts {
   const count = (sql: string) => Number((db.prepare(sql).get() as { count: number }).count);
@@ -88,7 +89,7 @@ export function attachDashboardBadgePublisher(
 
   const unobserve = sse.observe((type) => {
     if (timer !== null || COUNT_NEUTRAL_EVENTS.has(type)) return;
-    timer = setTimeout(publish, delayMs);
+    timer = setTimeout(attribute("timer:dashboard_badges", publish), delayMs);
     timer.unref?.();
   });
 

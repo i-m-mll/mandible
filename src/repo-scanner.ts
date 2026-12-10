@@ -1,12 +1,11 @@
 import { DOMAIN_EVENTS, REPOS_SCAN_SKIP_WINDOW_MS, type RequestChangeReport, type GitChangeFile } from "./contracts.js";
 import { collectRequestMergeReview } from "./request-change-report.js";
 import { baseTree, resolveCommitSha, resolveMergeBaseSha } from "./request-context.js";
-import { execFile } from "child_process";
 import { randomUUID } from "node:crypto";
+import { childOutput } from "./child-observation.js";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { promisify } from "util";
 import { parse as parseToml } from "smol-toml";
 import { getDaemonLogger } from "./daemon-log.js";
 import { getDb, type Db } from "./db.js";
@@ -599,7 +598,6 @@ export function computeRepoId(root: string, existingIds: string[]): string {
   return `${baseId}-${i}`;
 }
 
-const execFileAsync = promisify(execFile);
 
 // Expected absent refs may return null; process failures must never become
 // fabricated empty inventories or fresh branch state.
@@ -608,7 +606,7 @@ async function runGit(
   options: { cwd: string; absent_exit_codes?: readonly number[]; signal?: AbortSignal; env?: NodeJS.ProcessEnv },
 ): Promise<string | null> {
   try {
-    const { stdout } = await execFileAsync("git", args, {
+    const stdout = await childOutput("git", args, {
       cwd: options.cwd,
       signal: options.signal,
       timeout: 5000,
@@ -619,19 +617,28 @@ async function runGit(
     });
     return stdout.trimEnd();
   } catch (error) {
-    const failure = error as { code?: string | number; killed?: boolean; signal?: string };
-    if (typeof failure.code === "number" && options.absent_exit_codes?.includes(failure.code) && !failure.killed && !failure.signal) return null;
-    throw new Error(`git ${args.join(" ")} failed in ${options.cwd}: ${String(error)}`, { cause: error });
+    const { status, stderr } = error as { status?: number | null; stderr?: Buffer };
+    if (typeof status === "number" && options.absent_exit_codes?.includes(status)) return null;
+    const detail = stderr?.toString("utf8").trim();
+    throw new Error(`git ${args.join(" ")} failed in ${options.cwd}: ${String(error)}${detail ? `\n${detail}` : ""}`, { cause: error });
   }
 }
 
-/** Local branch names in `repoRoot`, read from Git itself; throws when Git cannot answer. */
+/**
+ * Local branch names in `repoRoot`, read from Git itself. Git lists the branch
+ * the checkout is on last, so a read that lists it is complete, and a branch
+ * missing from it is absent (issue 543ec2d). Throws when Git cannot answer or
+ * the read lacks that branch, as from a detached checkout.
+ */
 export async function listLocalBranches(repoRoot: string, signal?: AbortSignal): Promise<string[]> {
-  const output = await runGit(["for-each-ref", "--format=%(refname)", "refs/heads"], { cwd: repoRoot, signal });
-  return (output ?? "")
-    .split("\n")
-    .filter((line) => line.startsWith("refs/heads/"))
-    .map((line) => line.slice("refs/heads/".length));
+  const output = await runGit(["for-each-ref", "--sort=HEAD", "--format=%(HEAD)%(refname)", "refs/heads"], { cwd: repoRoot, signal });
+  const lines = (output ?? "").split("\n");
+  if (!lines.at(-1)?.startsWith("*refs/heads/")) {
+    throw new Error(`git for-each-ref in ${repoRoot} did not list the checked-out branch, so it cannot prove a branch absent`);
+  }
+  return lines
+    .filter((line) => line.slice(1).startsWith("refs/heads/"))
+    .map((line) => line.slice(1 + "refs/heads/".length));
 }
 
 const COMMIT_FIELDS = ["%H", "%h", "%an", "%aI", "%P", "%s"];

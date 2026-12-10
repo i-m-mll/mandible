@@ -63,6 +63,8 @@ export type LogicalSourceHandle = FileHandle & {
   readonly logicalHash: string | null;
   /** Synchronous revalidation for the final in-transaction publication guard. */
   statSync(): fs.BigIntStats;
+  /** Synchronous positional read of logical bytes, for the same guard. */
+  readSync(buffer: Buffer, offset: number, length: number, position: number): number;
 };
 
 const flights = new Map<string, Promise<CachedSource>>();
@@ -381,6 +383,8 @@ async function openOwnBytes(filename: string, options: LogicalSourceOptions): Pr
           }
           return entry ? Object.assign(Object.create(Object.getPrototypeOf(observed)), observed, { size: BigInt(entry.size) }) : observed;
         };
+        if (property === "readSync") return (buffer: Buffer, offset: number, length: number, position: number) =>
+          fs.readSync(target.fd, buffer, offset, length, position);
         if (property === "stat") return logicalStat;
         if (property === "close") return async () => {
           if (closed) return;
@@ -723,31 +727,45 @@ function composeCodexHistory(parts: CodexHistoryPart[]): LogicalSourceHandle {
   const sized = <T extends fs.Stats | fs.BigIntStats>(stat: T): T => Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, {
     size: typeof stat.size === "bigint" ? BigInt(prefixLength) + stat.size : prefixLength + (stat.size as number),
   });
+  /** The next piece of a read of `length` bytes at `at`: which part holds it, where in that part, and how much of it. */
+  const span = (at: number, length: number) => {
+    let start = 0;
+    const part = parts.find((candidate) => {
+      if (candidate.byteLength === null || at < start + candidate.byteLength) return true;
+      start += candidate.byteLength;
+      return false;
+    })!;
+    const within = at - start;
+    return { part, within, wanted: Math.min(length, part.byteLength === null ? length : part.byteLength - within) };
+  };
+  const shortRead = (part: CodexHistoryPart): boolean => {
+    if (part.byteLength === null) return true;
+    throw new LogicalSourceChangedError(`Codex history base shrank: ${part.path}`);
+  };
   let cursor = 0;
   const read = async (buffer: Buffer, offset = 0, length = buffer.byteLength - offset, position: number | null = null) => {
     if (!Buffer.isBuffer(buffer)) throw new TypeError("composed Codex history reads take a buffer");
     let at = position ?? cursor;
     let filled = 0;
     while (filled < length) {
-      let start = 0;
-      const index = parts.findIndex((part) => {
-        if (part.byteLength === null || at < start + part.byteLength) return true;
-        start += part.byteLength;
-        return false;
-      });
-      const part = parts[index];
-      const within = at - start;
-      const wanted = Math.min(length - filled, part.byteLength === null ? length - filled : part.byteLength - within);
+      const { part, within, wanted } = span(at, length - filled);
       const { bytesRead } = await part.handle.read(buffer, offset + filled, wanted, within);
       filled += bytesRead;
       at += bytesRead;
-      if (bytesRead < wanted) {
-        if (part.byteLength === null) break;
-        throw new LogicalSourceChangedError(`Codex history base shrank: ${part.path}`);
-      }
+      if (bytesRead < wanted && shortRead(part)) break;
     }
     if (position === null) cursor = at;
     return { bytesRead: filled, buffer };
+  };
+  const readSync = (buffer: Buffer, offset: number, length: number, position: number) => {
+    let filled = 0;
+    while (filled < length) {
+      const { part, within, wanted } = span(position + filled, length - filled);
+      const bytesRead = part.handle.readSync(buffer, offset + filled, wanted, within);
+      filled += bytesRead;
+      if (bytesRead < wanted && shortRead(part)) break;
+    }
+    return filled;
   };
   const createReadStream = (streamOptions: { start?: number; end?: number; highWaterMark?: number } = {}) => {
     const chunkSize = streamOptions.highWaterMark ?? 64 * 1024;
@@ -764,6 +782,7 @@ function composeCodexHistory(parts: CodexHistoryPart[]): LogicalSourceHandle {
   };
   const members: Record<string | symbol, unknown> = {
     read,
+    readSync,
     createReadStream,
     stat: async (statOptions?: { bigint?: boolean }) => sized(await head.stat(statOptions as { bigint: true })),
     statSync: () => sized(head.statSync()),

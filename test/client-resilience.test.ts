@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -245,6 +246,48 @@ describe("CLI client resilience", () => {
     });
     expect(down.stdout).toBe("000");
     expect(down.stderr).toContain("daemon is down or unreachable");
+  });
+
+  it("reports a socket daemon that is absent or silent as unreachable through request check and the merge preflight", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-no-answer-"));
+    tempRoots.push(root);
+    const silentSocket = path.join(root, "silent.sock");
+    const silent = net.createServer(() => {});
+    await new Promise<void>((resolve) => silent.listen(silentSocket, resolve));
+    const accepted: net.Socket[] = [];
+    silent.on("connection", (socket) => accepted.push(socket));
+    try {
+      for (const socket of [path.join(root, "absent.sock"), silentSocket]) {
+        const env = {
+          MANDIBLE_BASE: "",
+          MANDIBLE_TRANSPORT: "",
+          MANDIBLE_SOCKET: socket,
+          MANDIBLE_RESTART_AVAILABILITY_FILE: path.join(root, "no-receipt.json"),
+          MANDIBLE_HTTP_RETRIES: "0",
+          MANDIBLE_HTTP_TIMEOUT: "0.2",
+          MANDIBLE_HEALTH_TIMEOUT: "0.2",
+          CODEX_SANDBOX: "",
+        };
+        const check = await runBash(
+          `bash cli/request-check.sh --branch feature/x --target main --repo mandible --cwd ${JSON.stringify(root)}`,
+          env,
+        );
+        const preflight = await runBash([
+          `source ${JSON.stringify(API_SH)}`,
+          `source ${JSON.stringify(path.join(process.cwd(), "cli", "request-preflight.sh"))}`,
+          `mandible_request_merge_preflight ${JSON.stringify(root)} feature/x main mandible`,
+        ].join("\n"), env);
+        for (const result of [check, preflight]) {
+          expect(result.status).not.toBe(0);
+          expect(result.stderr).toContain(`socket ${socket}`);
+          expect(result.stderr).not.toContain("unbound variable");
+          expect(result.stderr).not.toContain("dirty state");
+        }
+      }
+    } finally {
+      for (const socket of accepted) socket.destroy();
+      await new Promise<void>((resolve) => silent.close(() => resolve()));
+    }
   });
 
   it("keeps timed-out mutation ids pending and reports an unknown outcome", async () => {

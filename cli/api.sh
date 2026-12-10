@@ -15,6 +15,10 @@ fi
 
 api_is_local_socket() { [[ "$MANDIBLE_LOCAL_SOCKET" == 1 ]]; }
 
+# api_request's exit status when the daemon gave no answer. The exchange has
+# already said so, naming the daemon; callers add no conclusion of their own.
+API_NO_ANSWER=69
+
 # Call before exec'ing a command on the caller's behalf. Counterpart of
 # leaveInstalledRuntime in scripts/installed-release.mjs, which sets the key list.
 mandible_leave_installed_runtime() {
@@ -192,6 +196,11 @@ trap 'api_cleanup_temp_files; exit 143' TERM
 
 api_base() {
   if api_is_local_socket; then printf 'http://localhost'; else printf '%s' "$MANDIBLE_BASE"; fi
+}
+
+# The daemon this command addresses, as a user would recognize it.
+api_daemon_endpoint() {
+  if api_is_local_socket; then printf 'socket %s' "$MANDIBLE_SOCKET"; else printf '%s' "$MANDIBLE_BASE"; fi
 }
 
 # Explicit canonical HTTP retains browser-origin CSRF behavior. The ordinary
@@ -805,28 +814,29 @@ api_http_probe_health() {
 }
 
 api_report_final_http_failure() {
-  local request_path="$1" http_status="$2" curl_exit="$3" health_state
+  local request_path="$1" http_status="$2" curl_exit="$3" health_state daemon
+  daemon=$(api_daemon_endpoint)
   health_state=$(api_http_probe_health)
   case "$health_state" in
     busy_not_ready)
-      printf 'Mandible request failed after bounded retries: daemon is reachable but busy or not ready (path=%s, status=%s, curl=%s).\n' \
-        "$request_path" "$http_status" "$curl_exit" >&2
+      printf 'Mandible request failed after bounded retries: daemon is reachable but busy or not ready (daemon=%s, path=%s, status=%s, curl=%s).\n' \
+        "$daemon" "$request_path" "$http_status" "$curl_exit" >&2
       ;;
     busy_ready)
-      printf 'Mandible request failed after bounded retries: daemon is reachable and ready, but this request remained busy or timed out (path=%s, status=%s, curl=%s).\n' \
-        "$request_path" "$http_status" "$curl_exit" >&2
+      printf 'Mandible request failed after bounded retries: daemon is reachable and ready, but this request remained busy or timed out (daemon=%s, path=%s, status=%s, curl=%s).\n' \
+        "$daemon" "$request_path" "$http_status" "$curl_exit" >&2
       ;;
     reachable_unknown)
-      printf 'Mandible request failed after bounded retries: daemon is reachable, but readiness is unknown (path=%s, status=%s, curl=%s).\n' \
-        "$request_path" "$http_status" "$curl_exit" >&2
+      printf 'Mandible request failed after bounded retries: daemon is reachable, but readiness is unknown (daemon=%s, path=%s, status=%s, curl=%s).\n' \
+        "$daemon" "$request_path" "$http_status" "$curl_exit" >&2
       ;;
     *)
       if [[ -n "${CODEX_SANDBOX:-}" ]] && api_is_local_socket; then
         printf 'Mandible request failed: this command runs inside the Codex sandbox (CODEX_SANDBOX=%s), which blocks the Mandible socket (path=%s, curl=%s). Rerun it outside the sandbox: request escalated permissions, or run Codex with sandbox_mode = "danger-full-access".\n' \
           "$CODEX_SANDBOX" "$request_path" "$curl_exit" >&2
       else
-        printf 'Mandible request failed after bounded retries: daemon is down or unreachable (path=%s, status=%s, curl=%s).\n' \
-          "$request_path" "$http_status" "$curl_exit" >&2
+        printf 'Mandible request failed after bounded retries: daemon is down or unreachable (daemon=%s, path=%s, status=%s, curl=%s).\n' \
+          "$daemon" "$request_path" "$http_status" "$curl_exit" >&2
       fi
       ;;
   esac
@@ -1334,6 +1344,8 @@ api_fetch_instance_payload() {
     # remain fail-closed instead of being hidden by the compatibility route.
     [[ ! -s "$output_file" ]] || return 1
     instance_transient=true
+  elif [[ "$http_status" == 000 ]]; then
+    return "$API_NO_ANSWER"
   elif api_http_retryable_status "$http_status"; then
     instance_transient=true
   fi
@@ -1374,6 +1386,14 @@ api_preflight_operational_mutation() {
     fetch_status=0
   else
     fetch_status=$?
+  fi
+  if [[ "$fetch_status" -eq "$API_NO_ANSWER" ]]; then
+    rm -f "$tmp_response"
+    message="Mandible ${category} was not sent: the daemon at $(api_daemon_endpoint) did not answer."
+    printf '%s\n' "$message" >&2
+    [[ -z "$output_file" ]] || jq -n --arg message "$message" \
+      '{error:"cli_daemon_unreachable", message:$message, request_sent:false, retryable:true}' > "$output_file"
+    return "$API_NO_ANSWER"
   fi
   if [[ "$fetch_status" -eq 75 ]]; then
     rm -f "$tmp_response"
@@ -1505,7 +1525,7 @@ api_capture() {
     preflight_status=$?
   fi
   if [[ "$preflight_status" -ne 0 ]]; then
-    if [[ "$preflight_status" -eq 75 ]]; then
+    if [[ "$preflight_status" -eq 75 || "$preflight_status" -eq "$API_NO_ANSWER" ]]; then
       printf '503'
     else
       printf '403'
@@ -1583,6 +1603,10 @@ api_request() {
     rm -f "$tmp_response"
     return 0
   fi
+  if [[ "$response_status" == 000 ]]; then
+    rm -f "$tmp_response"
+    return "$API_NO_ANSWER"
+  fi
   api_report_terminal_response "$method" "$request_path" "$response_status" "$tmp_response"
   rm -f "$tmp_response"
   return 22
@@ -1603,7 +1627,7 @@ api_send_content() {
     preflight_status=$?
   fi
   if [[ "$preflight_status" -ne 0 ]]; then
-    if [[ "$preflight_status" -eq 75 ]]; then
+    if [[ "$preflight_status" -eq 75 || "$preflight_status" -eq "$API_NO_ANSWER" ]]; then
       printf '503'
     else
       printf '403'

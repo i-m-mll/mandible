@@ -1,4 +1,5 @@
 import { REQUEST_TYPES, describeRequestExecutionFailure } from "./contracts.js";
+import type { Db } from "./db.js";
 import type { MandibleRequest, RequestStatus, RequestType } from "./types.js";
 import type { IssueAccounting } from "./contracts.js";
 import type { ProtectedRootDirtyAction } from "./request-protected-root-dirty-action.js";
@@ -150,4 +151,28 @@ export function decodeRequestDependencies(row: Record<string, unknown>): string[
     throw new Error("Stored request prerequisites must be an array of nonempty request identities.");
   }
   return ids;
+}
+
+/**
+ * The `WHERE` term of the partial index `idx_requests_history`. SQLite uses a
+ * partial index only for a query that repeats this term exactly.
+ */
+export const RESOLVED_REQUEST_STATUSES = "status IN ('completed', 'failed', 'rejected', 'withdrawn', 'superseded', 'dismissed', 'returned')";
+
+/**
+ * Requests not yet resolved, or resolved at or after `cutoff`, oldest first.
+ * The recently resolved arm reads `idx_requests_history`: filtering resolved
+ * requests by `resolved_at` from the table would read every resolved row, and
+ * `resolved_at` lies behind the unbounded body columns.
+ */
+export function listActiveRequests(db: Db, cutoff: number): MandibleRequest[] {
+  const rows = db
+    .prepare(
+      "SELECT * FROM requests WHERE status IN ('pending', 'approved', 'executing', 'expired', 'needs_rebase', 'failed') " +
+        "UNION ALL " +
+        `SELECT * FROM requests INDEXED BY idx_requests_history WHERE ${RESOLVED_REQUEST_STATUSES} AND resolved_at >= ? AND status <> 'failed' ` +
+        "ORDER BY created_at ASC"
+    )
+    .all(cutoff) as Record<string, unknown>[];
+  return rows.map((row) => mapRow(row));
 }

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync } from "./sync-child.js";
 import type { ConversationExternalNavigation } from "./contracts.js";
 import type { Db } from "./db.js";
 import { navigateToSession, type NavigateResult } from "./navigate.js";

@@ -1,5 +1,5 @@
 import type { Db } from "./db.js";
-import type { EventLoopLagSnapshot } from "./daemon-event-loop.js";
+import type { EventLoopWindow } from "./daemon-event-loop.js";
 import { openDaemonIncident, raiseDaemonIncident, resolveDaemonIncident } from "./operational-incidents.js";
 import { EVENT_LOOP_STALL_BUDGET_MS } from "./runtime-health-contract.js";
 import type { Logger } from "./types.js";
@@ -21,7 +21,7 @@ export class EventLoopStallIncident {
     this.incidentId = openDaemonIncident(db, EVENT_LOOP_STALL_TASK);
   }
 
-  observe(window: EventLoopLagSnapshot): void {
+  observe(window: EventLoopWindow): void {
     try {
       if (window.maxMs >= EVENT_LOOP_STALL_BUDGET_MS || window.warning) {
         this.cleanWindows = 0;
@@ -35,7 +35,17 @@ export class EventLoopStallIncident {
             budget_ms: EVENT_LOOP_STALL_BUDGET_MS,
             interval_started_at: window.intervalStartedAt,
             interval_ended_at: window.intervalEndedAt,
+            stalled_ms: window.attribution.stalled_ms,
+            unattributed_ms: window.attribution.unattributed_ms,
+            sql_ms: window.attribution.sql_ms,
+            lock_wait_ms: window.attribution.lock_wait_ms,
+            child_wait_ms: window.attribution.child_wait_ms,
+            stalled_wall_ms: window.attribution.wall_ms,
+            stalled_cpu_ms: window.attribution.cpu_ms,
+            major_page_faults: window.attribution.major_page_faults,
+            involuntary_context_switches: window.attribution.involuntary_context_switches,
           },
+          holders: window.attribution.holders,
         }).incident_id;
         return;
       }

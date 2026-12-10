@@ -5,6 +5,7 @@ import { keepsNotesInSource } from "../security/operation-policy.js";
 import type { InstanceInfo } from "../types.js";
 import type { InterfaceNoteChangedPayload } from "./contract.js";
 import type { InterfaceNoteResult } from "./store.js";
+import { attribute } from "../main-thread-work.js";
 
 /**
  * Where an instance keeps interface notes. A preview copied from the live ledger
@@ -70,7 +71,7 @@ export function relaySourceNoteEvents(
 
   const reconnect = () => {
     request = null;
-    if (!stopped && timer === null) timer = setTimeout(() => { timer = null; connect(); }, RELAY_RECONNECT_MS);
+    if (!stopped && timer === null) timer = setTimeout(attribute("timer:interface_notes_reconnect", () => { timer = null; connect(); }), RELAY_RECONNECT_MS);
   };
   const connect = () => {
     const current = http.request({

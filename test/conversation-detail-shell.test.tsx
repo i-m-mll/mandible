@@ -996,6 +996,6 @@ it('refetches the open conversation\'s reading manifest after the event stream r
   const fetched = () => queryClient.getQueryState(readingManifestKey(selected.id))!.dataUpdateCount;
   const before = fetched();
   stream!.close();
-  await waitFor(() => expect(streams).toBe(2), { timeout: 3000 });
-  await waitFor(() => expect(fetched()).toBeGreaterThan(before), { timeout: 3000 });
+  await waitFor(() => expect(streams).toBe(2));
+  await waitFor(() => expect(fetched()).toBeGreaterThan(before));
 });

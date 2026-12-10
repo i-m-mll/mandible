@@ -1,5 +1,6 @@
 import { open } from "node:fs/promises";
 import type { Logger } from "./types.js";
+import { attribute } from "./main-thread-work.js";
 
 type LedgerWarmResult = {
   bytes: number;
@@ -43,10 +44,10 @@ export async function warmLedger(dbPath: string, logger: Logger): Promise<Ledger
 
 export function startLedgerWarmTimer(dbPath: string, logger: Logger): { stop: () => Promise<void> } {
   let pending: Promise<LedgerWarmResult> | null = null;
-  const timer = setInterval(() => {
+  const timer = setInterval(attribute("timer:ledger_warm", () => {
     if (pending) return;
     pending = warmLedger(dbPath, logger).finally(() => { pending = null; });
-  }, 10 * 60 * 1000);
+  }), 10 * 60 * 1000);
   timer.unref();
   return {
     async stop() {
