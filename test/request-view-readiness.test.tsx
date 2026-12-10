@@ -315,6 +315,9 @@ describe('RequestQueueView daemon readiness gate', () => {
     const notice = await screen.findByText(refusal.message);
     expect(within(notice.closest('.detail-pane-notice') as HTMLElement).queryByRole('button', { name: 'Retry' })).toBeNull();
 
+    rerender(<RequestQueueView {...props} queue={[{ ...pendingRequest, lifecycle_revision: 2, updated_at: 2 }]} />);
+    expect(screen.queryByText(refusal.message)).not.toBeNull();
+
     rerender(<RequestQueueView {...props} queue={[{ ...pendingRequest, lifecycle_revision: 3, updated_at: 2 }]} />);
     expect(screen.queryByText(refusal.message)).not.toBeNull();
 
