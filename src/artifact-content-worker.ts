@@ -1,4 +1,5 @@
 import { Worker } from "node:worker_threads";
+import { attribute } from "./main-thread-work.js";
 
 export const ARTIFACT_CONTENT_WORKER_MIN_BYTES = 16 * 1024;
 
@@ -49,13 +50,13 @@ function runArtifactContentWorker<T>(request: ArtifactContentWorkerRequest): Pro
       workerData: request,
     });
 
-    worker.once("message", (message: ArtifactContentWorkerResponse<T>) => {
+    worker.once("message", attribute("artifact_content_worker:result", (message: ArtifactContentWorkerResponse<T>) => {
       if (message.ok) {
         resolve(message.value);
       } else {
         reject(new Error(message.error));
       }
-    });
+    }));
     worker.once("error", reject);
     worker.once("exit", (code) => {
       if (code !== 0) reject(new Error(`artifact content worker exited with code ${code}`));

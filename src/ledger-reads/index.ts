@@ -5,6 +5,7 @@ import { repairConversationSourceReadiness } from "../ingestion.js";
 import { Worker } from "node:worker_threads";
 import { getDb, type Db } from "../db.js";
 import { isConversationRead, runLedgerRead, type LedgerReadKind, type LedgerReadParams, type LedgerReadResult, type LedgerReadResponse } from "./registry.js";
+import { attribute, runAs } from "../main-thread-work.js";
 export type { LedgerReadKind, LedgerReadParams, LedgerReadResult } from "./registry.js";
 export interface LedgerReader {
   run<K extends LedgerReadKind>(kind: K, params: LedgerReadParams<K>, options?: {
@@ -82,7 +83,7 @@ export function workerLedgerReaderPool(dbPath: string, { size, conversationSize 
     mirror.observers.delete(observer);
     void workerRun(searchSlot, mirror.kind, { query: { ...mirror.query, search_id: searchId, observer_token: observer, cancel: "true" } } as LedgerReadParams<typeof mirror.kind>).catch(() => { });
   }
-  const leaseTimer = setInterval(() => {
+  const leaseTimer = setInterval(attribute("timer:ledger_read_leases", () => {
     const now = Date.now();
     for (const [id, mirror] of searches) {
       for (const [token, expiry] of mirror.observers)
@@ -94,7 +95,7 @@ export function workerLedgerReaderPool(dbPath: string, { size, conversationSize 
           searchKeys.delete(mirror.key);
       }
     }
-  }, 1000);
+  }), 1000);
   leaseTimer.unref();
   function rejectPending(slot: ReaderSlot, error: Error): void {
     for (const pending of slot.pending.values())
@@ -118,7 +119,7 @@ export function workerLedgerReaderPool(dbPath: string, { size, conversationSize 
       kind: "source_repair";
       id: number;
       conversationId: string;
-    }) => {
+    }) => runAs(`ledger_reader:${"kind" in message ? message.kind : "result"}`, () => {
       if ("kind" in message) {
         if (message.kind === "search_update") {
           const mirror = searches.get(message.update.search_id);
@@ -146,7 +147,7 @@ export function workerLedgerReaderPool(dbPath: string, { size, conversationSize 
         pending.resolve(message.value);
       else
         pending.reject(new Error(message.message));
-    });
+    }));
     worker.on("error", error => rejectPending(slot, error));
     worker.on("exit", code => {
       if (slot.worker !== worker)

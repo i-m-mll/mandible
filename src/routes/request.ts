@@ -43,7 +43,7 @@ import {
 import { attributionForRequest, ClientAuthzError, isUserRequest, requireAttribution, requireOperator } from "../client-auth/authz.js";
 import type { EvidenceMethod } from "../users/types.js";
 import { SignedActionRefused, sendSigningRefusal } from "../operator-signing/http.js";
-import { execFileSync } from "node:child_process";
+import { execFileSync } from "../sync-child.js";
 import path from "node:path";
 import { readBody, sendUnexpectedError } from "./http.js";
 import { UserRegistryError } from "../users/store.js";

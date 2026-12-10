@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { execFileSync } from "./sync-child.js";
 import fs from "node:fs";
 import path from "node:path";
 import { requestGitEnv } from "./request-context.js";

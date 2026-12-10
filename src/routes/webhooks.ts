@@ -13,6 +13,7 @@ import { ClientAuthzError, requireOperator } from "../client-auth/authz.js";
 import type { SessionManager } from "../session-manager.js";
 import type { WebhookEvent, WebhookEventRow } from "../types.js";
 import { sendJson } from "./http.js";
+import { attribute } from "../main-thread-work.js";
 
 // --- Rate limiter ---
 
@@ -32,14 +33,14 @@ let rateLimitCleanupTimer: ReturnType<typeof setInterval> | null = null;
 
 function startRateLimitCleanup(): void {
   if (rateLimitCleanupTimer) return;
-  rateLimitCleanupTimer = setInterval(() => {
+  rateLimitCleanupTimer = setInterval(attribute("timer:webhook_rate_limit_cleanup", () => {
     const now = Date.now();
     for (const [key, entry] of rateLimitMap) {
       if (now - entry.windowStart > RATE_LIMIT_WINDOW_MS * 2) {
         rateLimitMap.delete(key);
       }
     }
-  }, RATE_LIMIT_CLEANUP_INTERVAL_MS);
+  }), RATE_LIMIT_CLEANUP_INTERVAL_MS);
   if (typeof rateLimitCleanupTimer === "object" && "unref" in rateLimitCleanupTimer) {
     rateLimitCleanupTimer.unref();
   }

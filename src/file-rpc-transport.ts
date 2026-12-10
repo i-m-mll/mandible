@@ -7,6 +7,7 @@ import type { InstanceInfo, Logger } from "./types.js";
 import type { InteractionWrite } from "./preview-interaction.js";
 import type { Router, RouterInvokeResponse } from "./server.js";
 import { getMandibleCacheDir } from "./platform-paths.js";
+import { attribute } from "./main-thread-work.js";
 
 const DEFAULT_FILE_RPC_DIR = path.join(getMandibleCacheDir(), "agent-rpc");
 const DEFAULT_POLL_INTERVAL_MS = 250;
@@ -81,9 +82,9 @@ export class FileRpcTransport {
   start(): void {
     ensurePrivateDir(this.dir);
     void this.processOnce();
-    this.timer = setInterval(() => {
+    this.timer = setInterval(attribute("timer:file_rpc_poll", () => {
       void this.processOnce();
-    }, this.pollIntervalMs);
+    }), this.pollIntervalMs);
     if (typeof this.timer === "object" && "unref" in this.timer) {
       this.timer.unref();
     }

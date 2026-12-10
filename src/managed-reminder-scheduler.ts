@@ -2,6 +2,7 @@ import { MANAGED_REMINDER_EVENTS } from "./contracts.js";
 import type { Db } from "./db.js";
 import { reconcileManagedReminders } from "./managed-reminders.js";
 import { broadcast } from "./sse.js";
+import { attribute } from "./main-thread-work.js";
 
 let interval: ReturnType<typeof setInterval> | null = null;
 let startup: ReturnType<typeof setTimeout> | null = null;
@@ -29,8 +30,8 @@ export function startManagedReminderScheduler(
       });
     }
   };
-  startup = setTimeout(run, options.startupDelayMs ?? 0);
-  interval = setInterval(run, options.intervalMs ?? 60_000);
+  startup = setTimeout(attribute("timer:managed_reminders", run), options.startupDelayMs ?? 0);
+  interval = setInterval(attribute("timer:managed_reminders", run), options.intervalMs ?? 60_000);
   startup.unref?.();
   interval.unref?.();
 }

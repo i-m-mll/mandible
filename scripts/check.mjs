@@ -122,6 +122,17 @@ const checks = {
     return sites.length === 1 ? [] : [`chokidar.watch( appears ${sites.length} times (${sites.join(', ') || 'nowhere'}); expected once, in src/ingestion.ts`];
   },
 
+  // A synchronous child wait blocks the daemon's event loop, so a stall record
+  // charges it to the work that made it; src/sync-child.ts is where that is timed.
+  // src/sqlite-runtime.ts runs standalone from the runtime installer, before any daemon.
+  'daemon synchronous child calls go through src/sync-child.ts'() {
+    const boundary = 'src/sync-child.ts';
+    const standalone = new Set([boundary, 'src/sqlite-runtime.ts']);
+    const syncImport = /(?:import\s*\{|const\s*\{)[^}]*\b(?:spawnSync|execFileSync|execSync)\b[^}]*\}\s*(?:from\s*|=\s*require\(\s*)["'](?:node:)?child_process["']/g;
+    return walk('src', (file) => /\.tsx?$/.test(file) && !file.startsWith('src/cli/') && !standalone.has(file)).flatMap((file) =>
+      (read(file).match(syncImport) ?? []).map(() => `${file}: import synchronous child calls from ${boundary}`));
+  },
+
   // The daemon rotates its stderr log by copying and truncating it. A child
   // that inherits that stderr can append between the rotation's final size
   // check and its truncate, and those bytes reach neither the rotated segment

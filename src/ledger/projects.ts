@@ -1,5 +1,5 @@
 import { mutateLedgerRecord } from "./mutation-history.js";
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "../sync-child.js";
 import path from "node:path";
 import type { Db } from "../db.js";
 import { notifyProtectionInputsChanged } from "../protection-inputs.js";

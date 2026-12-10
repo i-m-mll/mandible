@@ -54,6 +54,7 @@ import {
   projectConversationExternalNavigation,
   type ExternalNavigationConversation,
 } from "../conversation-external-navigation.js";
+import { attribute } from "../main-thread-work.js";
 
 // --- Row mapping helpers ---
 
@@ -217,7 +218,7 @@ export function registerConversationRoutes(
     // Keep recently selected display views fresh with the same bounded extent
     // check and exact-path scheduler used by the request path. This reads source
     // metadata and its tail, never the whole transcript or every source root.
-    selectedConversationFreshnessTimer = setInterval(() => {
+    selectedConversationFreshnessTimer = setInterval(attribute("timer:selected_conversation_freshness", () => {
       if (selectedConversationFreshnessTickRunning) return;
       selectedConversationFreshnessTickRunning = true;
       const activeIds = [...activeDisplayConversations.keys()];
@@ -244,7 +245,7 @@ export function registerConversationRoutes(
       }).finally(() => {
         selectedConversationFreshnessTickRunning = false;
       });
-    }, 2_000);
+    }), 2_000);
     if (typeof selectedConversationFreshnessTimer === "object" && "unref" in selectedConversationFreshnessTimer) {
       selectedConversationFreshnessTimer.unref();
     }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db.js";
-import type { EventLoopLagSnapshot } from "../src/daemon-event-loop.js";
+import type { EventLoopWindow } from "../src/daemon-event-loop.js";
 import { EVENT_LOOP_STALL_TASK, EventLoopStallIncident } from "../src/event-loop-stall-incident.js";
 import {
   closeOperationalIncident,
@@ -37,7 +37,9 @@ describe("event-loop stall incident", () => {
     });
   }
 
-  function window(shape: { maxMs: number; p95Ms: number; warning: boolean }): EventLoopLagSnapshot {
+  const HOLDERS = [{ label: "get:/api/issues/search", on_loop_ms: STALL.maxMs - 40, slowest_sql: "SELECT issue_id FROM issue_search WHERE issue_search MATCH ?" }];
+
+  function window(shape: { maxMs: number; p95Ms: number; warning: boolean }): EventLoopWindow {
     sequence += 1;
     const intervalEndedAt = 1_000_000 + sequence * WINDOW_MS;
     return {
@@ -48,6 +50,9 @@ describe("event-loop stall incident", () => {
       highWaterMs: shape.maxMs,
       backgroundBackoffMs: 0,
       ...shape,
+      attribution: shape.maxMs >= EVENT_LOOP_STALL_BUDGET_MS
+        ? { stalled_ms: shape.maxMs, holders: HOLDERS, unattributed_ms: 40, stalls: [] }
+        : { stalled_ms: 0, holders: [], unattributed_ms: 0, stalls: [] },
     };
   }
 
@@ -67,13 +72,17 @@ describe("event-loop stall incident", () => {
     const [incident] = stallIncidents();
     expect(stallIncidents()).toHaveLength(1);
     expect(incident).toMatchObject({ resolved: false, executor: "mandible-daemon" });
-    expect((incident!.latest_telemetry.event as { facts: { measurements: Record<string, number> } }).facts.measurements).toEqual({
+    const facts = (incident!.latest_telemetry.event as { facts: { measurements: Record<string, number>; holders: unknown } }).facts;
+    expect(facts.measurements).toEqual({
       max_ms: STALL.maxMs,
       p95_ms: STALL.p95Ms,
       budget_ms: EVENT_LOOP_STALL_BUDGET_MS,
       interval_started_at: 1_000_000 + WINDOW_MS,
       interval_ended_at: 1_000_000 + 2 * WINDOW_MS,
+      stalled_ms: STALL.maxMs,
+      unattributed_ms: 40,
     });
+    expect(facts.holders).toEqual(HOLDERS);
 
     stalls.observe(window(CLEAN));
     expect(getOperationalIncident(db, incident!.id).resolved).toBe(false);

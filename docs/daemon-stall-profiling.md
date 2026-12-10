@@ -4,8 +4,10 @@ The daemon runs on one event loop, so any synchronous turn delays every
 client. Candidate acceptance fails, and a self-update handoff records a
 performance finding, when a diagnostic window's `eventLoop.maxMs` reaches
 250 ms (`EVENT_LOOP_STALL_BUDGET_MS`, `src/runtime-health-contract.ts`).
-The daemon's own `daemon_event_loop_stall` log reports only each window's maximum.
-These tools say when each stall happens and which JS functions caused it.
+
+The daemon's [stall records](#stall-records) name the work that held the loop.
+The tools below say when each stall happens and which JS functions caused it,
+for the time the records leave unattributed.
 
 | tool | answers |
 |---|---|
@@ -56,6 +58,34 @@ its owning handoff first.
 Record host load as timing context. The 1-minute load average includes past
 activity and does not establish current contention. Judge the actual handler
 turns, event-loop stalls and required readings.
+
+## Stall records
+
+The daemon names the work that held its loop (`src/main-thread-work.ts`). Every
+source of main-thread work is labelled where it is dispatched: an HTTP request
+by its route's operation id, a timer as `timer:<name>`, a worker message as
+`<worker>:<kind>`, an SSE publish as `sse:<event>`. A label is charged for the
+synchronous run of its dispatch and for every SQLite call (`src/sqlite.ts`) and
+synchronous child wait (`src/sync-child.ts`) it causes later, including those in
+its async continuations. JavaScript an async continuation runs between those
+calls is not measured.
+
+A 20 ms drift timer divides time into turns. A turn whose delay reaches the
+stall budget keeps its charges, and each 30 s window's
+`daemon_event_loop_stall` line carries:
+
+- `stalled_ms`: the delay of the window's stalled turns;
+- `holders`: the top labels across them, each with `on_loop_ms` and
+  `slowest_sql`, a prefix of its slowest statement;
+- `unattributed_ms`: stalled time no label accounts for. SQL run outside any
+  label appears as the holder `unlabelled` and counts here;
+- `stalls`: the eight longest stalled turns, each with its own holders and
+  unattributed time.
+
+The `daemon-event-loop-stall` incident records the raising window's holders,
+`stalled_ms` and `unattributed_ms`. Each `http_request` line carries the
+request's `on_loop_ms` beside its `duration_ms`, so queueing behind other work
+is the difference.
 
 ## Recover convergence after a repair
 

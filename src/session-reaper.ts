@@ -2,6 +2,7 @@ import { DOMAIN_EVENTS } from "./contracts.js";
 import type { SessionRegistry } from "./registry.js";
 import { broadcast } from "./sse.js";
 import type { Logger } from "./types.js";
+import { attribute } from "./main-thread-work.js";
 
 /** Periodically ends registered sessions whose processes are gone. */
 export class ReaperTimer {
@@ -20,7 +21,7 @@ export class ReaperTimer {
   start(): void {
     if (this.timer) return;
     this.log("info", "reaper_timer_started", { interval_ms: this.intervalMs });
-    this.timer = setInterval(() => void this.tick(), this.intervalMs);
+    this.timer = setInterval(attribute("timer:session_reaper", () => void this.tick()), this.intervalMs);
     this.timer.unref();
   }
 
