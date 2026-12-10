@@ -24,6 +24,7 @@ import { DetailPaneIconAction } from '../components/shared/DetailPaneIconAction'
 import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { appTip } from '../components/shared/AppHoverTips';
 import { DetailPaneModal } from '../components/shared/DetailPaneModal';
+import { RequestBaseAuditNotice } from './request-base-audit';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { DetailPaneReadingColumn, DetailPaneShell, metadataItems } from '../components/shared/DetailPaneShell';
 import { ContextualAction } from '../components/shared/ContextualAction';
@@ -1472,25 +1473,7 @@ function RequestDetail({
             {runtimeVerification.reason}
           </DetailPaneNotice>
         )}
-        {baseAudit && (baseAudit.status === 'unexpected' || baseAudit.status === 'error') && (
-          <DetailPaneNotice severity="warning" density="compact" source="request.base-audit"
-            title={baseAudit.status === 'unexpected' ? `Unexpected history on ${baseBranch ?? 'the base'}` : 'Base history check failed'}>
-            {baseAudit.status === 'error' ? baseAudit.error : (
-              <>
-                These commits on the base are neither recorded Mandible merges nor signed by an operator signer.
-                <ul className="request-base-audit__commits">
-                  {baseAudit.unexpected.map((commit) => (
-                    <li key={commit.sha}><code>{commit.sha.slice(0, 10)}</code> {commit.subject} — {commit.signer ? `signed by ${commit.signer}` : 'unsigned'}</li>
-                  ))}
-                  {baseAudit.missing_merges.map((sha) => (
-                    <li key={sha}><code>{sha.slice(0, 10)}</code> — recorded Mandible merge no longer in the branch history</li>
-                  ))}
-                </ul>
-                {baseAudit.truncated && `Only the newest ${baseAudit.checked_commits} commits were checked.`}
-              </>
-            )}
-          </DetailPaneNotice>
-        )}
+        {baseAudit && <RequestBaseAuditNotice audit={baseAudit} baseBranch={baseBranch} />}
         {viewMode === 'diff' && targetToken && unmatchedTarget === targetToken && (
           <DetailPaneNotice severity="warning" density="compact">
             This request has no captured change matching the selected before/after paths.
