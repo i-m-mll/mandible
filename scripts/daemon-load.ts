@@ -505,12 +505,14 @@ interface LogLine { message?: string; time?: string; [key: string]: unknown }
 async function readDaemonLog(file: string, from: number, to: number, root: string, rewrittenAt: Map<string, number[]>) {
   const stalls: LogLine[] = [];
   const counts = () => ({ completions: 0, full: 0, append: 0, blocks: 0, full_blocks: 0 });
-  const ingestion = { replayed: counts(), other: counts(), failures: 0, worker_busy_ms: 0 };
+  const ingestion = { replayed: counts(), other: counts(), failures: 0, worker_busy_ms: 0,
+    failure_records: [] as { time: string; event: string; files: string[]; error: string | null }[] };
   const fulls = new Map<string, { blocks: number; times: number[] }>();
   const routes = new Map<string, number[]>();
   const readWaits: number[] = [];
   const lastCompleted = new Map<string, number>();
-  const sourceChanged = { grew_only: 0, rewritten: 0, grew_only_files: [] as string[] };
+  const sourceChanged = { grew_only: 0, rewritten: 0,
+    errors: [] as { time: string; file: string; class: "grew_only" | "rewritten"; error: string }[] };
   let aborted = 0;
   const lines = readline.createInterface({ input: fs.createReadStream(file) });
   for await (const text of lines) {
@@ -523,8 +525,9 @@ async function readDaemonLog(file: string, from: number, to: number, root: strin
       for (const changed of (line.files as string[] | undefined) ?? []) {
         if (!changed.startsWith(root)) continue;
         const since = lastCompleted.get(changed) ?? 0;
-        if ((rewrittenAt.get(changed) ?? []).some((at) => at > since && at <= time)) sourceChanged.rewritten++;
-        else { sourceChanged.grew_only++; sourceChanged.grew_only_files.push(path.basename(changed)); }
+        const kind = (rewrittenAt.get(changed) ?? []).some((at) => at > since && at <= time) ? "rewritten" : "grew_only";
+        sourceChanged[kind]++;
+        sourceChanged.errors.push({ time: String(line.time), file: path.relative(root, changed), class: kind, error: String(line.error) });
       }
     }
     if (!(time >= from && time <= to)) continue;
@@ -543,8 +546,11 @@ async function readDaemonLog(file: string, from: number, to: number, root: strin
       const blocks = Number(line.blocks) || 0;
       totals.blocks += blocks;
       if (line.ingest_mode === "full") { totals.full++; totals.full_blocks += blocks; } else totals.append++;
-    } else if (typeof line.message === "string" && line.message.startsWith("ingestion_") && /fail|error/.test(line.message)) {
+    } else if (typeof line.message === "string" && /^(ingestion_|conversation_source_)/.test(line.message) && /fail|error/.test(line.message)) {
       ingestion.failures++;
+      const files = [line.file, ...((line.files as string[] | undefined) ?? [])].filter((value): value is string => typeof value === "string");
+      ingestion.failure_records.push({ time: String(line.time), event: line.message,
+        files: files.map((value) => value.startsWith(root) ? path.relative(root, value) : value), error: line.error === undefined ? null : String(line.error) });
     } else if (line.message === "http_request") {
       if (line.aborted === true) aborted++;
       const key = `${line.method} ${routeShape(String(line.pathname))}`;
