@@ -13,7 +13,7 @@ import {
   sessionForks,
   summarizeResolvedSession,
 } from "../session-summary.js";
-import { WORK_UNIT_HOLDERS_SQL } from "../work-unit-holders.js";
+import { workUnitsHeldBySql } from "../work-unit-holders.js";
 import { OVERVIEW_PROVIDERS, overviewItems, type OverviewSession } from "./items.js";
 
 /**
@@ -60,7 +60,7 @@ function sessionOverviewIssues(db: Db, family: Family): SessionOverviewIssue[] {
              MIN(created_at) AS created_at
         FROM work_units
        WHERE ledger_issue_id IS NOT NULL
-         AND id IN (SELECT work_unit_id FROM (${WORK_UNIT_HOLDERS_SQL}) WHERE ${heldByFamily("session_key")})
+         AND id IN (${workUnitsHeldBySql("?1", "?2")})
        GROUP BY ledger_issue_id
     )
     SELECT i.id AS issue_id, i.short_id, i.title, i.kind, i.status, i.resolution,
@@ -112,7 +112,7 @@ export function sessionOverviewUrl(db: Db, publicOrigin: string, resolution: Ses
 
 export function sessionOverview(db: Db, resolution: SessionAliasResolution, publicOrigin: string): SessionOverview {
   const session = summarizeResolvedSession(db, resolution);
-  const children = sessionDescendants(db, session.id);
+  const children = sessionDescendants(db, session);
   const family = overviewFamily(sessionFamilyAliasIds(resolution, children.items));
   const itemSession = overviewSessionOfResolution(resolution);
 

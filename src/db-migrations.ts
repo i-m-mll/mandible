@@ -8,6 +8,7 @@ import { takeLedgerBackup } from "./ledger-backups.js";
 import { applyMaintenanceIssueRepair, planMaintenanceIssueRepair } from "./ledger/maintenance-issue-repair.js";
 import { ISSUE_SEARCH_REBUILD_SQL, ISSUE_SEARCH_TABLE_SQL } from "./ledger/issue-search.js";
 import { normalizeTagSpelling, parseTag, type Tag } from "./tags/tag.js";
+import { WORK_UNIT_HOLDER_INDEXES } from "./work-unit-holders.js";
 
 const SCHEMA_VERSION_KEY = "schema_version";
 
@@ -192,6 +193,7 @@ export const MIGRATIONS: readonly Migration[] = [
     // The triggers name the table, so they resume writing to the recreated one.
     statements: ["DROP TABLE issue_search", ISSUE_SEARCH_TABLE_SQL, ISSUE_SEARCH_REBUILD_SQL],
   },
+  { version: 292, name: "work_unit_holder_indexes", statements: [...WORK_UNIT_HOLDER_INDEXES] },
 ];
 
 /**

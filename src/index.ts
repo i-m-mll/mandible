@@ -369,7 +369,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   const backupService = registerBackupRoutes(router, new MetadataBackupService(db, logger));
 
   const reaperTimer = new ReaperTimer(sessionRegistry, logger);
-  registerSessionRoutes(router, sessionRegistry, instance.public_origin);
+  registerSessionRoutes(router, sessionRegistry);
   registerOverviewRoutes(router, db, ledgerReader, instance.public_origin, overviewTurns,
     (session) => wakeReconciler.evaluate(session.provider, session.provider_session_id));
 

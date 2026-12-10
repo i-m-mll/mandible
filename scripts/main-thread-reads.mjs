@@ -169,7 +169,6 @@ export const PENDING = {
     'GET /api/sessions/by-pid/:pid',
     'GET /api/sessions/:id',
     'GET /api/sessions/:id/tree',
-    'GET /api/sessions/:id/overview',
   ],
   'src/routes/settings.ts': [
     'GET /api/settings/child-retention',

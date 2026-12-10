@@ -41,7 +41,7 @@ beforeEach(() => {
   db = migratedMemoryDb();
   setDb(db);
   router = new Router();
-  registerSessionRoutes(router, new SessionRegistry(db), ORIGIN);
+  registerSessionRoutes(router, new SessionRegistry(db));
   const turns = new OverviewTurns();
   registerOverviewRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, turns, async () => undefined);
   const noRoute = async () => ({ ok: false as const, error: { code: "no_route" as const } });
