@@ -585,7 +585,7 @@ function classifyStall(stall: LogLine): "daemon" | "host" {
 }
 
 function holders(stalls: LogLine[], routes: Map<string, number[]>) {
-  const named = new Map<string, { windows: number; on_loop_ms: number; max_on_loop_ms: number; sql_ms: number | null; lock_wait_ms: number | null; slowest_sql: unknown }>();
+  const named = new Map<string, { windows: number; on_loop_ms: number; max_on_loop_ms: number; sql_ms: number | null; lock_wait_ms: number | null; child_wait_ms: number | null; slowest_sql: unknown }>();
   let stalledMs = 0;
   let unattributedMs = 0;
   for (const stall of stalls) {
@@ -597,12 +597,14 @@ function holders(stalls: LogLine[], routes: Map<string, number[]>) {
       const onLoop = Number(holder.on_loop_ms) || 0;
       const lockWait = holder.lock_wait_ms === undefined ? null : Number(holder.lock_wait_ms) || 0;
       const sql = holder.sql_ms === undefined ? null : Number(holder.sql_ms) || 0;
-      const entry = named.get(label) ?? { windows: 0, on_loop_ms: 0, max_on_loop_ms: 0, sql_ms: null, lock_wait_ms: null, slowest_sql: null };
+      const childWait = holder.child_wait_ms === undefined ? null : Number(holder.child_wait_ms) || 0;
+      const entry = named.get(label) ?? { windows: 0, on_loop_ms: 0, max_on_loop_ms: 0, sql_ms: null, lock_wait_ms: null, child_wait_ms: null, slowest_sql: null };
       if (sql !== null) entry.sql_ms = (entry.sql_ms ?? 0) + sql;
       entry.windows++;
       entry.on_loop_ms += onLoop;
       if (onLoop >= entry.max_on_loop_ms) { entry.max_on_loop_ms = onLoop; entry.slowest_sql = holder.slowest_sql ?? null; }
       if (lockWait !== null) entry.lock_wait_ms = (entry.lock_wait_ms ?? 0) + lockWait;
+      if (childWait !== null) entry.child_wait_ms = (entry.child_wait_ms ?? 0) + childWait;
       named.set(label, entry);
     }
   }
@@ -614,7 +616,8 @@ function holders(stalls: LogLine[], routes: Map<string, number[]>) {
       holders: [...named].sort((a, b) => b[1].on_loop_ms - a[1].on_loop_ms)
         .map(([label, entry]) => ({ label, over_budget: entry.max_on_loop_ms > EVENT_LOOP_STALL_BUDGET_MS, ...entry, on_loop_ms: Math.round(entry.on_loop_ms),
           sql_ms: entry.sql_ms === null ? null : Math.round(entry.sql_ms),
-          lock_wait_ms: entry.lock_wait_ms === null ? null : Math.round(entry.lock_wait_ms) })),
+          lock_wait_ms: entry.lock_wait_ms === null ? null : Math.round(entry.lock_wait_ms),
+          child_wait_ms: entry.child_wait_ms === null ? null : Math.round(entry.child_wait_ms) })),
     };
   }
   const over = [...routes].map(([label, ms]) => ({ label, count: ms.filter((value) => value > EVENT_LOOP_STALL_BUDGET_MS).length,
