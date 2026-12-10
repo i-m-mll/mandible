@@ -359,7 +359,7 @@ export function registerRequestRoutes(
         additions: request.additions,
         deletions: request.deletions,
         issue_accounting: request.issue_accounting ?? null,
-        publication_blocker: await requestQueue.publicationBlockerForRequest(request),
+        publication_blocker: await requestQueue.publicationBlockerForRequest(request, "projection"),
         request,
         gated: request.approval_required !== false,
         ...(request.approval_required === false ? { candidate: {
@@ -411,7 +411,7 @@ export function registerRequestRoutes(
       convergence: requestQueue.convergenceForRequest(request.id),
       // Issue 7d83fe5 — runtime self-update acceptance of the current candidate.
       candidate_acceptance: requestQueue.candidateAcceptanceForRequest(request),
-      publication_blocker: await requestQueue.publicationBlockerForRequest(request),
+      publication_blocker: await requestQueue.publicationBlockerForRequest(request, "projection"),
       // Issue 117ba80 — protected-base commits that are neither Mandible merges nor operator-signed.
       base_audit: requestQueue.baseAuditForRequest(request),
       // Issue 60e5e03 — whether a pending merge's target branch is protected in its repository.
@@ -946,7 +946,7 @@ export function registerRequestRoutes(
     }
     const attributionResolver = new AttributionReadResolver(db);
     const approvalProjects = createApprovalProjectResolver(db);
-    const publicationBlockers = await requestQueue.publicationBlockersForRequests(requests);
+    const publicationBlockers = await requestQueue.publicationBlockersForRequests(requests, "projection");
     const coverage = requestQueue.coverageReader();
     const enriched = requests.map(({ narrative: _narrative, ...r }) => {
       return {

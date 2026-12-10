@@ -31,11 +31,11 @@ import { reviewedMergeMessage, reviewStatementDigest, withReviewTrailer } from "
 import { SignedActionRefused } from "./operator-signing/http.js";
 import { buildCommit, commitTime, defaultMergeMessage, signedCommitObject, writeCommitObject } from "./commit-object.js";
 import type { EvidenceMethod } from "./users/types.js";
-import { DOMAIN_EVENTS, OPERATOR_PROOF_WINDOW_MS, type RequestChangeReport, type RequestResolvedPayload } from "./contracts.js";
+import { DOMAIN_EVENTS, OPERATOR_PROOF_WINDOW_MS, type ApprovalPhase, type RequestChangeReport, type RequestResolvedPayload } from "./contracts.js";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { childOutput, observeChild } from "./child-observation.js";
-import { checkCheckoutReadiness, blockingEntries } from "../cli/checkout-readiness.mjs";
+import { checkCheckoutReadiness, blockingEntries, type CheckoutCandidate, type CheckoutReadiness } from "../cli/checkout-readiness.mjs";
 import { accessSync, constants as fsConstants, existsSync, realpathSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -545,6 +545,16 @@ type RestartQueueRelease = "released" | "waiting" | "needs_approval";
 
 type ReviewDecisionInput = { round_id: string; annotation_event_ids: string[]; answer_event_ids?: string[] };
 type ApprovalReview = ReviewDecisionInput & { proof_digest: string };
+/**
+ * Issue 91e9c23 — how a checkout read relates to its repo's publications.
+ * `exclusive`: the caller holds the repo's execution chain, so no publication
+ * writes the checkout during the read. `projection`: a read for display or
+ * preflight, made only while the chain is idle; see `readCheckout`.
+ */
+type CheckoutReadScope = { kind: "exclusive" } | { kind: "projection"; requestId: string | null };
+const EXCLUSIVE_READ: CheckoutReadScope = { kind: "exclusive" };
+/** Issue 91e9c23 — a merge approval's turn on its repo's execution chain; the execution it starts runs within it. */
+type ApprovalTurn = { key: string; adopt(execution: Promise<void>): void };
 type ApprovalExecutionContext = { cwd: string; target_repo_root: string; repo: string | null; merge_head_sha: string };
 type PreparedRequestSubmission = {
   actor: ReviewActor & { owner: Extract<ReviewRoundOwner, { kind: "request_revision" }> };
@@ -797,6 +807,12 @@ export class RequestQueue {
   // any path/symlink alias) stay strictly FIFO. Unresolvable identities share a
   // single conservative global chain (UNRESOLVED_CHAIN_KEY).
   private readonly executionChains = new Map<string, Promise<void>>();
+  /** Issue 91e9c23 — turns ever installed per repo chain; a projection read that sees it change was overlapped. */
+  private readonly chainTurns = new Map<string, number>();
+  /** Issue 91e9c23 — the requests of the publications admitted to each repo chain and not yet settled, in admission order. */
+  private readonly chainPublications = new Map<string, Map<symbol, string>>();
+  /** Issue 91e9c23 — each pending request's last checkout reads made while its chain was idle, by candidate. */
+  private readonly idleCheckoutReads = new Map<string, Map<string, CheckoutReadiness>>();
   private identityAdmissionTail: Promise<void> = Promise.resolve();
   private readonly candidateChains = new Map<string, Promise<void>>();
   private readonly phaseRuns = new Set<Promise<unknown>>();
@@ -1033,12 +1049,16 @@ export class RequestQueue {
     return this.hookManager.pendingRuntimeCleanups();
   }
 
-  async publicationBlockersForRequests(requests: MandibleRequest[]): Promise<Map<string, RequestPublicationBlocker | null>> {
+  /**
+   * Each request's publication blocker. Routes project (`projection`); a caller
+   * that holds the repo's execution chain reads the checkout (`exclusive`).
+   */
+  async publicationBlockersForRequests(requests: MandibleRequest[], scope: "projection" | "exclusive"): Promise<Map<string, RequestPublicationBlocker | null>> {
     const applicable = requests.filter(request => request.type === "merge" && this.hookManager.selfUpdatesRuntime(request.repo));
     const applicableIds = new Set(applicable.map(request => request.id));
     const ownershipIds = new Set(applicable.filter(request => this.candidateAcceptanceApplies(request)).map(request => request.id));
     const blocker = applicable.length ? await this.publicationObservation(ownershipIds.size > 0) : null;
-    const checkoutReads = new Map<string, Promise<{ status: "clean" } | { status: "error"; message: string }>>();
+    const checkoutReads = new Map<string, Promise<CheckoutReadiness>>();
     return new Map(await Promise.all(requests.map(async request => {
       const runtime = publicationBlockerFor({ id: request.id, selfUpdates: applicableIds.has(request.id), changesBuildInputs: ownershipIds.has(request.id) }, blocker);
       if (runtime || request.status !== "pending" || request.type !== "merge") return [request.id, runtime] as const;
@@ -1046,9 +1066,12 @@ export class RequestQueue {
       if (!cwd) return [request.id, null] as const;
       const candidate = request.base_branch && request.merge_preflight_base_sha && request.merge_candidate_tree_sha
         ? { baseBranch: request.base_branch, base: request.merge_preflight_base_sha, target: request.merge_candidate_tree_sha } : undefined;
-      const key = JSON.stringify([cwd, candidate]);
+      const key = JSON.stringify([cwd, candidate, scope === "projection" ? request.id : null]);
       let read = checkoutReads.get(key);
-      if (!read) { read = this.checkMergeWorktreeReady(cwd, candidate); checkoutReads.set(key, read); }
+      if (!read) {
+        read = this.readCheckout(cwd, candidate, scope === "projection" ? { kind: "projection", requestId: request.id } : EXCLUSIVE_READ);
+        checkoutReads.set(key, read);
+      }
       const readiness = await read;
       return [request.id, readiness.status === "error" ? { code: "checkout_not_ready" as const, message: readiness.message } : null] as const;
     })));
@@ -1062,8 +1085,8 @@ export class RequestQueue {
     return this.hookManager.publicationBlocker(inspectOwnership);
   }
 
-  async publicationBlockerForRequest(request: MandibleRequest): Promise<RequestPublicationBlocker | null> {
-    return (await this.publicationBlockersForRequests([request])).get(request.id) ?? null;
+  async publicationBlockerForRequest(request: MandibleRequest, scope: "projection" | "exclusive"): Promise<RequestPublicationBlocker | null> {
+    return (await this.publicationBlockersForRequests([request], scope)).get(request.id) ?? null;
   }
 
   private candidateAcceptanceApplies(request: Pick<MandibleRequest, "id" | "type" | "command" | "repo" | "merge_head_sha" | "merge_effective_head_sha" | "change_report">): boolean {
@@ -3643,11 +3666,12 @@ export class RequestQueue {
     return result;
   }
 
+  /** The submit preflight, a projection: it reads the checkout only while the repo's chain is idle. */
   async checkMergeIndependence(input: RequestMergeCheckInput, proposedHead?: string): Promise<RequestMergeCheckReport> {
-    return this.checkEffectiveMergeIndependence(input, proposedHead);
+    return this.checkEffectiveMergeIndependence(input, proposedHead, { kind: "projection", requestId: input.request_id ?? null });
   }
 
-  private async checkEffectiveMergeIndependence(input: RequestMergeCheckInput, proposedEdit?: string): Promise<RequestMergeCheckReport> {
+  private async checkEffectiveMergeIndependence(input: RequestMergeCheckInput, proposedEdit: string | undefined, checkoutScope: CheckoutReadScope): Promise<RequestMergeCheckReport> {
     const finishObservation = this.beginObservation();
     try {
       this.requireExternalEffects("Git merge preflight");
@@ -3674,7 +3698,7 @@ export class RequestQueue {
         if (!readiness.ok) return { status: 'error', repo, base_branch: baseBranch, head_branch: headBranch, checked_requests: 0, conflicts: [], reason: readiness.reason };
       }
       const publicationBlocker = this.hookManager.selfUpdatesRuntime(repo) ? await this.hookManager.publicationBlocker(true) : null;
-      const worktreeReady = (await this.checkMergeWorktreeReady(cwd));
+      const worktreeReady = (await this.readCheckout(cwd, undefined, checkoutScope));
       if (worktreeReady.status === "error") {
         return {
           status: "error",
@@ -3742,7 +3766,7 @@ export class RequestQueue {
         };
       }
 
-      const checkoutSync = (await this.checkCheckoutSync(cwd, baseBranch, targetHeadSha, candidateTarget.tree));
+      const checkoutSync = (await this.readCheckout(cwd, { baseBranch, base: targetHeadSha, target: candidateTarget.tree }, checkoutScope));
       if (checkoutSync.status === "error") {
         return {
           status: "error",
@@ -4546,7 +4570,7 @@ export class RequestQueue {
     this.assertObservation(request.id, observed);
     if (!exact) {
       if (request.merge_effective_head_sha && recompute) {
-        const refreshed = await this.recomputeStaleCandidate(request, "approve");
+        const refreshed = await this.recomputeStaleCandidateInPhase(request, "approve");
         this.broadcast({ event: DOMAIN_EVENTS.REQUEST_UPDATED, data: { request: refreshed } });
         throw new RequestQueueError("lifecycle_conflict", `${request.base_branch ?? "The base branch"} advanced. Review the refreshed candidate before approving.`);
       }
@@ -4555,7 +4579,7 @@ export class RequestQueue {
       // within this approval.
       if (!recompute) throw new RequestQueueError("merge_check_failed", this.describeRecomputeRefusal(null));
       this.broadcastApprovalPhase(request.id, "updating_candidate");
-      request = (await this.recomputeStaleCandidate(request, "approve"));
+      request = (await this.recomputeStaleCandidateInPhase(request, "approve"));
       observed = this.observationToken(request.id, request);
     }
     this.assertObservation(request.id, observed);
@@ -4563,7 +4587,7 @@ export class RequestQueue {
     observed = this.observationToken(request.id, request);
     (await this.assertBaseAuditShown(request, shownBaseAudit));
     this.assertObservation(request.id, observed);
-    const publicationBlocker = await this.publicationBlockerForRequest(request);
+    const publicationBlocker = await this.publicationBlockerForRequest(request, "exclusive");
     this.assertObservation(request.id, observed);
     if (publicationBlocker) throw new RequestQueueError("merge_check_failed", `${publicationBlocker.message} No protected state changed.`);
     const acceptance = this.candidateAcceptanceForRequest(request);
@@ -4582,7 +4606,7 @@ export class RequestQueue {
     return this.operatorSigning;
   }
   /** In-place progress of a click-to-sheet approval; nothing about it is stored. */
-  private broadcastApprovalPhase(requestId: string, phase: "updating_candidate" | "awaiting_signature"): void {
+  private broadcastApprovalPhase(requestId: string, phase: ApprovalPhase): void {
     this.broadcast({ event: DOMAIN_EVENTS.REQUEST_APPROVAL_PHASE, data: { request_id: requestId, phase } });
   }
 
@@ -4663,71 +4687,132 @@ export class RequestQueue {
         await this.assertRequestRepoExecutionCertain(request);
         if (this.disposed || !this.isDbOpen() || controller.signal.aborted) throw new SignedActionRefused({ code: "cancelled", detail: "Signing was cancelled." });
         this.assertObservation(request.id, admission);
-        request = this.requireRequest(id);
-        if (request.status !== "pending") throw new RequestQueueError("invalid_status", "Only pending requests can be approved.");
-        this.assertReviewApproval(request, operatorId, review);
-        request = (await this.prepareMergeApproval(request, true));
-        if (request.type === "merge" && (request.execution_mode === "remote" || (await this.hasNativeMergeHooks(request.cwd)))) {
-          throw new RequestQueueError("merge_check_failed", "Protected candidate publication requires a local checkout without unsupported native hooks. No protected state changed.");
-        }
-        (await this.planLandingHooks(request));
-        const observed = this.observationToken(request.id, request);
-        if (request.merge_effective_head_sha) await this.approveTimePreflightEnv(request);
-        await this.assertReviewedCandidateCurrent(request);
-        this.assertObservation(request.id, observed);
-        const revision = this.lifecycleRevision(request.id)!;
-        this.assertReviewApproval(request, operatorId, review);
-        const digest = this.approvalDigest(request, review, revision);
-        const issuedAt = this.now();
-        const expiresAt = issuedAt + OPERATOR_PROOF_WINDOW_MS;
-        const submission = this.db.transaction(() =>
-          this.prepareRequestSubmission(request, operatorId, review, this.frozenRequestChangeEdit(request))).deferred();
-        const decision = this.requestDecision(request, { kind: "approve", approval_digest: digest }, review.proof_digest);
-        const statement = statementBytes(operatorId, { kind: "review_submission", content: reviewSubmissionStatement(submission.content, decision) },
-          issuedAt, randomUUID());
-        const merge = request.type === "merge";
-        const unsigned = merge ? await this.buildReviewedMergeCommit(request, issuedAt, reviewStatementDigest(statement)) : null;
-        if (merge) await this.assertReviewedCandidateCurrent(request);
-        this.assertObservation(request.id, observed);
-        this.assertReviewApproval(request, operatorId, review);
-        if (controller.signal.aborted) throw new SignedActionRefused({ code: "cancelled", detail: "Signing was cancelled." });
-        this.broadcastApprovalPhase(request.id, "awaiting_signature");
-        let expired = false;
-        const expiry = setTimeout(() => { expired = true; controller.abort(); }, OPERATOR_PROOF_WINDOW_MS);
-        const subject = merge ? `merging ${request.head_branch} into ${request.base_branch} of ${request.repo ?? request.cwd}` : `"${request.title}"`;
-        const reason = `approve ${subject} (request ${request.id.slice(0, 8)})`;
-        const signed = await (unsigned
-          ? signing.commitSigner(reason).sign(unsigned, "git", controller.signal)
-          : signing.signWithApprovalKey(OPERATOR_STATEMENT_NAMESPACE, statement, reason, controller.signal)).finally(() => clearTimeout(expiry));
-        if (expired) throw new RequestQueueError("invalid_status", "The approval window closed before Touch ID; approve again.");
-        if (this.disposed || !this.isDbOpen() || controller.signal.aborted) throw new SignedActionRefused({ code: "cancelled", detail: "Signing was cancelled." });
-        if (!signed.ok) throw new SignedActionRefused(signed.error);
-        if (this.now() >= expiresAt || this.approvalDigest(request, review, revision) !== digest ||
-          !authorizedMergeSignerLines(this.db, operatorId, signed.value.credential_id).length) {
-          throw new RequestQueueError("invalid_status", "Operator proof expired or the reviewed request changed; approve the current request again.");
-        }
-        const commitSha = unsigned ? await writeCommitObject(request.cwd!, signedCommitObject(unsigned, signed.value.signature)) : null;
-        const evidence = addAttributionEvidence(this.db, {
-          evidence_method: "credential_signature", credential_id: signed.value.credential_id,
-          details: { auth_request_id: request.id, signer_user_id: operatorId, authorizer_user_id: operatorId, verified: true,
-            signature: signed.value.signature, statement, action_digest: digest,
-            restart_queue_context: this.restartQueueContext(request),
-            reviewed_revision: reviewedRevision, reviewed_proof_digest: review.proof_digest,
-            ...(unsigned
-              ? { namespace: "git", signed_commit_sha: commitSha, commit_payload: unsigned.toString("utf8") }
-              : { namespace: OPERATOR_STATEMENT_NAMESPACE }) },
-        }, this.now());
-        const attestation: SubmissionAttestationClaim = commitSha
-          ? { kind: "merge_commit", evidence_id: evidence.id, commit_sha: commitSha, decision }
-          : { kind: "operator_statement", evidence_id: evidence.id, decision };
-        this.operatorProofs.set(request.id, { digest, evidenceId: evidence.id, credentialId: signed.value.credential_id, userId: operatorId,
-          expiresAt, review, revision, submission, attestation, ...(commitSha ? { mergeSha: commitSha } : {}) });
-        return (await this.approve(request.id, operatorId));
+        return await this.onApprovalTurn(request, controller.signal, async turn => {
+          if (this.disposed || !this.isDbOpen() || controller.signal.aborted) throw new SignedActionRefused({ code: "cancelled", detail: "Signing was cancelled." });
+          request = this.requireRequest(id);
+          if (request.status !== "pending") throw new RequestQueueError("invalid_status", "Only pending requests can be approved.");
+          this.assertReviewApproval(request, operatorId, review);
+          request = (await this.prepareMergeApproval(request, true));
+          if (request.type === "merge" && (request.execution_mode === "remote" || (await this.hasNativeMergeHooks(request.cwd)))) {
+            throw new RequestQueueError("merge_check_failed", "Protected candidate publication requires a local checkout without unsupported native hooks. No protected state changed.");
+          }
+          (await this.planLandingHooks(request));
+          const observed = this.observationToken(request.id, request);
+          if (request.merge_effective_head_sha) await this.approveTimePreflightEnv(request);
+          await this.assertReviewedCandidateCurrent(request);
+          this.assertObservation(request.id, observed);
+          const revision = this.lifecycleRevision(request.id)!;
+          this.assertReviewApproval(request, operatorId, review);
+          const digest = this.approvalDigest(request, review, revision);
+          const issuedAt = this.now();
+          const expiresAt = issuedAt + OPERATOR_PROOF_WINDOW_MS;
+          const submission = this.db.transaction(() =>
+            this.prepareRequestSubmission(request, operatorId, review, this.frozenRequestChangeEdit(request))).deferred();
+          const decision = this.requestDecision(request, { kind: "approve", approval_digest: digest }, review.proof_digest);
+          const statement = statementBytes(operatorId, { kind: "review_submission", content: reviewSubmissionStatement(submission.content, decision) },
+            issuedAt, randomUUID());
+          const merge = request.type === "merge";
+          const unsigned = merge ? await this.buildReviewedMergeCommit(request, issuedAt, reviewStatementDigest(statement)) : null;
+          if (merge) await this.assertReviewedCandidateCurrent(request);
+          this.assertObservation(request.id, observed);
+          this.assertReviewApproval(request, operatorId, review);
+          if (controller.signal.aborted) throw new SignedActionRefused({ code: "cancelled", detail: "Signing was cancelled." });
+          this.broadcastApprovalPhase(request.id, "awaiting_signature");
+          let expired = false;
+          const expiry = setTimeout(() => { expired = true; controller.abort(); }, OPERATOR_PROOF_WINDOW_MS);
+          const subject = merge ? `merging ${request.head_branch} into ${request.base_branch} of ${request.repo ?? request.cwd}` : `"${request.title}"`;
+          const reason = `approve ${subject} (request ${request.id.slice(0, 8)})`;
+          const signed = await (unsigned
+            ? signing.commitSigner(reason).sign(unsigned, "git", controller.signal)
+            : signing.signWithApprovalKey(OPERATOR_STATEMENT_NAMESPACE, statement, reason, controller.signal)).finally(() => clearTimeout(expiry));
+          if (expired) throw new RequestQueueError("invalid_status", "The approval window closed before Touch ID; approve again.");
+          if (this.disposed || !this.isDbOpen() || controller.signal.aborted) throw new SignedActionRefused({ code: "cancelled", detail: "Signing was cancelled." });
+          if (!signed.ok) throw new SignedActionRefused(signed.error);
+          if (this.now() >= expiresAt || this.approvalDigest(request, review, revision) !== digest ||
+            !authorizedMergeSignerLines(this.db, operatorId, signed.value.credential_id).length) {
+            throw new RequestQueueError("invalid_status", "Operator proof expired or the reviewed request changed; approve the current request again.");
+          }
+          const commitSha = unsigned ? await writeCommitObject(request.cwd!, signedCommitObject(unsigned, signed.value.signature)) : null;
+          const evidence = addAttributionEvidence(this.db, {
+            evidence_method: "credential_signature", credential_id: signed.value.credential_id,
+            details: { auth_request_id: request.id, signer_user_id: operatorId, authorizer_user_id: operatorId, verified: true,
+              signature: signed.value.signature, statement, action_digest: digest,
+              restart_queue_context: this.restartQueueContext(request),
+              reviewed_revision: reviewedRevision, reviewed_proof_digest: review.proof_digest,
+              ...(unsigned
+                ? { namespace: "git", signed_commit_sha: commitSha, commit_payload: unsigned.toString("utf8") }
+                : { namespace: OPERATOR_STATEMENT_NAMESPACE }) },
+          }, this.now());
+          const attestation: SubmissionAttestationClaim = commitSha
+            ? { kind: "merge_commit", evidence_id: evidence.id, commit_sha: commitSha, decision }
+            : { kind: "operator_statement", evidence_id: evidence.id, decision };
+          this.operatorProofs.set(request.id, { digest, evidenceId: evidence.id, credentialId: signed.value.credential_id, userId: operatorId,
+            expiresAt, review, revision, submission, attestation, ...(commitSha ? { mergeSha: commitSha } : {}) });
+          return (await this.approve(request.id, operatorId, turn));
+        });
       } finally {
         this.operatorProofInFlight.delete(request.id);
         this.operatorProofs.delete(request.id);
       }
     } finally { finishObservation(); }
+  }
+
+  /**
+   * Issue 91e9c23 — runs a merge approval as one turn of its repo's execution
+   * chain: it starts once every publication chained before it settles, and
+   * the execution it starts runs within the same turn, so the base it signs
+   * is the base it publishes on. While it waits it reports
+   * `awaiting_publication`, and `signal` rejects it at once and leaves the
+   * turn empty. A request that candidate acceptance applies to does not wait:
+   * the in-flight publication will re-pin its candidate, which acceptance
+   * must pass again before approval.
+   */
+  private onApprovalTurn<T>(request: MandibleRequest, signal: AbortSignal, task: (turn: ApprovalTurn | undefined) => Promise<T>): Promise<T> {
+    if (request.type !== "merge") return task(undefined);
+    return this.reserveRepoAdmission(request, key => {
+      const publishing = this.chainPublications.get(key)?.values().next().value;
+      if (publishing && this.candidateAcceptanceApplies(request)) {
+        throw new RequestQueueError("merge_check_failed",
+          `Request ${publishing.slice(0, 8)} is publishing to this repository; its merge re-pins this candidate, which needs candidate acceptance again before approval. No protected state changed.`);
+      }
+      if (this.executionChains.has(key)) this.broadcastApprovalPhase(request.id, "awaiting_publication");
+      const settled = this.admitPublication(key, request.id);
+      let resolve!: (value: T) => void;
+      let reject!: (error: unknown) => void;
+      const result = new Promise<T>((ok, fail) => { resolve = ok; reject = fail; });
+      const executions: Promise<void>[] = [];
+      const cancel = () => reject(new SignedActionRefused({ code: "cancelled", detail: "Signing was cancelled." }));
+      signal.addEventListener("abort", cancel, { once: true });
+      const approval = this.runOnRepoChain(key, async () => {
+        signal.removeEventListener("abort", cancel);
+        if (signal.aborted) return;
+        try { resolve(await task({ key, adopt: execution => { executions.push(execution); } })); }
+        catch (error) { reject(error); }
+      }).catch(error => { signal.removeEventListener("abort", cancel); reject(error); });
+      // The adopted execution holds the chain as its own turn would, without joining the approval's phase run.
+      const tail = approval.then(() => Promise.all(executions)).then(() => undefined);
+      this.executionChains.set(key, tail);
+      void tail.finally(() => {
+        settled();
+        if (this.executionChains.get(key) === tail) this.executionChains.delete(key);
+      });
+      return result;
+    });
+  }
+
+  /**
+   * Issue 91e9c23 — records a publication admitted to a repo chain, an
+   * approval's turn or an execution; returns the call that settles it.
+   */
+  private admitPublication(key: string, requestId: string): () => void {
+    const publications = this.chainPublications.get(key) ?? new Map<symbol, string>();
+    const admission = Symbol(requestId);
+    publications.set(admission, requestId);
+    this.chainPublications.set(key, publications);
+    return () => {
+      publications.delete(admission);
+      if (!publications.size && this.chainPublications.get(key) === publications) this.chainPublications.delete(key);
+    };
   }
 
   /**
@@ -4832,7 +4917,8 @@ export class RequestQueue {
     })();
   }
 
-  async approve(id: string, approvedByUserId?: string): Promise<MandibleRequest> {
+  /** Completes an operator approval inside `approveAsOperator`; a merge's `turn` is the approval's repo chain turn. */
+  async approve(id: string, approvedByUserId?: string, turn?: ApprovalTurn): Promise<MandibleRequest> {
     const finishObservation = this.beginObservation();
     try {
       await this.reconcilePending();
@@ -4934,7 +5020,7 @@ export class RequestQueue {
       if (Object.keys(executionEnv).length > 0) {
         this.executionEnvs.set(approved.id, executionEnv);
       }
-      await this.executeInBackground(approved);
+      await this.executeInBackground(approved, false, turn);
       const current = this.getRequestById(approved.id);
       return current && (current.status === "approved" || current.status === "pending") ? current : approved;
     } finally { finishObservation(); }
@@ -4962,7 +5048,7 @@ export class RequestQueue {
       await this.assertRequestRepoExecutionCertain(request);
       const mismatch = await this.ungatedCommitMismatch(request, mergeSha);
       if (mismatch) throw new RequestQueueError("invalid_command", `${mismatch} No ref or worktree was changed.`);
-      if (this.restartAdmissionOwner || this.hookManager.selfUpdatesRuntime(request.repo) || (await this.publicationBlockerForRequest(request))) {
+      if (this.restartAdmissionOwner || this.hookManager.selfUpdatesRuntime(request.repo) || (await this.publicationBlockerForRequest(request, "projection"))) {
         throw new RequestQueueError("lifecycle_conflict", "A Mandible update holds publication into this repository; retry the merge after it.");
       }
       this.assertObservation(request.id, observed);
@@ -5123,8 +5209,8 @@ export class RequestQueue {
     ) {
       env.MANDIBLE_REQUEST_PREFLIGHT_BASE_SHA = request.merge_preflight_base_sha!;
       if (request.merge_effective_head_sha) {
-        const check = await this.checkMergeIndependence({ request_id: request.id, repo: request.repo,
-          cwd: request.cwd, base_branch: request.base_branch, head_branch: request.head_branch });
+        const check = await this.checkEffectiveMergeIndependence({ request_id: request.id, repo: request.repo,
+          cwd: request.cwd, base_branch: request.base_branch, head_branch: request.head_branch }, undefined, EXCLUSIVE_READ);
         if (check.status !== "clean" || check.target_head_sha !== request.merge_preflight_base_sha) {
           throw new RequestQueueError("merge_check_failed", check.reason ?? check.conflicts[0]?.message ?? "The frozen merge preflight changed.");
         }
@@ -5166,9 +5252,9 @@ export class RequestQueue {
     if (!await this.mergeCandidateExact(request) || await this.hasNativeMergeHooks(request.cwd)) {
       throw new RequestQueueError("merge_check_failed", "The reviewed merge candidate or native hooks changed.");
     }
-    const checkout = await this.checkMergeWorktreeReady(request.target_repo_root ?? request.cwd!, {
+    const checkout = await this.readCheckout(request.target_repo_root ?? request.cwd!, {
       baseBranch: request.base_branch!, base: request.merge_preflight_base_sha!, target: request.merge_candidate_tree_sha!,
-    });
+    }, EXCLUSIVE_READ);
     if (checkout.status === "error") throw new RequestQueueError("merge_check_failed", checkout.message);
     const signature = await verifyApprovedMerge(this.db, request.cwd, request, signed);
     if (!signature.verified || signature.credential_id !== evidence.credential_id) {
@@ -5237,13 +5323,13 @@ export class RequestQueue {
       );
     }
 
-    const report = (await this.checkMergeIndependence({
+    const report = (await this.checkEffectiveMergeIndependence({
       request_id: request.id,
       repo: request.repo ?? null,
       base_branch: request.base_branch,
       head_branch: request.head_branch,
       cwd: request.cwd,
-    }));
+    }, undefined, EXCLUSIVE_READ));
     if (report.status !== "clean" || !report.target_head_sha) {
       const conflict = report.conflicts[0];
       const files = conflict?.files.length ? ` (${conflict.files.join(", ")})` : "";
@@ -5633,9 +5719,9 @@ export class RequestQueue {
       if (transition.protected_target) refuse("base_transition_unaccounted", { ...detail, transition_reason: transition.reason });
       refuse(transition.reason, detail);
     }
-    const report = preflight ?? (await this.checkMergeIndependence({
+    const report = preflight ?? (await this.checkEffectiveMergeIndependence({
       request_id: request.id, repo: request.repo ?? null, base_branch: baseBranch, head_branch: headBranch, cwd,
-    }));
+    }, undefined, EXCLUSIVE_READ));
     if (report.status === "conflict") {
       const conflict = report.conflicts[0];
       const files = conflict?.files.length ? ` (${conflict.files.join(", ")})` : "";
@@ -6162,6 +6248,7 @@ export class RequestQueue {
    */
   private runOnRepoChain<T>(chainKey: string, task: () => Promise<T>): Promise<T> {
     this.assertRepoExecutionCertain(chainKey);
+    this.countChainTurn(chainKey);
     return this.runOnChain(this.executionChains, chainKey, task);
   }
 
@@ -6412,7 +6499,7 @@ export class RequestQueue {
           await this.assertFrozenDraftBytes(request, drafts, edit.commit_sha);
           const report = await this.checkEffectiveMergeIndependence({
             request_id: request.id, repo: context.repo, cwd: context.cwd, base_branch, head_branch,
-          }, edit.commit_sha);
+          }, edit.commit_sha, EXCLUSIVE_READ);
           if (report.status !== "clean" || !report.target_head_sha) {
             throw new RequestQueueError("merge_check_failed", report.reason ?? report.conflicts[0]?.message ?? "The frozen merge preflight failed.");
           }
@@ -6873,14 +6960,15 @@ export class RequestQueue {
     }
   }
 
-  private async executeInBackground(request: MandibleRequest, fromRestartQueue = false): Promise<void> {
+  /** `turn`, when given, is the approval turn the execution runs within instead of taking a turn of its own. */
+  private async executeInBackground(request: MandibleRequest, fromRestartQueue = false, turn?: ApprovalTurn): Promise<void> {
     if (!fromRestartQueue && this.restartQueueDispatch) await this.restartQueueDispatch;
     return withLedgerMutationActor({ actor_type: "system", attribution: systemAction() },
       () => withRequestOrigin(requestInitiatingOrigin(this.db, request.id),
-        () => this.admitOriginBoundRequest(request)));
+        () => this.admitOriginBoundRequest(request, turn)));
   }
 
-  private async admitOriginBoundRequest(request: MandibleRequest): Promise<void> {
+  private async admitOriginBoundRequest(request: MandibleRequest, approvalTurn?: ApprovalTurn): Promise<void> {
     // Remote-mode requests are executed by an external process — the daemon
     // only manages state transitions. Do not spawn a local executor.
     if (request.execution_mode === "remote") {
@@ -6898,7 +6986,7 @@ export class RequestQueue {
     const admitted = this.executionToken(request.id);
     const predecessor = request.type === "merge" && this.hookManager.selfUpdatesRuntime(request.repo)
       ? await this.hookManager.prepareRuntimePublication({ kind: 'successor_execution', requestId: request.id, pid: process.pid }) : null;
-    const publicationBlocker = predecessor ?? await this.publicationBlockerForRequest(request);
+    const publicationBlocker = predecessor ?? await this.publicationBlockerForRequest(request, approvalTurn ? "exclusive" : "projection");
     if (!this.executionIsCurrent(request.id, admitted)) {
       return;
     }
@@ -6920,7 +7008,9 @@ export class RequestQueue {
     this.queuedAdmissions.add(pendingIdentity.promise);
     try {
       await this.reserveRepoAdmission(request, chainKey => {
-        const prior = this.executionChains.get(chainKey) ?? Promise.resolve();
+        if (approvalTurn && approvalTurn.key !== chainKey) throw new Error("An approval turn must run its execution on its own repo chain.");
+        const prior = approvalTurn ? Promise.resolve() : this.executionChains.get(chainKey) ?? Promise.resolve();
+        const settled = this.admitPublication(chainKey, request.id);
         const turn = new Promise<void>(resolve => {
           const cancel = () => resolve();
           this.phaseAbort.signal.addEventListener("abort", cancel, { once: true });
@@ -6938,7 +7028,7 @@ export class RequestQueue {
               // queue. Re-check admission here so it parks instead of starting.
               const predecessor = request.type === "merge" && this.hookManager.selfUpdatesRuntime(request.repo)
                 ? await this.hookManager.prepareRuntimePublication({ kind: 'successor_execution', requestId: request.id, pid: process.pid }) : null;
-              const queuedPublicationBlocker = predecessor ?? await this.publicationBlockerForRequest(request);
+              const queuedPublicationBlocker = predecessor ?? await this.publicationBlockerForRequest(request, "exclusive");
               if (!this.executionIsCurrent(request.id, admitted)) return;
               if (this.restartAdmissionOwner) {
                 this.queueUnstartedApproval(this.requireRequest(request.id), this.restartAdmissionOwner);
@@ -7067,12 +7157,18 @@ export class RequestQueue {
               this.queuedAdmissions.delete(runPromise);
               if (this.inFlight.get(request.id) === runPromise) this.inFlight.delete(request.id);
               if (this.executionEnvs.get(request.id) === executionEnv) this.executionEnvs.delete(request.id);
+              settled();
             }
           });
-        const tail = runPromise.catch(() => undefined);
-        this.executionChains.set(chainKey, tail);
         this.inFlight.set(request.id, runPromise);
         this.queuedAdmissions.add(runPromise);
+        if (approvalTurn) {
+          approvalTurn.adopt(runPromise.catch(() => undefined));
+          return;
+        }
+        const tail = runPromise.catch(() => undefined);
+        this.countChainTurn(chainKey);
+        this.executionChains.set(chainKey, tail);
         // Bound map growth: drop the chain entry once this settles, but only if no
         // later request has already chained onto it (chain installation is synchronous, so
         // the stored tail is authoritative at this microtask).
@@ -8774,12 +8870,40 @@ export class RequestQueue {
     }
   }
 
-  private async checkMergeWorktreeReady(cwd: string, candidate?: { baseBranch: string; base: string; target: string }): Promise<{ status: "clean" } | { status: "error"; message: string }> {
-    return checkCheckoutReadiness(cwd, candidate, requestGitEnv());
+  /**
+   * Issue 91e9c23 — the one reader of a protected checkout's readiness. An
+   * exclusive read observes the checkout directly. A projection reads only
+   * while the repo's chain is idle and discards a read that a turn started
+   * during, since a publication between its ref advance and its index sync
+   * reads as staged changes; it then reports the request's last idle read of
+   * the same candidate, or a clean checkout when there is none.
+   */
+  private async readCheckout(cwd: string, candidate: CheckoutCandidate | undefined, scope: CheckoutReadScope): Promise<CheckoutReadiness> {
+    if (scope.kind === "exclusive") return checkCheckoutReadiness(cwd, candidate, requestGitEnv());
+    const key = await canonicalRepoKeyForPath(cwd, this.phaseAbort.signal) ?? RequestQueue.UNRESOLVED_CHAIN_KEY;
+    const candidateKey = JSON.stringify([cwd, candidate ?? null]);
+    const retained = (): CheckoutReadiness => (scope.requestId && this.idleCheckoutReads.get(scope.requestId)?.get(candidateKey)) || { status: "clean" };
+    if (this.executionChains.has(key)) return retained();
+    const turns = this.chainTurns.get(key) ?? 0;
+    const read = await checkCheckoutReadiness(cwd, candidate, requestGitEnv());
+    if (this.executionChains.has(key) || (this.chainTurns.get(key) ?? 0) !== turns) return retained();
+    if (scope.requestId) this.retainIdleCheckoutRead(scope.requestId, candidateKey, read);
+    return read;
   }
 
-  private checkCheckoutSync(cwd: string, baseBranch: string, base: string, target: string): Promise<{ status: "clean" } | { status: "error"; message: string }> {
-    return this.checkMergeWorktreeReady(cwd, { baseBranch, base, target });
+  private retainIdleCheckoutRead(requestId: string, candidateKey: string, read: CheckoutReadiness): void {
+    const pending = new Set((this.db.prepare(`SELECT id FROM requests WHERE status = 'pending' AND id IN (${
+      [requestId, ...this.idleCheckoutReads.keys()].map(() => "?").join(",")})`).all(requestId, ...this.idleCheckoutReads.keys()) as Array<{ id: string }>).map(row => row.id));
+    for (const id of this.idleCheckoutReads.keys()) if (!pending.has(id)) this.idleCheckoutReads.delete(id);
+    if (!pending.has(requestId)) return;
+    const reads = this.idleCheckoutReads.get(requestId) ?? new Map<string, CheckoutReadiness>();
+    reads.set(candidateKey, read);
+    this.idleCheckoutReads.set(requestId, reads);
+  }
+
+  /** Issue 91e9c23 — records a turn installed on a repo chain, which invalidates projection reads in progress. */
+  private countChainTurn(key: string): void {
+    this.chainTurns.set(key, (this.chainTurns.get(key) ?? 0) + 1);
   }
 
   private async createSyntheticMergeCommit(
@@ -8868,13 +8992,13 @@ export class RequestQueue {
         continue;
       }
       const observed = this.observationToken(current.id, current);
-      const report = (await this.checkMergeIndependence({
+      const report = (await this.checkEffectiveMergeIndependence({
         request_id: current.id,
         repo: current.repo,
         base_branch: current.base_branch,
         head_branch: current.head_branch,
         cwd: current.cwd ?? completed.cwd,
-      }));
+      }, undefined, EXCLUSIVE_READ));
       if (this.observationToken(current.id) !== observed) continue;
       if (report.status === "conflict") {
         const conflict = report.conflicts[0];

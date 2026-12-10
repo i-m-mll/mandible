@@ -26,6 +26,8 @@ import { createLedgerIssue as createSharedLedgerIssue, createMigratedDb as creat
 import { advanceMainViaAuthorizedMerge, commitOnBranch, configureSigningCredential, createRequestCheckRepo, createMigratedDb, createQueue, executionEvidenceChain, git, registerWorkRepo, uniqueMissingPath, waitForStatus, writeFile } from "./helpers/request-queue-fixtures.js";
 import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { approveAsFixtureOperator, fixtureOperatorSigning, operatorCaller, SoftwareOperatorSigner } from "./helpers/operator-signing-fixtures.js";
+import { ScriptedSigner } from "./helpers/approval-gate-rig.js";
+import { testCandidatePublication } from "./helpers/request-delivery-fixtures.js";
 
 function createMigratedDbWithAgent() {
   return createSharedMigratedDb({
@@ -56,7 +58,7 @@ describe("request queue", () => {
       writeFile(repo, "shared.txt", "Unstaged edit added during review\n");
       writeFile(repo, "notes.txt", "Staged edit added during review\n"); git(repo, ["add", "notes.txt"]);
       const index = fs.readFileSync(path.join(repo, ".git", "index"));
-      const blocker = await queue.publicationBlockerForRequest(request);
+      const blocker = await queue.publicationBlockerForRequest(request, "projection");
       expect(blocker).toMatchObject({ code: "checkout_not_ready" });
       expect(blocker!.message).toContain(fs.realpathSync(repo));
       expect(blocker!.message).not.toContain("shared.txt");
@@ -558,5 +560,161 @@ describe("request queue", () => {
       (await queue.dispose());
       db.close();
     }
+  });
+});
+
+describe("approval behind a same-repo publication", () => {
+  type Step = "before_ref" | "after_ref" | "after_sync";
+  type Gate = { at: Step; reached: Promise<void>; release(): void; pass(): Promise<void> };
+
+  function rig() {
+    const repo = createRequestCheckRepo();
+    const db = createMigratedDb();
+    for (const branch of ["feature/a", "feature/b", "feature/c"]) commitOnBranch(repo, branch, { [`${branch.slice(8)}.txt`]: `${branch}\n` });
+    registerWorkRepo(db, repo);
+    const { operatorId } = configureSigningCredential(db, repo);
+    const signer = new ScriptedSigner();
+    const phases: Array<{ request_id: string; phase: string }> = [];
+    const gates = new Map<string, Gate>();
+    const merges = new Map<string, string>();
+    const queue: RequestQueue = new RequestQueue({
+      db, hookManager: createNoopHookManager(), backgroundMaintenance: false, operatorSigning: fixtureOperatorSigning(db, signer),
+      broadcast: (event) => { if (event.event === "request:approval_phase") phases.push(event.data as { request_id: string; phase: string }); },
+      executor: async (options) => {
+        const publication = testCandidatePublication(db, repo, (await queue.getRequest(options.request_id))!);
+        const gate = gates.get(options.request_id);
+        const pause = async (step: Step) => { if (gate?.at === step) await gate.pass(); };
+        await pause("before_ref");
+        publication.advanceRef();
+        await pause("after_ref");
+        publication.syncCheckout();
+        await pause("after_sync");
+        merges.set(options.request_id, publication.mergeSha);
+        options.onOutput?.({ request_id: options.request_id, stream: "stderr", text: publication.output, timestamp: Date.now() });
+        return { exit_code: 0, signal: null, stdout: "", stderr: publication.output, output: publication.output, started_at: Date.now(), finished_at: Date.now() };
+      },
+    });
+    const hold = (id: string, at: Step): Gate => {
+      let reached!: () => void;
+      let release!: () => void;
+      const released = new Promise<void>(resolve => { release = resolve; });
+      const gate: Gate = { at, reached: new Promise<void>(resolve => { reached = resolve; }), release, pass: () => { reached(); return released; } };
+      gates.set(id, gate);
+      return gate;
+    };
+    const submit = (branch: string) => queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", command: `mandible auth merge ${branch} --into main`,
+      title: `Merge ${branch}`, cwd: repo, repo: path.basename(repo), base_branch: "main", head_branch: branch,
+      merge_head_sha: git(repo, ["rev-parse", branch]) });
+    const approve = (id: string) => queue.approveAsOperator(id, operatorCaller(operatorId), queue.lifecycleRevision(id)!);
+    const awaiting = (id: string) => waitUntil(() => phases.some(p => p.request_id === id && p.phase === "awaiting_publication"), `${id} to await publication`);
+    const dispose = async () => { for (const gate of gates.values()) gate.release(); await queue.dispose(); db.close(); fs.rmSync(repo, { recursive: true, force: true }); };
+    return { repo, db, queue, signer, phases, merges, operatorId, hold, submit, approve, awaiting, dispose };
+  }
+
+  it.each(["before_ref", "after_ref", "after_sync"] as const)("approves B on A's merge when A is held %s", async (step) => {
+    const r = rig();
+    try {
+      const a = await r.submit("feature/a");
+      const b = await r.submit("feature/b");
+      const gate = r.hold(a.id, step);
+      await r.approve(a.id);
+      await gate.reached;
+      const approving = r.approve(b.id);
+      await r.awaiting(b.id);
+      expect(r.signer.touches).toHaveLength(1);
+      gate.release();
+      await approving;
+      await waitForStatus(r.queue, b.id, "completed");
+      expect(r.signer.touches).toHaveLength(2);
+      expect(r.phases.filter(p => p.request_id === b.id).map(p => p.phase)).toEqual(["awaiting_publication", "updating_candidate", "awaiting_signature"]);
+      expect(git(r.repo, ["rev-parse", "main"])).toBe(r.merges.get(b.id));
+      expect(git(r.repo, ["rev-parse", "main^1"])).toBe(r.merges.get(a.id));
+    } finally { await r.dispose(); }
+  });
+
+  it("publishes B on the base it signed when another approval is admitted during its signature", async () => {
+    const r = rig();
+    try {
+      const b = await r.submit("feature/b");
+      const c = await r.submit("feature/c");
+      const base = git(r.repo, ["rev-parse", "main"]);
+      const sheet = r.signer.block();
+      const approvingB = r.approve(b.id);
+      await sheet.entered;
+      const approvingC = r.approve(c.id);
+      await r.awaiting(c.id);
+      sheet.release();
+      await Promise.all([approvingB, approvingC]);
+      await waitForStatus(r.queue, c.id, "completed");
+      expect((await r.queue.getRequest(b.id))!.status).toBe("completed");
+      expect(git(r.repo, ["rev-parse", `${r.merges.get(b.id)}^1`])).toBe(base);
+      expect(git(r.repo, ["rev-parse", `${r.merges.get(c.id)}^1`])).toBe(r.merges.get(b.id));
+      expect(git(r.repo, ["rev-parse", "main"])).toBe(r.merges.get(c.id));
+    } finally { await r.dispose(); }
+  });
+
+  it("cancels an approval waiting behind a publication without signing", async () => {
+    const r = rig();
+    try {
+      const a = await r.submit("feature/a");
+      const b = await r.submit("feature/b");
+      const gate = r.hold(a.id, "after_ref");
+      await r.approve(a.id);
+      await gate.reached;
+      const approving = r.approve(b.id);
+      await r.awaiting(b.id);
+      r.queue.cancelOperatorProof(b.id, r.operatorId);
+      await expect(approving).rejects.toMatchObject({ refusal: { code: "cancelled" } });
+      expect((await r.queue.getRequest(b.id))!.status).toBe("pending");
+      gate.release();
+      await waitForStatus(r.queue, a.id, "completed");
+      await r.approve(b.id);
+      await waitForStatus(r.queue, b.id, "completed");
+      expect(r.signer.touches).toHaveLength(2);
+    } finally { await r.dispose(); }
+  });
+
+  it("projects a pending merge's checkout blocker only from reads no publication overlapped", async () => {
+    const r = rig();
+    try {
+      const a = await r.submit("feature/a");
+      const b = await r.submit("feature/b");
+      const blocker = async () => (await r.queue.publicationBlockersForRequests([(await r.queue.getRequest(b.id))!], "projection")).get(b.id);
+      let gate = r.hold(a.id, "after_ref");
+      await r.approve(a.id);
+      await gate.reached;
+      expect(git(r.repo, ["diff", "--cached", "--name-only"])).toContain("a.txt");
+      expect(await blocker()).toBeNull();
+      gate.release();
+      await waitForStatus(r.queue, a.id, "completed");
+
+      const c = await r.submit("feature/c");
+      writeFile(r.repo, "notes.txt", "staged\n");
+      git(r.repo, ["add", "notes.txt"]);
+      await waitUntil(async () => (await blocker())?.code === "checkout_not_ready", "an idle read of the staged change");
+      git(r.repo, ["reset", "-q", "notes.txt"]);
+      gate = r.hold(c.id, "before_ref");
+      await r.approve(c.id);
+      await gate.reached;
+      expect(await blocker()).toMatchObject({ code: "checkout_not_ready" });
+      gate.release();
+      await waitForStatus(r.queue, c.id, "completed");
+      await waitUntil(async () => (await blocker()) === null, "an idle read of the clean checkout");
+    } finally { await r.dispose(); }
+  });
+
+  it("refuses at once to approve behind a publication a merge that needs candidate acceptance", async () => {
+    const r = rig();
+    try {
+      const a = await r.submit("feature/a");
+      const b = await r.submit("feature/b");
+      const gate = r.hold(a.id, "after_ref");
+      await r.approve(a.id);
+      await gate.reached;
+      (r.queue as unknown as { candidateAcceptanceApplies(request: { id: string }): boolean }).candidateAcceptanceApplies = request => request.id === b.id;
+      await expect(r.approve(b.id)).rejects.toMatchObject({ code: "merge_check_failed", message: expect.stringContaining(a.id.slice(0, 8)) });
+      expect(r.signer.touches).toHaveLength(1);
+      expect((await r.queue.getRequest(b.id))!.status).toBe("pending");
+    } finally { await r.dispose(); }
   });
 });

@@ -290,14 +290,15 @@ describe("request queue", () => {
         const originalPin = request.merge_candidate_pin_sha!;
         advanceMainViaAuthorizedMerge(db, repo, "feature/sibling", "merge-race-sibling");
 
-        const realCheck = queue.checkMergeIndependence.bind(queue);
-        vi.spyOn(queue, "checkMergeIndependence").mockImplementation(async (input) => {
+        const preflight = queue as unknown as { checkEffectiveMergeIndependence: (...args: unknown[]) => Promise<unknown> };
+        const realCheck = preflight.checkEffectiveMergeIndependence.bind(queue);
+        vi.spyOn(preflight, "checkEffectiveMergeIndependence").mockImplementation(async (...input) => {
           // The base moves again after provenance verification but before the
           // recompute preflight resolves it.
           writeFile(repo, "race.txt", "race\n");
           git(repo, ["add", "."]);
           git(repo, ["commit", "-m", "raced base move"]);
-          return (await realCheck(input));
+          return (await realCheck(...input));
         });
 
         await expect(approveFixtureRequest(queue, request.id)).rejects.toThrow(STRICT_MESSAGE);
@@ -334,9 +335,10 @@ describe("request queue", () => {
         const reviewedHead = request.merge_head_sha!;
         advanceMainViaAuthorizedMerge(db, repo, "feature/sibling", "merge-head-race-sibling");
 
-        const realCheck = queue.checkMergeIndependence.bind(queue);
-        vi.spyOn(queue, "checkMergeIndependence").mockImplementation(async (input) => {
-          const report = (await realCheck(input));
+        const preflight = queue as unknown as { checkEffectiveMergeIndependence: (...args: unknown[]) => Promise<unknown> };
+        const realCheck = preflight.checkEffectiveMergeIndependence.bind(queue);
+        vi.spyOn(preflight, "checkEffectiveMergeIndependence").mockImplementation(async (...input) => {
+          const report = (await realCheck(...input));
           // The head ref moves after recompute verification.
           git(repo, ["checkout", "feature/head-race"]);
           writeFile(repo, "late.txt", "late\n");

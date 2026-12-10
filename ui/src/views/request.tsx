@@ -98,6 +98,7 @@ import {
   type RequestPublicationBlocker,
   type ProtectedBaseAudit,
   requestKindName,
+  APPROVAL_PHASES,
 } from '../../../src/contracts';
 import { RequestChangeBreakdown } from './RequestChangeBreakdown';
 import { useEntityRoute } from '../hooks/useEntityRoute';
@@ -2385,8 +2386,9 @@ export function RequestQueueView({
   useEffect(() => {
     const listener = (event: Event) => {
       const detail = (event as CustomEvent<{ request_id?: unknown; phase?: unknown }>).detail;
-      if (typeof detail?.request_id !== 'string' || (detail.phase !== 'updating_candidate' && detail.phase !== 'awaiting_signature')) return;
-      signingStep(detail.request_id, detail.phase);
+      const phase = APPROVAL_PHASES.find((known) => known === detail?.phase);
+      if (typeof detail?.request_id !== 'string' || !phase) return;
+      signingStep(detail.request_id, phase);
     };
     window.addEventListener('request:approval_phase', listener);
     return () => window.removeEventListener('request:approval_phase', listener);

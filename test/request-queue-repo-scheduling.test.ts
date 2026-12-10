@@ -117,19 +117,20 @@ describe("RequestQueue per-repo canonical identity (ded17e6)", () => {
       }));
 
       await approveFixtureRequest(queue, req1.id);
-      await approveFixtureRequest(queue, req2.id);
+      // req2's approval (alias path → same canonical repo) waits for req1's publication.
+      const approving2 = approveFixtureRequest(queue, req2.id);
       await waitFor(() => g.started.length === 1);
       expect(g.started).toEqual([req1.id]);
 
       g.release(req1.id);
       await waitForStatus(queue, req1.id, "completed");
+      await approving2;
       await waitFor(() => g.started.length === 2);
-      // req2 (alias path → same canonical repo) ran only after req1 finished.
       expect(g.started).toEqual([req1.id, req2.id]);
       expect(g.runningAtStart.get(req2.id)).toEqual([]);
 
       g.release(req2.id);
-      await waitForStatus(queue, req2.id, "failed");
+      await waitForStatus(queue, req2.id, "completed");
       (await queue.dispose());
     } finally {
       db.close();

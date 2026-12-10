@@ -150,10 +150,10 @@ describe("runtime handoff lock gate", () => {
   it("blocks other self-updates but not the request whose update holds the lock", async () => {
     const request = await submit();
     const other = holdHandoffLock("installing");
-    expect(await queue.publicationBlockerForRequest(request)).toMatchObject({ code: "runtime_handoff_lock" });
+    expect(await queue.publicationBlockerForRequest(request, "projection")).toMatchObject({ code: "runtime_handoff_lock" });
     fs.unlinkSync(other.lockPath);
     holdHandoffLock("installing", false, request.id);
-    expect(await queue.publicationBlockerForRequest(request)).toBeNull();
+    expect(await queue.publicationBlockerForRequest(request, "projection")).toBeNull();
   });
 
   it("accepts isolated candidates under failed production history while preserving publication exclusion", async () => {
@@ -168,7 +168,7 @@ describe("runtime handoff lock gate", () => {
     });
 
     const original = await submit();
-    expect(await queue.publicationBlockerForRequest(original)).toEqual(check.publication_blocker);
+    expect(await queue.publicationBlockerForRequest(original, "projection")).toEqual(check.publication_blocker);
     await waitUntilPasses(() => expect(runs).toHaveLength(1));
 
     git(repo, ["checkout", "feature/self-update"]);
@@ -470,7 +470,7 @@ describe("candidate acceptance gate", () => {
     if (!absent.ok) throw new Error(absent.refusal.message);
     inspector.mockResolvedValue({ ok: true, observations: [absent.observation] });
     const message = "The production backend is not running, so its update cannot start yet.";
-    expect(await queue.publicationBlockerForRequest((await queue.getRequest(request.id))!)).toEqual({ code: "missing_definition", message });
+    expect(await queue.publicationBlockerForRequest((await queue.getRequest(request.id))!, "projection")).toEqual({ code: "missing_definition", message });
     await expect(approveAsFixtureOperator(queue, request.id, operatorId)).rejects.toThrow(message);
     expect((await queue.getRequest(request.id))!.status).toBe("pending");
     expect(await acceptanceOf(request.id)).toMatchObject({ state: "passed" });
@@ -497,7 +497,7 @@ describe("candidate acceptance gate", () => {
     runs[0]!.settle({ status: "passed", result: { status: "passed" }, error: null });
     await queue.drainCandidateAcceptances();
     expect(await acceptanceOf(request.id)).toMatchObject({ state: "passed" });
-    expect(await queue.publicationBlockerForRequest((await queue.getRequest(request.id))!)).toBeNull();
+    expect(await queue.publicationBlockerForRequest((await queue.getRequest(request.id))!, "projection")).toBeNull();
     await queue.runCandidateAcceptance((await queue.getRequest(request.id))!);
     expect(runs).toHaveLength(1);
 
@@ -510,11 +510,17 @@ describe("candidate acceptance gate", () => {
     let release!: () => void;
     const busy = new Promise<void>(resolve => { release = resolve; });
     await execution.reserveRepoAdmission((await queue.getRequest(request.id))!, key => { execution.executionChains.set(key, busy); });
-    await approveAsFixtureOperator(queue, request.id, operatorId);
-    expect((await queue.getRequest(request.id))!.status).toBe("executing");
-    expect(execution.executor).not.toHaveBeenCalled();
-    // The state is observed again when this request reaches its execution turn.
+    const phases: unknown[] = [];
+    const events = queue as unknown as { broadcast(event: { event: string; data: unknown }): void };
+    const broadcast = events.broadcast;
+    events.broadcast = event => { broadcast(event); if (event.event === "request:approval_phase") phases.push(event.data); };
+    // The approval takes its turn after the chain's earlier work; the state is observed again then.
+    const approving = approveAsFixtureOperator(queue, request.id, operatorId);
+    await waitUntilPasses(() => expect(phases).toContainEqual({ request_id: request.id, phase: "awaiting_publication" }));
+    expect((await queue.getRequest(request.id))!.status).toBe("pending");
     release();
+    await approving;
+    expect((await queue.getRequest(request.id))!.status).toBe("executing");
     await waitUntilPasses(() => expect(execution.executor).toHaveBeenCalledTimes(1));
     expect((await queue.getRequest(request.id))!.last_executed_at).not.toBeNull();
   });
@@ -596,7 +602,7 @@ describe("candidate acceptance gate", () => {
     fs.unlinkSync(lock.lockPath);
     await queue.refreshPendingCandidates();
     expect(runs).toHaveLength(1);
-    expect(await queue.publicationBlockerForRequest((await queue.getRequest(request.id))!)).toBeNull();
+    expect(await queue.publicationBlockerForRequest((await queue.getRequest(request.id))!, "projection")).toBeNull();
   });
 
   it("skips documentation-only changes on submission, startup, manual runs, summaries, and approval", async () => {
