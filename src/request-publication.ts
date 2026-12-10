@@ -1,6 +1,6 @@
 import { mutateSpaceRecord } from "./spaces/mutation-history.js";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync } from "./sync-child.js";
 import { realpathSync } from "node:fs";
 import type { Db } from "./db.js";
 import type { MandibleRequest } from "./types.js";

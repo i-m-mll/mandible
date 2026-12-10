@@ -218,6 +218,7 @@ import type {
   RequestSummary,
   SseEvent
 } from "./types.js";
+import { attribute } from "./main-thread-work.js";
 
 // Pending approvals are human-cadence, not machine-cadence — the queue is
 // async by design, so the default TTL gives a week rather than a day.
@@ -1394,8 +1395,8 @@ export class RequestQueue {
    * work a trigger should have done and reports what it finds.
    */
   private startPeriodicChecks(): void {
-    const every = (intervalMs: number, check: () => Promise<void>) => {
-      const timer = setInterval(async () => {
+    const every = (label: string, intervalMs: number, check: () => Promise<void>) => {
+      const timer = setInterval(attribute(label, async () => {
         if (this.disposed || !this.isDbOpen()) {
           this.stopPeriodicChecks();
           return;
@@ -1409,12 +1410,12 @@ export class RequestQueue {
           }
           throw error;
         }
-      }, intervalMs);
+      }), intervalMs);
       timer.unref();
       return timer;
     };
-    this.pendingCheckTimer = every(PENDING_CHECK_INTERVAL_MS, () => this.reconcilePending());
-    this.backstopTimer = every(BACKSTOP_INTERVAL_MS, () => this.runBackstop());
+    this.pendingCheckTimer = every("timer:request_pending_check", PENDING_CHECK_INTERVAL_MS, () => this.reconcilePending());
+    this.backstopTimer = every("timer:request_backstop", BACKSTOP_INTERVAL_MS, () => this.runBackstop());
   }
 
   private stopPeriodicChecks(): void {
@@ -1474,10 +1475,10 @@ export class RequestQueue {
   private scheduleRetry(key: string, failures: number, retry: () => void): void {
     const delay = RETRY_DELAYS_MS[failures - 1];
     if (delay === undefined || this.disposed || this.retries.has(key)) return;
-    const timer = setTimeout(() => {
+    const timer = setTimeout(attribute("timer:request_retry", () => {
       this.retries.delete(key);
       if (!this.disposed && this.isDbOpen()) retry();
-    }, delay);
+    }), delay);
     timer.unref();
     this.retries.set(key, timer);
   }
@@ -1529,7 +1530,7 @@ export class RequestQueue {
    */
   private armHandoffPoll(): void {
     if (!this.backgroundMaintenance || this.handoffPoll || this.disposed) return;
-    this.handoffPoll = setInterval(() => void this.pollHandoff(), HANDOFF_POLL_INTERVAL_MS);
+    this.handoffPoll = setInterval(attribute("timer:request_handoff_poll", () => void this.pollHandoff()), HANDOFF_POLL_INTERVAL_MS);
     this.handoffPoll.unref();
   }
 

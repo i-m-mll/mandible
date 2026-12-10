@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { SessionRegistry } from "./registry.js";
 import type { Logger, NavMetadataStatus } from "./types.js";
+import { attribute } from "./main-thread-work.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -68,9 +69,9 @@ export class NavMetadataEnricher {
     if (this.timer) {
       return;
     }
-    this.timer = setInterval(() => {
+    this.timer = setInterval(attribute("timer:nav_enrichment", () => {
       void this.tick();
-    }, POLL_INTERVAL_MS);
+    }), POLL_INTERVAL_MS);
     if (typeof this.timer === "object" && "unref" in this.timer) {
       this.timer.unref();
     }

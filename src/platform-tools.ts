@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "./sync-child.js";
 
 /** Native text diff adapter. Windows packaging must provide this role before enabling revision diffs. */
 export function nativeRevisionDiff(oldFile: string, newFile: string, oldLabel: string, newLabel: string):

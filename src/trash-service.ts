@@ -21,6 +21,7 @@ import {
   readIgnoredPolicy,
   type IgnoredFile,
 } from "./trash-ignored.js";
+import { attribute } from "./main-thread-work.js";
 
 export const TRASH_RETENTION_POLICY = "trash-retention.v1";
 export const DEFAULT_TRASH_RETENTION_DAYS = 30;
@@ -1766,8 +1767,8 @@ export function startTrashGcScheduler(
       });
     }
   };
-  trashGcStartupTimer = setTimeout(() => void run(), options.startupDelayMs ?? 10_000);
-  trashGcTimer = setInterval(() => void run(), options.intervalMs ?? 60 * 60 * 1_000);
+  trashGcStartupTimer = setTimeout(attribute("timer:trash_gc", () => void run()), options.startupDelayMs ?? 10_000);
+  trashGcTimer = setInterval(attribute("timer:trash_gc", () => void run()), options.intervalMs ?? 60 * 60 * 1_000);
   trashGcStartupTimer.unref?.();
   trashGcTimer.unref?.();
 }

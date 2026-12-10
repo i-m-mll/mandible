@@ -4,7 +4,7 @@
  * recording it binds exactly the (commit, blob) a viewer was shown.
  */
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "./sync-child.js";
 import fs from "node:fs";
 import { commitArtifactSourceMove, getArtifactCurrentSource, planArtifactSourceMove, sourceKey,
   type ArtifactLifecycleErrorCode } from "./artifact-source.js";

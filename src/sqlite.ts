@@ -4,7 +4,9 @@ import { assertNotProductionDbUnderTest } from "../cli/production-db-guard.cjs";
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { spawnSync } from "./sync-child.js";
+import { timeBlocking } from "./main-thread-work.js";
 
 interface NativeStatement {
   sourceSQL: string;
@@ -76,25 +78,28 @@ function rowForApplication(row: any): any {
 export class SqliteStatement<Params = unknown> {
   declare readonly parameterType?: Params;
   private readonly bindings: SqliteBindings;
+  private readonly sql: string;
   constructor(private readonly native: NativeStatement) {
-    this.bindings = new SqliteBindings(native.sourceSQL);
+    this.sql = native.sourceSQL;
+    this.bindings = new SqliteBindings(this.sql);
     native.setReadBigInts(true);
     native.setAllowBareNamedParameters(false);
     native.setAllowUnknownNamedParameters(false);
   }
-  get(...values: any[]): any { return sqliteCall(() => rowForApplication(this.native.get(...this.bindings.resolve(values)))); }
-  all(...values: any[]): any[] { return sqliteCall(() => this.native.all(...this.bindings.resolve(values)).map(rowForApplication)); }
+  get(...values: any[]): any { return timeBlocking(() => sqliteCall(() => rowForApplication(this.native.get(...this.bindings.resolve(values)))), this.sql); }
+  all(...values: any[]): any[] { return timeBlocking(() => sqliteCall(() => this.native.all(...this.bindings.resolve(values)).map(rowForApplication)), this.sql); }
   run(...values: any[]) {
-    return sqliteCall(() => {
+    return timeBlocking(() => sqliteCall(() => {
       const result = this.native.run(...this.bindings.resolve(values));
       return { changes: Number(result.changes), lastInsertRowid: valueForApplication(result.lastInsertRowid) as number | bigint };
-    });
+    }), this.sql);
   }
   *iterate(...values: any[]): Iterable<any> {
-    const iterator = sqliteCall(() => this.native.iterate(...this.bindings.resolve(values))[Symbol.iterator]());
+    const sql = this.sql;
+    const iterator = timeBlocking(() => sqliteCall(() => this.native.iterate(...this.bindings.resolve(values))[Symbol.iterator]()), sql);
     try {
       for (;;) {
-        const item = sqliteCall(() => iterator.next());
+        const item = timeBlocking(() => sqliteCall(() => iterator.next()), sql);
         if (item.done) return;
         yield rowForApplication(item.value);
       }
@@ -143,7 +148,7 @@ export default class SqliteDatabase {
   get inTransaction() { return this.native.isTransaction; }
   get open() { return this.native.isOpen; }
   close() { this.statements.clear(); return sqliteCall(() => this.native.close()); }
-  exec(sql: string): this { sqliteCall(() => this.native.exec(sql)); return this; }
+  exec(sql: string): this { timeBlocking(() => sqliteCall(() => this.native.exec(sql)), sql); return this; }
   prepare(sql: string): SqliteStatement { return new SqliteStatement(sqliteCall(() => this.native.prepare(sql))); }
   /** A statement prepared once per connection for this SQL text; for hot paths with constant SQL. Do not change its return mode. */
   statement(sql: string): SqliteStatement {

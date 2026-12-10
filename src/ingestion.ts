@@ -61,6 +61,7 @@ import { backfillClaudeSubagentSpawnersOnce } from "./conversations/subagent-spa
 import { backfillConversationEffortOnce } from "./conversations/effort-backfill.js";
 import { backfillConversationForkOriginOnce } from "./conversations/fork-origin-backfill.js";
 import { sparseConversationBlockId } from "./conversations/structure-cache.js";
+import { attribute } from "./main-thread-work.js";
 
 // --- Watch configuration ---
 
@@ -271,7 +272,7 @@ function defaultRecursiveWatchFactory(
   base: string,
   listener: (eventType: string, filename: string | Buffer | null) => void,
 ): fs.FSWatcher {
-  return fs.watch(base, { recursive: true, persistent: true }, listener);
+  return fs.watch(base, { recursive: true, persistent: true }, attribute("watch:conversation_sources", listener));
 }
 
 /**
@@ -294,11 +295,11 @@ function createChokidarPerFileWatcher(
       return !matchesGlob(watchedPath);
     },
   });
-  const onWatchedFileEvent = (filePath: string) => {
+  const onWatchedFileEvent = attribute("watch:conversation_sources", (filePath: string) => {
     if (matchesGlob(filePath)) {
       handlers.onFile(filePath);
     }
-  };
+  });
   fallback.on("add", onWatchedFileEvent);
   fallback.on("change", onWatchedFileEvent);
   fallback.on("unlink", onWatchedFileEvent);
@@ -469,13 +470,13 @@ function superviseWatchRoot(root: WatchRoot, ctx: WatchSupervisorContext): RootS
       platform: ctx.platform,
     });
     ctx.onDegraded(root.base, reason);
-    pollTimer = setInterval(() => {
+    pollTimer = setInterval(attribute("timer:ingestion_degraded_poll", () => {
       if (closed) return;
       // One cheap re-attach attempt per tick; if it fails, keep ingestion alive
       // at a bounded cadence by asking the caller to reconcile.
       if (attach()) return;
       ctx.onDegraded(root.base, "degraded_poll");
-    }, ctx.degradedPollIntervalMs);
+    }), ctx.degradedPollIntervalMs);
     unrefTimer(pollTimer);
   };
 
@@ -502,11 +503,11 @@ function superviseWatchRoot(root: WatchRoot, ctx: WatchSupervisorContext): RootS
     const delay = ctx.retryDelaysMs[retryIndex];
     retryIndex += 1;
     clearRetry();
-    retryTimer = setTimeout(() => {
+    retryTimer = setTimeout(attribute("timer:ingestion_watcher_retry", () => {
       retryTimer = null;
       if (closed) return;
       if (!attach()) scheduleRetryOrFallback();
-    }, delay);
+    }), delay);
     unrefTimer(retryTimer);
   }
 
@@ -798,9 +799,9 @@ export function startBackgroundIngestion():void {
   scheduleReconcile(true);
 
   // Periodic reconciliation
-  reconcileTimer = setInterval(() => {
+  reconcileTimer = setInterval(attribute("timer:ingestion_reconcile", () => {
     scheduleReconcile();
-  }, RECONCILE_INTERVAL_MS);
+  }), RECONCILE_INTERVAL_MS);
   if (typeof reconcileTimer === "object" && "unref" in reconcileTimer) {
     reconcileTimer.unref();
   }
@@ -1176,14 +1177,14 @@ function debouncedIngest(filePath: string): void {
   const existing = debounceTimers.get(filePath);
   if (existing) clearTimeout(existing);
 
-  const timer = setTimeout(() => {
+  const timer = setTimeout(attribute("timer:ingestion_debounce", () => {
     if (!isCurrentIngestionRun(runToken)) {
       debounceTimers.delete(filePath);
       return;
     }
     debounceTimers.delete(filePath);
     enqueueIngest(filePath, runToken);
-  }, DEBOUNCE_MS);
+  }), DEBOUNCE_MS);
 
   debounceTimers.set(filePath, timer);
 }
@@ -1215,10 +1216,10 @@ function enqueueIngest(filePath: string, runToken = ingestionRunToken): void {
 function scheduleWatcherRetry(filePath: string, runToken: number): void {
   if (watcherRetryAttempted.has(filePath) || !isCurrentIngestionRun(runToken)) return;
   watcherRetryAttempted.add(filePath);
-  const timer = setTimeout(() => {
+  const timer = setTimeout(attribute("timer:ingestion_reparse_retry", () => {
     watcherRetryTimers.delete(filePath);
     enqueueIngest(filePath, runToken);
-  }, REQUESTED_REPARSE_RETRY_MS);
+  }), REQUESTED_REPARSE_RETRY_MS);
   watcherRetryTimers.set(filePath, timer);
 }
 

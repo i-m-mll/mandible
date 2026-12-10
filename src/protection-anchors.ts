@@ -12,7 +12,7 @@
  * files that can make Git state other parents than the commits do (replace
  * objects, grafts, a shallow file) and the fetching of missing objects.
  */
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "./sync-child.js";
 import { observeChild } from "./child-observation.js";
 import { realpathSync, statSync } from "node:fs";
 import path from "node:path";

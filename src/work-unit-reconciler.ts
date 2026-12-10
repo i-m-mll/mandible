@@ -11,6 +11,7 @@ import { freshSessionAliasResolver } from "./session-liveness.js";
 import type { Logger } from "./types.js";
 import type { WorkUnitSessionResolver } from "./work-unit-utils.js";
 import { listLocalBranches } from "./repo-scanner.js";
+import { attribute } from "./main-thread-work.js";
 
 /**
  * Result of looking for a request that explains a missing branch.
@@ -57,7 +58,7 @@ export class WorkUnitReconciler {
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.reconcile(), RECONCILE_INTERVAL_MS);
+    this.timer = setInterval(attribute("timer:work_unit_reconcile", () => void this.reconcile()), RECONCILE_INTERVAL_MS);
     if (typeof this.timer === "object" && "unref" in this.timer) {
       this.timer.unref();
     }

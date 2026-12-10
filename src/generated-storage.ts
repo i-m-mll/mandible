@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { runSupervisedCommand } from '../scripts/process-group-supervisor.mjs';
 import type { GeneratedStorageOutcome, GeneratedStorageState, StorageRow } from './generated-storage-incident.js';
+import { attribute } from "./main-thread-work.js";
 
 export const STORAGE_PASS_INTERVAL_MS = 60 * 60 * 1000;
 export const PREVIEW_WORKTREE_CHECK_MS = 60 * 1000;
@@ -69,11 +70,11 @@ export class GeneratedStorageMaintenance {
 
   start(): void {
     if (this.stopped || this.hourly) return;
-    this.hourly = setInterval(() => this.enqueue(), STORAGE_PASS_INTERVAL_MS);
+    this.hourly = setInterval(attribute("timer:generated_storage", () => this.enqueue()), STORAGE_PASS_INTERVAL_MS);
     this.hourly.unref();
     const { worktrees } = this;
     if (worktrees) {
-      this.worktreeCheck = setInterval(() => this.checkWorktrees(worktrees), PREVIEW_WORKTREE_CHECK_MS);
+      this.worktreeCheck = setInterval(attribute("timer:generated_storage_worktrees", () => this.checkWorktrees(worktrees)), PREVIEW_WORKTREE_CHECK_MS);
       this.worktreeCheck.unref();
     }
     this.enqueue();

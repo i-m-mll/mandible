@@ -139,6 +139,7 @@ import {
   restartAvailabilityInstanceKey,
 } from "./restart-availability.js";
 import { DEFAULT_BACKEND_PORT } from "./canonical-origin.js";
+import { attribute } from "./main-thread-work.js";
 
 let startupInfo: StartupCommitInfo | null = null;
 
@@ -613,7 +614,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   // silently (e.g., due to an OS-level error that didn't emit an 'error'
   // event) while SSE streams keep the process alive.
   const eventLoopStallIncident = operationalMutationsAllowed ? new EventLoopStallIncident(db, logger) : null;
-  const healthCheckTimer = setInterval(() => {
+  const healthCheckTimer = setInterval(attribute("timer:health_window", () => {
     const intervalEndedAt = Date.now();
     memoryDiagnostics.sample(intervalEndedAt);
     const eventLoopWindow = eventLoopDiagnostics.sample(intervalEndedAt);
@@ -624,7 +625,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
       });
       process.exit(1);
     }
-  }, 30_000);
+  }), 30_000);
   if (typeof healthCheckTimer === "object" && "unref" in healthCheckTimer) {
     healthCheckTimer.unref();
   }

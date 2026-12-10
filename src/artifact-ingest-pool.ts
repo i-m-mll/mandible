@@ -1,6 +1,7 @@
 import os from "node:os";
 import { Worker } from "node:worker_threads";
 import { ArtifactAttachmentError, borrowArtifactAttachment, isOpenedArtifactAttachment, type AttachmentIdentity, type OpenedArtifactAttachment } from "./artifact-attachment.js";
+import { attribute } from "./main-thread-work.js";
 
 // Bounded worker pool that moves artifact-ingest file reads AND hashing off the
 // main thread. The audit (perf umbrella c16807e, issue aadf45e) traced repeated
@@ -138,7 +139,7 @@ class ArtifactIngestPool {
 
   private spawnWorker(): void {
     const worker = new Worker(WORKER_SOURCE, { eval: true });
-    worker.on("message", (message: PoolJobResponse) => this.onMessage(worker, message));
+    worker.on("message", attribute("artifact_ingest_worker:result", (message: PoolJobResponse) => this.onMessage(worker, message)));
     worker.on("error", (error) => this.onWorkerError(worker, error));
     worker.on("exit", (code) => this.onWorkerExit(worker, code));
     // An idle worker must never keep the event loop alive on its own: a CLI or

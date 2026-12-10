@@ -7,6 +7,7 @@ import type { Db } from "./db.js";
 import type { Logger, LogLevel } from "./types.js";
 import { stderrLogRotationRecord } from "./stderr-log-chain.js";
 import { getMandibleCacheDir } from "./platform-paths.js";
+import { attribute } from "./main-thread-work.js";
 
 const LEVELS: LogLevel[] = ["debug", "info", "warn", "error"];
 const DEFAULT_LOG_FILE_PATH = path.join(getMandibleCacheDir(), "launchd-stderr.log");
@@ -216,13 +217,13 @@ class DaemonLogger {
   }
 
   private startTimers(): void {
-    this.flushTimer = setInterval(() => this.flush(), this.flushIntervalMs);
+    this.flushTimer = setInterval(attribute("timer:log_flush", () => this.flush()), this.flushIntervalMs);
     if (typeof this.flushTimer === "object" && "unref" in this.flushTimer) {
       this.flushTimer.unref();
     }
-    this.rotationTimer = setInterval(() => {
+    this.rotationTimer = setInterval(attribute("timer:log_rotation", () => {
       this.rotateOwnedLogs();
-    }, this.rotationCheckMs);
+    }), this.rotationCheckMs);
     if (typeof this.rotationTimer === "object" && "unref" in this.rotationTimer) {
       this.rotationTimer.unref();
     }
@@ -531,9 +532,9 @@ export function startDaemonLogRetention(
     if (stopped) {
       return;
     }
-    timer = setTimeout(() => {
+    timer = setTimeout(attribute("timer:log_retention", () => {
       inFlight = run().finally(() => { inFlight = null; });
-    }, delayMs);
+    }), delayMs);
     if (typeof timer === "object" && "unref" in timer) {
       timer.unref();
     }

@@ -4,6 +4,7 @@ import type { SSEEvent, SseEvent, StartupCommitInfo } from "./types.js";
 import type { ResolvedClientIdentity } from "./server.js";
 import { getDb } from "./db.js";
 import { isSpaceEvent, type SpaceEvent } from "./spaces/events.js";
+import { attribute, runAs } from "./main-thread-work.js";
 
 const MAX_CLIENT_BUFFER_BYTES = 1024 * 1024;
 
@@ -26,7 +27,7 @@ export class SseManager {
   /** Start periodic heartbeat comments to keep connections alive. */
   startHeartbeat(intervalMs = 15_000): void {
     if (this.heartbeatTimer) return;
-    this.heartbeatTimer = setInterval(() => {
+    this.heartbeatTimer = setInterval(attribute("timer:sse_heartbeat", () => {
       const comment = `: heartbeat ${Date.now()}\n\n`;
       for (const client of this.clients) {
         this.writeClient(client, comment);
@@ -41,7 +42,7 @@ export class SseManager {
         data: { timestamp: Date.now() },
         timestamp: new Date().toISOString(),
       });
-    }, intervalMs);
+    }), intervalMs);
     // Ensure the timer doesn't prevent process exit
     if (this.heartbeatTimer && typeof this.heartbeatTimer === "object" && "unref" in this.heartbeatTimer) {
       this.heartbeatTimer.unref();
@@ -82,17 +83,19 @@ export class SseManager {
   }
 
   broadcast(event: SSEEvent): void {
-    const parsed = parseDomainEvent(event);
-    if (!parsed.ok) throw new Error(parsed.error);
-    const payload = `data: ${JSON.stringify(event)}\n\n`;
-    for (const client of this.clients) {
-      if (client.topics.length > 0 && !matchesTopic(event.type, client.topics)) {
-        continue;
+    runAs(`sse:${event.type}`, () => {
+      const parsed = parseDomainEvent(event);
+      if (!parsed.ok) throw new Error(parsed.error);
+      const payload = `data: ${JSON.stringify(event)}\n\n`;
+      for (const client of this.clients) {
+        if (client.topics.length > 0 && !matchesTopic(event.type, client.topics)) {
+          continue;
+        }
+        this.writeClient(client, payload);
       }
-      this.writeClient(client, payload);
-    }
-    for (const observer of this.observers) observer(event.type);
-    for (const observer of this.eventObservers) observer(event);
+      for (const observer of this.observers) observer(event.type);
+      for (const observer of this.eventObservers) observer(event);
+    });
   }
 
   /** Observe the type of every broadcast event; returns the disposer. */

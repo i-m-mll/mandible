@@ -9,6 +9,7 @@ import { executionOutboxRejectedDir, listExecutionOutbox } from "./session-execu
 import { requirePrivateDirectory } from "./local-api-socket.js";
 import type { Logger } from "./types.js";
 import { raiseDaemonIncident } from "./operational-incidents.js";
+import { attribute } from "./main-thread-work.js";
 
 const nativeText = z.string().min(1).max(256).refine((value) => value.trim().length > 0);
 const optionalText = z.string().nullable().optional();
@@ -171,7 +172,7 @@ export class SessionExecutionOutbox {
   start(): void {
     requirePrivateDirectory(this.dir);
     requirePrivateDirectory(executionOutboxRejectedDir(this.dir));
-    this.watcher = fs.watch(this.dir, { persistent: false }, () => this.schedule());
+    this.watcher = fs.watch(this.dir, { persistent: false }, attribute("watch:session_execution_outbox", () => this.schedule()));
     this.watcher.on("error", (error) => this.fail("drain_failed", "session_execution_outbox_watch_failed", { error: String(error) }));
     this.drain();
   }

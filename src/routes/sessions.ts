@@ -3,6 +3,7 @@ import { responsibilityActor } from "../responsibility.js";
 import { getDb } from "../db.js";
 import { resolveId, resolveSessionRef } from "../entity-refs.js";
 import { navigateToSession } from "../navigate.js";
+import { execFileSync, spawnSync } from "../sync-child.js";
 import {
   readPidStarts,
   SessionRegistry,
@@ -302,7 +303,6 @@ export function registerSessionRoutes(
     const pid = session.pid;
     const app = session.app || "claude";
     try {
-      const { execFileSync, spawnSync } = require("child_process") as typeof import("child_process");
       const tty = execFileSync("ps", ["-p", String(pid), "-o", "tty="], {
         encoding: "utf8",
         timeout: 1000,
