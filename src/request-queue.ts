@@ -535,6 +535,18 @@ export interface CodexArchiveReplayResult {
  * reviewed base when that base is unborn (issue c8817ff), and as absent
  * otherwise.
  */
+/**
+ * The head branch commit a ref read proves for a pending merge: a commit, `null`
+ * when the branch is gone, or `undefined` when the read cannot tell. A missing
+ * head is proof of deletion only when the same read listed the base branch,
+ * which a pending merge's target always has (issue 543ec2d).
+ */
+function provenHead(refs: ReadonlyMap<string, string>, request: Pick<MandibleRequest, "base_branch" | "head_branch">): string | null | undefined {
+  const head = refs.get(`refs/heads/${request.head_branch}`);
+  if (head) return head;
+  return refs.has(`refs/heads/${request.base_branch}`) ? null : undefined;
+}
+
 function targetRefValue(read: string | null | undefined, reviewedBase: string | null | undefined): string | null {
   return read ?? (reviewedBase && isUnbornBase(reviewedBase) ? reviewedBase : null);
 }
@@ -5574,7 +5586,8 @@ export class RequestQueue {
     const refs = await readCommitRefs(request.cwd, [
       `refs/heads/${request.base_branch}`, `refs/heads/${request.head_branch}`, this.mergeCandidateRef(request.id), ...(edit ? [edit] : []),
     ]);
-    const head = refs.get(`refs/heads/${request.head_branch}`) ?? null;
+    const head = provenHead(refs, request);
+    if (head === undefined) throw new Error(`The ref read in ${request.cwd} did not list base branch ${request.base_branch}`);
     if (head !== request.merge_head_sha) return { kind: "head", head };
     if (edit && refs.get(edit) !== request.merge_effective_head_sha) return { kind: "edit" };
     if (refs.get(this.mergeCandidateRef(request.id)) !== request.merge_candidate_pin_sha) return { kind: "pin" };
@@ -6875,23 +6888,24 @@ export class RequestQueue {
   /**
    * Issue 52da308 — a pending merge request's head branch is at its reviewed
    * head (`merge_head_sha`). Every pending local merge whose head branch moved
-   * or was deleted returns to its agent. A checkout whose refs cannot be read
-   * leaves its requests pending; their review blocker names the fault.
+   * or was deleted returns to its agent. A checkout whose refs cannot be read,
+   * or a read that cannot prove a branch deleted, leaves its requests pending;
+   * their review blocker names the fault.
    */
   private async returnMovedHeads(): Promise<void> {
     if (!this.allowExternalEffects) return;
     const requests = (this.db.prepare(`SELECT id FROM requests WHERE status = 'pending'
-      AND merge_head_sha IS NOT NULL AND head_branch IS NOT NULL AND cwd IS NOT NULL`).all() as Array<{ id: string }>)
+      AND merge_head_sha IS NOT NULL AND head_branch IS NOT NULL AND base_branch IS NOT NULL AND cwd IS NOT NULL`).all() as Array<{ id: string }>)
       .map(({ id }) => this.requireRequest(id))
       .filter(request => request.type === "merge" && request.execution_mode !== "remote");
     const byCheckout = new Map<string, MandibleRequest[]>();
     for (const request of requests) byCheckout.set(request.cwd!, [...byCheckout.get(request.cwd!) ?? [], request]);
     await Promise.all([...byCheckout].map(async ([cwd, checkout]) => {
-      const refs = await readCommitRefs(cwd, checkout.map(request => `refs/heads/${request.head_branch}`)).catch(() => null);
+      const refs = await readCommitRefs(cwd, checkout.flatMap(request => [`refs/heads/${request.base_branch}`, `refs/heads/${request.head_branch}`])).catch(() => null);
       if (!refs) return;
       for (const request of checkout) {
-        const head = refs.get(`refs/heads/${request.head_branch}`) ?? null;
-        if (head !== request.merge_head_sha) this.returnHeadMoved(request, head);
+        const head = provenHead(refs, request);
+        if (head !== undefined && head !== request.merge_head_sha) this.returnHeadMoved(request, head);
       }
     }));
   }
