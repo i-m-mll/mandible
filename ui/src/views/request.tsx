@@ -45,7 +45,8 @@ import type { MarkdownPreviewPolicy } from '../components/markdown/preview';
 
 import { linkifyResourceRefs as linkifyArtifactRefs } from '../resource-refs';
 import { routeWithParams, shortRouteId } from '../routing';
-import { SignedActionNotice, signedActionTip, submissionEvidence, useSignedActions, type SignedActions } from '../components/shared/SignedAction';
+import { actionErrorApplies, requestActionError, type RequestActionError as ActionError } from './request-action-error';
+import { SignedActionNotice, SignedActionPending, signedActionTip, submissionEvidence, useSignedActions, type SignedActions } from '../components/shared/SignedAction';
 import { formatRelativeTime } from '../lib/format';
 import { createCoalescedRefresh } from '../lib/coalesced-refresh';
 import { renderInlineMarkdown, renderMarkdown, stripMarkdownText } from '../lib/markdown';
@@ -79,7 +80,6 @@ import {
   type AttributionReadProjection,
   type MergeSignatureClaim,
   type ApprovalTier,
-  ApiError,
   type InstanceInfo,
   type ReadUserIdentity,
   requestApprovalReview, type ShownRequestApproval,
@@ -123,10 +123,13 @@ type RequestActionRetry =
   | { kind: 'acceptance' }
   | { kind: 'veto'; action: RequestAction; vetoed: boolean };
 
-type RequestActionError = {
-  message: string;
-  code: string | null;
-  retry: RequestActionRetry;
+type RequestActionError = ActionError<RequestActionRetry>;
+
+const ACTION_ERROR_TITLE: Record<RequestActionRetry['kind'], string> = {
+  approve: 'Approval failed',
+  retry: 'Retry failed',
+  acceptance: 'Acceptance rerun failed',
+  veto: 'Veto failed',
 };
 
 export type { RequestType } from '../../../src/contracts';
@@ -2405,7 +2408,23 @@ export function RequestQueueView({
     setActionLists((prev) => new Map(prev).set(requestId, reconcileAction(prev.get(requestId), action)));
   }, []);
 
+  const queueRows = useMemo(() => [...queue, ...(historyQueue ?? [])], [queue, historyQueue]);
+  const queueRowsRef = useRef(queueRows);
+  queueRowsRef.current = queueRows;
   const [actionErrors, setActionErrors] = useState<Map<string, RequestActionError>>(() => new Map());
+  // An action error belongs to the request state it was raised against; once the request moves on, it no longer applies.
+  useEffect(() => {
+    setActionErrors((prev) => {
+      if (prev.size === 0) return prev;
+      const rows = new Map(queueRows.map((row) => [getRequestId(row), row]));
+      let next: Map<string, RequestActionError> | null = null;
+      for (const [id, error] of prev) {
+        const row = rows.get(id);
+        if (row && !actionErrorApplies(error, row)) (next ??= new Map(prev)).delete(id);
+      }
+      return next ?? prev;
+    });
+  }, [queueRows]);
   const clearActionError = useCallback((requestId: string) => {
     setActionErrors((prev) => {
       if (!prev.has(requestId)) return prev;
@@ -2421,13 +2440,8 @@ export function RequestQueueView({
     fallback: string,
     retry: RequestActionRetry,
   ) => {
-    const message = error instanceof Error ? error.message : fallback;
-    const code = error instanceof ApiError ? error.code : null;
-    setActionErrors((prev) => {
-      const next = new Map(prev);
-      next.set(requestId, { message, code, retry });
-      return next;
-    });
+    const acceptance = queueRowsRef.current.find((row) => getRequestId(row) === requestId)?.candidate_acceptance?.state ?? null;
+    setActionErrors((prev) => new Map(prev).set(requestId, requestActionError(error, fallback, retry, acceptance)));
   }, []);
 
   const runAction = useCallback(
@@ -2592,7 +2606,6 @@ export function RequestQueueView({
     }
   }, [handleApprove, handleRerunAcceptance, handleRetry, handleToggleActionVeto]);
 
-  const queueRows = useMemo(() => [...queue, ...(historyQueue ?? [])], [queue, historyQueue]);
   const requestQuery = useEntityQuery(APPROVAL_DECLARATION, requestSearch, queueRows, projectLabel, setRequestSearch);
   const filterMode = requestQuery.filter.values.queue?.[0] ?? 'all';
 
@@ -2922,6 +2935,7 @@ export function RequestQueueView({
     return (
       <div className="request-actions">
         {rerunAcceptance}
+        <SignedActionPending state={signed.states.get(id)} onCancel={() => signed.cancel(id)} />
         <span className="request-action-tip" tabIndex={approveBlocked ? 0 : undefined} {...appTip(approvalTip)}>
           <button type="button" className="btn btn--success" disabled={Boolean(approveBlocked)}
             onClick={() => {
@@ -3055,24 +3069,26 @@ export function RequestQueueView({
               history={isHistory}
               branchMerged={isHistory && !isFailed && isBranchMerged(request, branchesByRepo)}
               executionOutput={outputs[id]}
-              notice={signed.states.has(id) ? (
+              notice={signed.states.get(id)?.kind === 'refused' ? (
                 <SignedActionNotice state={signed.states.get(id)} source="request:signed-action"
-                  onCancel={() => signed.cancel(id)} onDismiss={() => signed.dismiss(id)} />
-              ) : actionError ? (
+                  onDismiss={() => signed.dismiss(id)} />
+              ) : actionError && !signed.states.has(id) ? (
                 <DetailPaneNotice
                   severity="error"
                   density="compact"
-                  title={actionError.retry.kind === 'acceptance' ? 'Acceptance rerun failed' : 'Approval action failed'}
+                  title={ACTION_ERROR_TITLE[actionError.retry.kind]}
                   actions={(
                     <>
-                      <button
-                        type="button"
-                        className="btn btn--ghost"
-                        disabled={inFlight.has(id)}
-                        onClick={() => retryActionError(id, actionError.retry)}
-                      >
-                        Retry
-                      </button>
+                      {actionError.retryable && (
+                        <button
+                          type="button"
+                          className="btn btn--ghost"
+                          disabled={inFlight.has(id)}
+                          onClick={() => retryActionError(id, actionError.retry)}
+                        >
+                          Retry
+                        </button>
+                      )}
                       <ContextualAction
                         aria-label="Dismiss request error"
                         title="Dismiss request error"

@@ -34,6 +34,7 @@ export type SigningRefusalCode =
   | ApprovalKeyUnavailable
   | "bootstrap_confirmation_required"
   | "cancelled"
+  | "timed_out"
   | "signing_in_progress"
   | "signing_failed"
   | "untrusted_signature"
@@ -43,6 +44,9 @@ export interface SigningRefusal {
   code: SigningRefusalCode;
   detail: string;
 }
+
+/** The Touch ID sheet was not answered within the signing window. */
+export const TOUCH_ID_TIMED_OUT: SigningRefusal = { code: "timed_out", detail: "The Touch ID sheet timed out. Nothing was signed or changed." };
 
 export type Signed<T> = { ok: true; value: T } | { ok: false; error: SigningRefusal };
 

@@ -294,11 +294,32 @@ describe('RequestQueueView daemon readiness gate', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Approve/ }));
     const cancel = await screen.findByRole('button', { name: 'Cancel' });
     expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('status')).toBeNull();
     fireEvent.click(cancel);
     expect(received?.aborted).toBe(true);
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull());
-    expect(screen.queryByText('Approval action failed')).toBeNull();
+    expect(screen.queryByText('Signing cancelled')).toBeNull();
+    expect(screen.queryByText('Approval failed')).toBeNull();
     expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('keeps a refused approval until the request moves past the revision it was refused at', async () => {
+    const refusal = new ApiError('The reviewed content changed. The requester must submit a new revision of this request.', 422, null,
+      { request: { lifecycle_revision: 3, status: 'pending' }, refusal: { reason: 'head_branch_moved', remedy: 'new_revision' } });
+    const props = {
+      historyQueue: [], outputs: {}, selectedRequestId: 'req-1', daemonReady: true, instance: requestMainInstance,
+      onApprove: vi.fn(() => Promise.reject(refusal)), onReject: () => undefined, onRetry: () => undefined, onDismiss: () => undefined,
+    };
+    const { rerender } = render(<RequestQueueView {...props} queue={[pendingRequest]} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Approve/ }));
+    const notice = await screen.findByText(refusal.message);
+    expect(within(notice.closest('.detail-pane-notice') as HTMLElement).queryByRole('button', { name: 'Retry' })).toBeNull();
+
+    rerender(<RequestQueueView {...props} queue={[{ ...pendingRequest, lifecycle_revision: 3, updated_at: 2 }]} />);
+    expect(screen.queryByText(refusal.message)).not.toBeNull();
+
+    rerender(<RequestQueueView {...props} queue={[{ ...pendingRequest, lifecycle_revision: 4, updated_at: 3 }]} />);
+    await waitFor(() => expect(screen.queryByText(refusal.message)).toBeNull());
   });
 
   it('sends a signed approval to Settings when Touch ID is not set up', async () => {

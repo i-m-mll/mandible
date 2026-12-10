@@ -35,7 +35,7 @@ import {
 import { useRouteLoad, useViewActive } from '../../app-shell';
 import { appTip } from '../../components/shared/AppHoverTips';
 import { DetailHeaderIdentity, IdentityEvidenceMark } from '../../components/shared/DetailHeaderIdentity';
-import { SignedActionNotice, signedActionTip, submissionEvidence, useSignedActions } from '../../components/shared/SignedAction';
+import { SignedActionNotice, SignedActionPending, signedActionTip, submissionEvidence, useSignedActions } from '../../components/shared/SignedAction';
 import type { SubmissionAttestationView } from '../../../../src/feedback/review-attestation';
 import { DetailPaneHeader } from '../../components/shared/DetailPaneHeader';
 import { DetailPaneFooter } from '../../components/shared/DetailPaneFooter';
@@ -755,7 +755,7 @@ export function BriefingDocumentRenderer({
       ariaBusy={load.loading}
       notice={<>
         <SignedActionNotice state={signed.states.get(briefingId)} source="briefing:signed-action"
-          onCancel={() => signed.cancel(briefingId)} onDismiss={() => signed.dismiss(briefingId)} />
+          onDismiss={() => signed.dismiss(briefingId)} />
         {load.error || exportError || mutationError || (round && !round.valid) || documentFailure ? (
         <DetailPaneNotice severity="error" density="compact" title="Briefing needs attention">
           {[
@@ -802,6 +802,7 @@ export function BriefingDocumentRenderer({
                 + (round.standing_notes?.filter(note => !note.resolved).length ?? 0)
               } />}
               {unsentPrior && <StatusIndicator entry={STATES.briefingAnnotations.unsentPrior} display="icon" />}
+              <SignedActionPending state={signed.states.get(briefingId)} onCancel={() => signed.cancel(briefingId)} />
               {round.valid && !round.selected_submission_overlay && <DetailPaneIconAction className="briefing-send" label={pendingAnnotations.length ? `Send (${pendingAnnotations.length})` : 'Send'}
                 tip={sendRestriction ?? signedActionTip('send')} aria-disabled={submitDisabled} aria-busy={busy}
                 onClick={() => { if (!submitDisabled) void submit(); }}>

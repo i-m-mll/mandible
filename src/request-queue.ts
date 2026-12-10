@@ -26,7 +26,7 @@ import { listActiveRequests, mapRow, parseChangeReport } from "./request-row.js"
 import { listRequestHistorySummaries } from "./ledger-reads/request-history.js";
 import { forEachInEventLoopSlices } from "./event-loop-slices.js";
 import { assertRequestPublication, bindRequestPublication } from "./request-publication.js";
-import { OPERATOR_STATEMENT_NAMESPACE, statementBytes, type OperatorSigningAuthority } from "./operator-signing/authority.js";
+import { OPERATOR_STATEMENT_NAMESPACE, TOUCH_ID_TIMED_OUT, statementBytes, type OperatorSigningAuthority } from "./operator-signing/authority.js";
 import { reviewedMergeMessage, reviewStatementDigest, withReviewTrailer } from "./feedback/review-attestation.js";
 import { SignedActionRefused } from "./operator-signing/http.js";
 import { buildCommit, commitTime, defaultMergeMessage, signedCommitObject, writeCommitObject } from "./commit-object.js";
@@ -119,6 +119,7 @@ import { REQUEST_HOOK_ENV_ALLOWLIST, RequestHookManager, type PlannedRequestHook
 import { getMandibleCacheDir, getMandibleHome, getUserHome } from "./platform-paths.js";
 import {
   describeRecomputeRefusal,
+  type ClassifiedRefusal,
   type RecomputeRefusal,
 } from "./request-recompute-refusal.js";
 import { canonicalRepoKeyForPath, observeRepoIdentities, RepoIdentityReadSetChanged, requestRepoMatcher, type RepoIdentityObservation, type RequestRepoMatcher } from "./repo-identity.js";
@@ -423,18 +424,27 @@ export class RequestQueueError extends Error {
   readonly code: "not_found" | "invalid_status" | "invalid_command" | "issue_accounting_refused" | "merge_conflict" | "merge_check_failed" | "requester_control_required" | "action_disposition_required" | "target_mismatch" | "custody_required" | "custody_conflict" | "lifecycle_precondition_required" | "lifecycle_conflict" | "recovery_refused" | "operator_required" | "approval_required";
   readonly status?: RequestStatus;
   readonly details?: unknown;
+  /** Set when an approval-time recompute refused: why, and the one remedy that applies. */
+  readonly refusal?: ClassifiedRefusal;
 
   constructor(
     code: RequestQueueError["code"],
     message: string,
     status?: RequestStatus,
-    details?: unknown
+    details?: unknown,
+    refusal?: ClassifiedRefusal,
   ) {
     super(message);
     this.code = code;
     this.status = status;
     this.details = details;
+    this.refusal = refusal;
   }
+}
+
+function recomputeRefused(refusal: RecomputeRefusal): RequestQueueError {
+  const { reason, remedy, message } = describeRecomputeRefusal(refusal);
+  return new RequestQueueError("merge_check_failed", message, undefined, undefined, { reason, remedy });
 }
 
 export interface RequestMergeCheckInput {
@@ -4564,7 +4574,7 @@ export class RequestQueue {
       // Issue 08a5f04 — when only the base advanced, the reviewed content is
       // unchanged, so the candidate is recomputed against the current base
       // within this approval.
-      if (!recompute) throw new RequestQueueError("merge_check_failed", this.describeRecomputeRefusal(null));
+      if (!recompute) throw recomputeRefused({ reason: "candidate_stale_after_signing" });
       this.broadcastApprovalPhase(request.id, "updating_candidate");
       request = (await this.recomputeStaleCandidateInPhase(request, "approve"));
       observed = this.observationToken(request.id, request);
@@ -4715,7 +4725,7 @@ export class RequestQueue {
           const signed = await (unsigned
             ? signing.commitSigner(reason).sign(unsigned, "git", controller.signal)
             : signing.signWithApprovalKey(OPERATOR_STATEMENT_NAMESPACE, statement, reason, controller.signal)).finally(() => clearTimeout(expiry));
-          if (expired) throw new RequestQueueError("invalid_status", "The approval window closed before Touch ID; approve again.");
+          if (expired) throw new SignedActionRefused(TOUCH_ID_TIMED_OUT);
           if (this.disposed || !this.isDbOpen() || controller.signal.aborted) throw new SignedActionRefused({ code: "cancelled", detail: "Signing was cancelled." });
           if (!signed.ok) throw new SignedActionRefused(signed.error);
           if (this.now() >= expiresAt || this.approvalDigest(request, review, revision) !== digest ||
@@ -4855,7 +4865,7 @@ export class RequestQueue {
       const signed = await this.operatorSigning.commitSigner(directCommitReason(staged, message))
         .sign(unsigned, "git", controller.signal)
         .finally(() => { clearTimeout(expiry); signal?.removeEventListener("abort", cancel); });
-      if (expired) throw new RequestQueueError("invalid_status", "The approval window closed before Touch ID. Nothing was committed.");
+      if (expired) throw new SignedActionRefused(TOUCH_ID_TIMED_OUT);
       if (this.disposed || !this.isDbOpen() || controller.signal.aborted) throw new SignedActionRefused({ code: "cancelled", detail: "Signing was cancelled." });
       if (!signed.ok) throw new SignedActionRefused(signed.error);
       const credentialId = signed.value.credential_id;
@@ -5686,7 +5696,7 @@ export class RequestQueue {
     try {
       if (preflight) return (await this.recomputeStaleCandidateInPhase(request, trigger, preflight));
       return await this.reserveRepoAdmission(request, key => {
-        if (this.executionChains.has(key)) throw new RequestQueueError("merge_check_failed", this.describeRecomputeRefusal({ reason: "execution_chain_busy" }));
+        if (this.executionChains.has(key)) throw recomputeRefused({ reason: "execution_chain_busy" });
         return this.recomputeStaleCandidateInPhase(request, trigger);
       });
     } finally { finishObservation(); }
@@ -5695,7 +5705,7 @@ export class RequestQueue {
   private async recomputeStaleCandidateInPhase(request: MandibleRequest, trigger: string, preflight?: RequestMergeCheckReport): Promise<MandibleRequest> {
     const observed = this.observationToken(request.id, request);
     const refuse: (reason: string, detail?: Record<string, unknown>) => never = (reason, detail) => {
-      throw new RequestQueueError("merge_check_failed", this.describeRecomputeRefusal({ reason, ...(detail ? { detail } : {}) }));
+      throw recomputeRefused({ reason, ...(detail ? { detail } : {}) });
     };
     if (this.strictPinRequested(request)) refuse("strict_pin_requested");
     const missing = [
@@ -6053,10 +6063,6 @@ export class RequestQueue {
     );
   }
 
-  private describeRecomputeRefusal(refusal: RecomputeRefusal | null): string {
-    return describeRecomputeRefusal(refusal);
-  }
-
   /**
    * Issue 08a5f04 (review F1) — the merge commit a completed successful queue
    * merge recorded, from non-forgeable sources only. Prefers the immutable
@@ -6138,7 +6144,7 @@ export class RequestQueue {
       requestLog("warn", "request_merge_candidate_repin_failed", {
         subsystem: "request", request_id: request.id, base_sha: targetHeadSha, reason,
       });
-      throw new RequestQueueError("merge_check_failed", this.describeRecomputeRefusal({ reason: "repin_failed", detail: { repin_reason: reason } }));
+      throw recomputeRefused({ reason: "repin_failed", detail: { repin_reason: reason } });
     };
     const context = { cwd: request.cwd, target_repo_root: request.target_repo_root, repo: request.repo, ...freeze?.context };
     const { cwd, target_repo_root: root } = context;

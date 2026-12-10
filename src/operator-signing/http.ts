@@ -14,7 +14,7 @@ export function signedOrThrow<T>(signed: Signed<T>): T {
   return signed.value;
 }
 
-export function sendSigningRefusal(res: ResponseLike, refusal: SigningRefusal): void {
+export function sendSigningRefusal(res: ResponseLike, refusal: SigningRefusal, extra: Record<string, unknown> = {}): void {
   res.status(refusal.code === "untrusted_signature" ? 403 : refusal.code === "signing_failed" ? 502 : 409)
-    .json({ error: refusal.detail, code: `operator_signature_${refusal.code}` });
+    .json({ error: refusal.detail, code: `operator_signature_${refusal.code}`, ...extra });
 }

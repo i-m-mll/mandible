@@ -137,7 +137,7 @@ describe("merge target protection", () => {
       writeFile(f.repo, "rogue.txt", "rogue\n");
       git(f.repo, ["add", "rogue.txt"]);
       git(f.repo, ["-c", "commit.gpgsign=false", "commit", "-m", "Rogue unsigned commit"]);
-      await expect(approveFixtureRequest(f.queue, request.id)).rejects.toThrow(/Refusal: base_transition_unaccounted/);
+      await expect(approveFixtureRequest(f.queue, request.id)).rejects.toMatchObject({ refusal: { reason: "base_transition_unaccounted" } });
       expect(f.calls).toHaveLength(0);
     } finally {
       await f.cleanup();
@@ -157,7 +157,7 @@ describe("merge target protection", () => {
       git(f.repo, ["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "Rogue unsigned commit"]);
       f.protectMainAt(tip);
       git(f.repo, ["replace", "--graft", tip, reviewed, git(f.repo, ["rev-parse", "main"])]);
-      await expect(approveFixtureRequest(f.queue, request.id)).rejects.toThrow(/Refusal: base_transition_unaccounted/);
+      await expect(approveFixtureRequest(f.queue, request.id)).rejects.toMatchObject({ refusal: { reason: "base_transition_unaccounted" } });
       expect(f.calls).toHaveLength(0);
     } finally {
       await f.cleanup();
