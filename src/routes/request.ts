@@ -11,6 +11,7 @@ import { exactAgentRef } from "../ambient-provider-identity.js";
 import { responsibilityActor, sessionResponsibilityActor } from "../responsibility.js";
 import { describeCustodyHolder } from "../work-unit-custody.js";
 import type { LedgerReader } from "../ledger-reads/index.js";
+import { detectMergeTarget } from "../ledger-reads/request-check.js";
 import { REQUEST_TYPES, EXTERNAL_EDITOR_SETTING } from "../contracts.js";
 import { RequestQueue, RequestQueueError, publicationBlockerFor } from "../request-queue.js";
 import { readGitFilePair } from "../git-change-review.js";
@@ -22,9 +23,7 @@ import { latestRequestReturnCause, listRequestExecutionAttempts } from "../reque
 import { composeMergeMessage, requestDescriptionRequirement, commitSubjectRequirement } from "../request-change-message.js";
 import {
   computeRequestMergeReviewMetadata,
-  defaultMergeTarget,
   describeGitFailure,
-  normalizeExistingPath,
   probeRepoRootFromGitCommonDir,
   resolveRequestMergeExecutionContext,
 } from "../request-context.js";
@@ -43,15 +42,13 @@ import {
 import { attributionForRequest, ClientAuthzError, isUserRequest, requireAttribution, requireOperator } from "../client-auth/authz.js";
 import type { EvidenceMethod } from "../users/types.js";
 import { SignedActionRefused, sendSigningRefusal } from "../operator-signing/http.js";
-import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { readBody, sendUnexpectedError } from "./http.js";
 import { UserRegistryError } from "../users/store.js";
 import { globalCapabilityRoute } from "../permissions/routes.js";
 import { resolveProjectRef } from "../ledger/project-registry.js";
-import { createApprovalProjectResolver } from "../ledger/resource-projects.js";
-import { creationTags, detailTags, filterByTag, tagCreated, tagFilter, withTags } from "../tags/entity-payload.js";
-import { readEntityTags, type TagWrite } from "../tags/store.js";
+import { creationTags, detailTags, tagCreated } from "../tags/entity-payload.js";
+import type { TagWrite } from "../tags/store.js";
 import { tagActor } from "./tags.js";
 import {
   isPersistentIabPreviewBranch,
@@ -154,16 +151,15 @@ export function registerRequestRoutes(
     }
     try {
       const actions = normalizeRequestActionInputs(body.actions);
-      const resolved = resolveRequestCheckPayload(db, payload);
-      const target = { ...resolved, target_repo_root: resolved.cwd ? (await probeRepoRootFromGitCommonDir(resolved.cwd)).root : null };
-      requestQueue.assertRepoNamesTarget(target);
+      const { input: resolved, mismatch, gated } = await reader.run("request_check_target", { payload, asked: body.approval_required === true });
+      if (mismatch) throw new RequestQueueError("target_mismatch", mismatch);
       const report = (await requestQueue.checkMergeIndependence(resolved));
       const preview = await requestQueue.previewIssueAccounting(resolved, report, actions);
       const narrativeProblems = typeof body.narrative === "string" ? await requestCheckNarrativeProblems(db, resolved, body.narrative) : null;
       res.status(200).json({
         check: report,
         narrative_problems: narrativeProblems,
-        gated: requestQueue.mergeGated(target, body.approval_required === true),
+        gated,
         issue_accounting: preview?.issue_accounting ?? null,
         issue_accounting_refusal: preview && !preview.ok ? { message: preview.message, refusals: preview.refusals } : null,
       });
@@ -935,36 +931,21 @@ export function registerRequestRoutes(
     const typeFilter = typeof query.type === "string" && REQUEST_TYPES.includes(query.type as RequestType)
       ? (query.type as RequestType)
       : undefined;
-    const tag = tagFilter(db, query.tag);
-    if (!tag.ok) {
-      res.status(400).json(tag.error);
+    await requestQueue.reconcilePending();
+    const rows = await reader.run("request_queue", { cutoff: requestQueue.activeCutoff(), type: typeFilter, tag: query.tag });
+    if (!rows.ok) {
+      res.status(400).json(rows.error);
       return;
     }
-    let requests = filterByTag(withTags(db, "request", await requestQueue.listActive()), tag.value);
-    if (typeFilter) {
-      requests = requests.filter((r) => r.type === typeFilter);
-    }
-    const attributionResolver = new AttributionReadResolver(db);
-    const approvalProjects = createApprovalProjectResolver(db);
-    const publicationBlockers = await requestQueue.publicationBlockersForRequests(requests, "projection");
-    const coverage = requestQueue.coverageReader();
-    const enriched = requests.map(({ narrative: _narrative, ...r }) => {
-      return {
-        ...r,
-        project_ids: approvalProjects(r.repo),
-        dependencies: requestQueue.dependenciesForRequest(r),
-        action_count: requestQueue.countActions(r.id),
-        // Issue 27241e6 — the queue row shows merged vs live, not just merged.
-        convergence: requestQueue.convergenceForRequest(r.id),
-        candidate_acceptance: requestQueue.candidateAcceptanceForRequest(r),
-        publication_blocker: publicationBlockers.get(r.id) ?? null,
-        base_audit: requestQueue.baseAuditForRequest(r, coverage),
-        execution_attempts: listRequestExecutionAttempts(db, r.id),
-        return_cause: latestRequestReturnCause(db, r.id),
-        ...requestAttributionReadFields(attributionResolver, r),
-      };
+    const publicationBlockers = await requestQueue.publicationBlockersForRequests(rows.value.map(({ request, selfUpdates, acceptance }) =>
+      ({ request, selfUpdates, changesBuildInputs: acceptance.applies })), "projection");
+    res.json({
+      requests: rows.value.map(({ request, acceptance }) => ({
+        ...request,
+        candidate_acceptance: requestQueue.candidateAcceptanceFromRead(request, acceptance),
+        publication_blocker: publicationBlockers.get(request.id) ?? null,
+      })),
     });
-    res.json({ requests: enriched });
   }, { operation: { id: "get:/api/requests/queue", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:read"] : ["request:protected"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   app.get("/api/requests/history", async (req, res) => {
@@ -978,23 +959,18 @@ export function registerRequestRoutes(
       limitRaw != null && Number.isFinite(limitRaw) && limitRaw > 0
         ? Math.min(limitRaw, 200)
         : 50;
-    const tag = tagFilter(db, query.tag);
-    if (!tag.ok) {
-      res.status(400).json(tag.error);
+    const rows = await reader.run("request_history", { limit, type: typeFilter, tag: query.tag });
+    if (!rows.ok) {
+      res.status(400).json(rows.error);
       return;
     }
-    const rows = await reader.run("request_history", { limit, type: typeFilter, ...(tag.value === null ? {} : { tag: tag.value }) });
-    const tags = readEntityTags(db, "request", rows.map(({ request }) => request.id));
-    const inspectOwnership = rows.some(row => row.selfUpdates && row.acceptance.applies);
-    const blocker = rows.some(row => row.selfUpdates) ? await requestQueue.publicationObservation(inspectOwnership) : null;
-    const approvalProjects = createApprovalProjectResolver(db);
+    const inspectOwnership = rows.value.some(row => row.selfUpdates && row.acceptance.applies);
+    const blocker = rows.value.some(row => row.selfUpdates) ? await requestQueue.publicationObservation(inspectOwnership) : null;
     res.json({
-      requests: rows.map(({ request, selfUpdates, acceptance }) => ({
+      requests: rows.value.map(({ request, selfUpdates, acceptance }) => ({
         ...request,
-        tags: tags.get(request.id)!.tags,
-        project_ids: approvalProjects(request.repo),
         publication_blocker: publicationBlockerFor({ id: request.id, selfUpdates, changesBuildInputs: acceptance.applies }, blocker),
-        candidate_acceptance: requestQueue.candidateAcceptanceForRequest(request, acceptance),
+        candidate_acceptance: requestQueue.candidateAcceptanceFromRead(request, acceptance),
       })),
     });
   }, { operation: { id: "get:/api/requests/history", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:read"] : ["request:protected"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
@@ -1354,63 +1330,6 @@ function parseRequestCheckPayload(body: Record<string, unknown>): RequestMergeCh
     cwd: typeof body.cwd === "string" ? body.cwd : null,
     request_id: typeof body.request_id === "string" ? body.request_id : null,
   };
-}
-
-function resolveRequestCheckPayload(db: Db, payload: RequestMergeCheckInput): RequestMergeCheckInput {
-  const resolved = { ...payload };
-  if (!resolved.cwd && resolved.repo) {
-    resolved.cwd = registeredRequestCheckRepoRoot(db, resolved.repo);
-  }
-  if (resolved.cwd && !resolved.base_branch) {
-    resolved.base_branch = detectMergeTarget(db, resolved.cwd, resolved.head_branch ?? undefined);
-  }
-  return resolved;
-}
-
-function registeredRequestCheckRepoRoot(db: Db, repoRef: string): string | null {
-  const normalizedRef = normalizeExistingPath(repoRef);
-  try {
-    const rows = db
-      .prepare(
-        "SELECT id, root, name FROM work_repos WHERE dir_exists = 1 AND excluded = 0"
-      )
-      .all() as Array<{ id: string; root: string; name: string }>;
-    for (const row of rows) {
-      const normalizedRoot = normalizeExistingPath(row.root);
-      if (!normalizedRoot) {
-        continue;
-      }
-      if (
-        row.id === repoRef ||
-        row.name === repoRef ||
-        row.root === repoRef ||
-        normalizedRoot === normalizedRef ||
-        path.basename(normalizedRoot) === repoRef
-      ) {
-        return normalizedRoot;
-      }
-    }
-  } catch (error) {
-    requestRouteLog("error", "request_check_repo_resolution_failed", {
-      subsystem: "request",
-      repo_ref: repoRef,
-      error: String(error),
-    });
-  }
-  return null;
-}
-
-/** The target of a request that names none, from the repository `cwd` is in (src/request-context.ts defaultMergeTarget). */
-function detectMergeTarget(db: Db, cwd: string, headBranch: string | undefined): string | null {
-  let commonDir: string;
-  try {
-    commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-      cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000,
-    }).trim();
-  } catch {
-    return null;
-  }
-  return defaultMergeTarget(db, path.dirname(commonDir), headBranch);
 }
 
 // Bug: 297677f — parse a string array field (for issues)

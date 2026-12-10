@@ -1,7 +1,10 @@
 import { readSnapshot } from "./snapshot.js";
 import { conversationSidebar, conversationSearch, conversationList } from "./conversation-queries.js";
 import { issueSummaries } from "./issues.js";
-import { requestHistory } from "./request-history.js";
+import { issueDetail } from "./issue-detail.js";
+import { overview } from "./overview.js";
+import { requestCheckTarget } from "./request-check.js";
+import { requestHistoryRoute, requestQueueRoute } from "./request-history.js";
 import { artifactSeries } from "./artifacts.js";
 import { graphPayload } from "./graph.js";
 import { briefingsList } from "./briefings.js";
@@ -29,8 +32,12 @@ export const ledgerReads = {
   lineage_gaps: listLineageGaps,
   graph_payload: graphPayload,
   artifact_series: artifactSeries,
-  request_history: requestHistory,
+  request_history: requestHistoryRoute,
+  request_queue: requestQueueRoute,
+  request_check_target: requestCheckTarget,
   issue_summaries: issueSummaries,
+  issue_detail: issueDetail,
+  overview,
   timeline_projection: buildProjectTimelineProjection,
   diagnostics_delay: diagnosticsDelay,
 };

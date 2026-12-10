@@ -3,6 +3,7 @@
 // that outlive an edit and can be edited on their own round, and closing an item
 // from the overview.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 
 import type { AmbientProviderIdentity } from "../src/ambient-provider-identity.js";
 import type { OverviewItem } from "../src/contracts.js";
@@ -32,7 +33,7 @@ beforeEach(() => {
   router = authenticatedTestRouter(operator);
   woken = [];
   registerSessionRoutes(router, new SessionRegistry(db), ORIGIN);
-  registerOverviewRoutes(router, db, ORIGIN, new OverviewTurns(), async (session) => { woken.push(session.provider_session_id); });
+  registerOverviewRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, new OverviewTurns(), async (session) => { woken.push(session.provider_session_id); });
   db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, session_id, is_sidechain)
     VALUES ('main-row', 'claude_code', 'hash', 0, 'main', '2026-10-01T10:00:00Z', ?, 0)`).run(SESSION);
 });

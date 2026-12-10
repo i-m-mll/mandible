@@ -22,7 +22,7 @@ import { withLedgerMutationActor } from "./ledger/mutation-history.js";
 import { withRequestOrigin } from "./request-origin.js";
 import { mutateWorkUnit } from "./work-unit-history.js";
 import { requestDependencies, canonicalRequestDependencies, requestRevalidationOrder } from "./request-dependency.js";
-import { mapRow, parseChangeReport } from "./request-row.js";
+import { listActiveRequests, mapRow, parseChangeReport } from "./request-row.js";
 import { listRequestHistorySummaries } from "./ledger-reads/request-history.js";
 import { forEachInEventLoopSlices } from "./event-loop-slices.js";
 import { assertRequestPublication, bindRequestPublication } from "./request-publication.js";
@@ -81,7 +81,6 @@ import {
   resolveBranchHeadSha,
   resolveTargetBranchSha,
   isUnbornBase,
-  mergeBaseBranches,
   mergeParents,
   baseTree,
   type CommitRefReader,
@@ -131,7 +130,6 @@ import {
   auditProtectedBase,
   describeBaseAuditFindings,
   heldCommits,
-  loadProtectedBaseAudit,
   saveProtectedBaseAudit,
   unseenBaseAuditFindings,
 } from "./protected-base-audit.js";
@@ -154,7 +152,8 @@ import {
 import { getLedgerIssueContentDigest } from "./ledger/issue-heads.js";
 import { resolveProjectRef } from "./ledger/project-registry.js";
 import { coverageProtection } from "./protected-branches.js";
-import { branchCoverage, historyGitEnv, type BranchCoverage } from "./protection-anchors.js";
+import { historyGitEnv, type BranchCoverage } from "./protection-anchors.js";
+import { mergeGated, mergeTargetCoverage, protectedBaseAuditFor, repoTargetMismatch, type MergeTarget } from "./merge-target.js";
 import {
   SUBMISSION_DECISION_SYNTAX, accountLandedIssues, branchTip, currentHolds, describeAccountingRefusals,
   type DecisionSyntax, type IssueAccounting, type IssueAccountingRefusal,
@@ -650,14 +649,6 @@ type BaseTransitionResult =
   | { accounted: true }
   | { accounted: false; protected_target: boolean; reason: string; detail: Record<string, unknown> };
 
-/** What decides where a merge lands: its repository and branch. */
-type MergeTarget = {
-  repo?: string | null;
-  cwd?: string | null;
-  target_repo_root?: string | null;
-  execution_mode?: string | null;
-  base_branch?: string | null;
-};
 
 type ClosureWorkUnitCandidate = { id: string; repo_id: string; branch: string | null; request_id: string | null };
 
@@ -1052,17 +1043,15 @@ export class RequestQueue {
   }
 
   /**
-   * Each request's publication blocker. Routes project (`projection`); a caller
-   * that holds the repo's execution chain reads the checkout (`exclusive`).
+   * Each request's publication blocker, given whether merging it self-updates
+   * the runtime and changes its build inputs. Routes project (`projection`); a
+   * caller that holds the repo's execution chain reads the checkout (`exclusive`).
    */
-  async publicationBlockersForRequests(requests: MandibleRequest[], scope: "projection" | "exclusive"): Promise<Map<string, RequestPublicationBlocker | null>> {
-    const applicable = requests.filter(request => request.type === "merge" && this.hookManager.selfUpdatesRuntime(request.repo));
-    const applicableIds = new Set(applicable.map(request => request.id));
-    const ownershipIds = new Set(applicable.filter(request => this.candidateAcceptanceApplies(request)).map(request => request.id));
-    const blocker = applicable.length ? await this.publicationObservation(ownershipIds.size > 0) : null;
+  async publicationBlockersForRequests(rows: ReadonlyArray<{ request: MandibleRequest; selfUpdates: boolean; changesBuildInputs: boolean }>, scope: "projection" | "exclusive"): Promise<Map<string, RequestPublicationBlocker | null>> {
+    const blocker = rows.some(row => row.selfUpdates) ? await this.publicationObservation(rows.some(row => row.selfUpdates && row.changesBuildInputs)) : null;
     const checkoutReads = new Map<string, Promise<CheckoutReadiness>>();
-    return new Map(await Promise.all(requests.map(async request => {
-      const runtime = publicationBlockerFor({ id: request.id, selfUpdates: applicableIds.has(request.id), changesBuildInputs: ownershipIds.has(request.id) }, blocker);
+    return new Map(await Promise.all(rows.map(async ({ request, selfUpdates, changesBuildInputs }) => {
+      const runtime = publicationBlockerFor({ id: request.id, selfUpdates, changesBuildInputs }, blocker);
       if (runtime || request.status !== "pending" || request.type !== "merge") return [request.id, runtime] as const;
       const cwd = request.target_repo_root ?? request.cwd;
       if (!cwd) return [request.id, null] as const;
@@ -1088,7 +1077,9 @@ export class RequestQueue {
   }
 
   async publicationBlockerForRequest(request: MandibleRequest, scope: "projection" | "exclusive"): Promise<RequestPublicationBlocker | null> {
-    return (await this.publicationBlockersForRequests([request], scope)).get(request.id) ?? null;
+    const selfUpdates = request.type === "merge" && this.hookManager.selfUpdatesRuntime(request.repo);
+    const changesBuildInputs = selfUpdates && this.candidateAcceptanceApplies(request);
+    return (await this.publicationBlockersForRequests([{ request, selfUpdates, changesBuildInputs }], scope)).get(request.id) ?? null;
   }
 
   private candidateAcceptanceApplies(request: Pick<MandibleRequest, "id" | "type" | "command" | "repo" | "merge_head_sha" | "merge_effective_head_sha" | "change_report">): boolean {
@@ -1110,12 +1101,17 @@ export class RequestQueue {
   }
 
   /** Issue 7d83fe5 — acceptance of the request's current candidate; null when acceptance does not apply. */
-  candidateAcceptanceForRequest(request: CandidateRef & Pick<MandibleRequest, "id" | "type" | "command" | "repo" | "change_report">, stored?: CandidateAcceptanceRead): CandidateAcceptanceProjection | null {
-    if (!(stored ? stored.applies : this.candidateAcceptanceApplies(request))) return null;
+  candidateAcceptanceForRequest(request: CandidateRef & Pick<MandibleRequest, "id" | "type" | "command" | "repo" | "change_report">): CandidateAcceptanceProjection | null {
+    return this.candidateAcceptanceFromRead(request, this.candidateAcceptanceApplies(request)
+      ? { applies: true, latest: latestCandidateAcceptance(this.db, request.id) } : { applies: false, latest: null });
+  }
+
+  /** Acceptance of the request's current candidate from a ledger read made elsewhere, such as on a reader; joins the open runs this daemon holds. */
+  candidateAcceptanceFromRead(request: CandidateRef & Pick<MandibleRequest, "id">, stored: CandidateAcceptanceRead): CandidateAcceptanceProjection | null {
+    if (!stored.applies) return null;
     const candidate = this.acceptanceCandidate(request);
     const open = Boolean(candidate && this.acceptanceRuns?.isOpen(request.id, candidate.pin_sha));
-    return candidateAcceptanceProjection(stored ? stored.latest : latestCandidateAcceptance(this.db, request.id), candidate, open,
-      open ? this.acceptanceRuns!.livePhases(request.id) : []);
+    return candidateAcceptanceProjection(stored.latest, candidate, open, open ? this.acceptanceRuns!.livePhases(request.id) : []);
   }
 
   /**
@@ -3027,37 +3023,19 @@ export class RequestQueue {
     }));
   }
 
-  /**
-   * Whether a merge waits for approval: asked for, or its target branch is
-   * protected in the repository the merge runs in (issue 60e5e03): a rule's
-   * anchor is in the branch's history. No checkout registration, project or
-   * execution mode enters the decision. A merge with no local repository, or
-   * one whose repository cannot show its branch unprotected, waits.
-   */
+  /** `mergeGated` of src/merge-target.ts, reading the target's coverage when none is given. */
   mergeGated(target: MergeTarget, asked: boolean, coverage?: BranchCoverage): boolean {
-    if (asked || !target.base_branch) return true;
-    return (coverage ?? this.coverage(target)).kind !== "unprotected";
+    return mergeGated(target, asked, () => coverage ?? this.coverage(target));
   }
 
   private coverage(target: MergeTarget): BranchCoverage {
-    const root = target.target_repo_root ?? target.cwd;
-    if (!root) return { kind: "not_confirmed", reason: "unreadable" };
-    return target.base_branch ? branchCoverage(this.db, root, target.base_branch) : { kind: "unprotected" };
+    return mergeTargetCoverage(this.db, target);
   }
 
-  /**
-   * Refuse a merge whose `repo` names a project other than its registered
-   * target checkout's (issues 45570ad, 60e5e03). A name that resolves to no
-   * project is the submission route's refusal (validateRequestProject).
-   */
+  /** Refuse a merge whose `repo` does not name its target (`repoTargetMismatch`). */
   assertRepoNamesTarget(target: MergeTarget): void {
-    if (!target.repo) return;
-    const root = target.target_repo_root ?? target.cwd;
-    const checkout = root ? mergeBaseBranches(this.db, root) : null;
-    if (!checkout) return;
-    const named = resolveProjectRef(this.db, target.repo);
-    if (!named.ok || named.project.id === checkout.projectId) return;
-    throw new RequestQueueError("target_mismatch", `Request project '${target.repo}' is not the project of the repository at ${root}.`);
+    const mismatch = repoTargetMismatch(this.db, target);
+    if (mismatch) throw new RequestQueueError("target_mismatch", mismatch);
   }
 
   private resolveSubmissionCustody(payload: RequestInput, actor: RequestLifecycleActor): AuthorizedCustody {
@@ -4253,17 +4231,13 @@ export class RequestQueue {
     const finishObservation = this.beginObservation();
     try {
       (await this.reconcilePending());
-      const cutoff = this.now() - RECENT_RESOLVED_MS;
-      const rows = this.db
-        .prepare(
-          "SELECT * FROM requests WHERE " +
-            "status IN ('pending', 'approved', 'executing', 'expired', 'needs_rebase', 'failed') " +
-            "OR (status IN ('completed', 'rejected', 'withdrawn', 'superseded', 'dismissed', 'returned') AND resolved_at >= ?) " +
-            "ORDER BY created_at ASC"
-        )
-        .all(cutoff) as Record<string, unknown>[];
-      return rows.map((row) => mapRow(row));
+      return listActiveRequests(this.db, this.activeCutoff());
     } finally { finishObservation(); }
+  }
+
+  /** Resolved requests stay in the active list until this time. */
+  activeCutoff(): number {
+    return this.now() - RECENT_RESOLVED_MS;
   }
 
   /** Return terminal items ordered by most recent first. */
@@ -5987,9 +5961,8 @@ export class RequestQueue {
    * Issue 117ba80 — the request's latest protected-base audit, or null when
    * none has run or the target is not protected now (issue 45570ad).
    */
-  baseAuditForRequest(request: MergeTarget & Pick<MandibleRequest, "id">, coverage = (target: MergeTarget) => this.coverage(target)): ProtectedBaseAudit | null {
-    const audit = loadProtectedBaseAudit(this.db, request.id);
-    return audit && this.mergeGated(request, false, coverage(request)) ? audit : null;
+  baseAuditForRequest(request: MergeTarget & Pick<MandibleRequest, "id">): ProtectedBaseAudit | null {
+    return protectedBaseAuditFor(this.db, request, target => this.coverage(target));
   }
 
   /**
@@ -6004,17 +5977,6 @@ export class RequestQueue {
           WHERE c.root = ? AND w.excluded = 0`).get(root) as { id: string } | undefined
       : undefined;
     return { kind: this.coverage(request).kind, repo: repo?.id ?? null };
-  }
-
-  /** Coverage for many requests read at once: one read per distinct repository and branch. */
-  coverageReader(): (target: MergeTarget) => BranchCoverage {
-    const read = new Map<string, BranchCoverage>();
-    return (target) => {
-      const key = `${target.target_repo_root ?? target.cwd ?? ""}\0${target.base_branch ?? ""}`;
-      let coverage = read.get(key);
-      if (!coverage) read.set(key, coverage = this.coverage(target));
-      return coverage;
-    };
   }
 
   /**

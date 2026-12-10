@@ -227,7 +227,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   const ledgerWarm = instance.role === "main"
     ? warmLedger(db.name, (level, event, details) => logger(level, event, details))
     : null;
-  const ledgerReader = workerLedgerReaderPool(db.name, { size: 2, conversationSize: 4 });
+  const ledgerReader = workerLedgerReaderPool(db.name, { size: 4, conversationSize: 4 });
   let operationalLogStore: OperationalLogStore | null = null;
   let operationalLogOpenError: unknown = null;
   if (operationalMutationsAllowed) {
@@ -369,7 +369,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
 
   const reaperTimer = new ReaperTimer(sessionRegistry, logger);
   registerSessionRoutes(router, sessionRegistry, instance.public_origin);
-  registerOverviewRoutes(router, db, instance.public_origin, overviewTurns,
+  registerOverviewRoutes(router, db, ledgerReader, instance.public_origin, overviewTurns,
     (session) => wakeReconciler.evaluate(session.provider, session.provider_session_id));
 
   registerGraphRoutes(router, ledgerReader);

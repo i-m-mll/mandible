@@ -6,15 +6,17 @@ import {
   type OverviewItem, type OverviewItemError, type OverviewMoveResponse,
 } from "../contracts.js";
 import type { Db } from "../db.js";
+import type { LedgerReader, LedgerReadParams } from "../ledger-reads/index.js";
+import { readRoutes, type RouteParams } from "../read-routes.js";
 import { resolveSessionRef } from "../entity-refs.js";
 import { currentRequestOrigin } from "../request-origin.js";
 import type { RequestLike, ResponseLike, RouteRegistrar } from "../server.js";
 import { overviewItemSubmissions } from "../session-overview/item-review.js";
 import {
-  addOverviewItem, closeOverviewItem, editOverviewItem, itemRow, moveOverviewItems, overviewItem, overviewSessionOf, overviewSessionRef,
+  addOverviewItem, closeOverviewItem, editOverviewItem, itemRow, moveOverviewItems, overviewItem, overviewSessionOf,
   reopenOverviewItem, type OverviewSession,
 } from "../session-overview/items.js";
-import { overviewSessionOfResolution, sessionOverview } from "../session-overview/overview.js";
+import { overviewSessionOfResolution } from "../session-overview/overview.js";
 import { annotateOverviewItem, answerOverviewItem, submitOverviewReview, userCloseOverviewItem, userReopenOverviewItem } from "../session-overview/review-actions.js";
 import type { OverviewTurns } from "../session-overview/turn-check.js";
 import { broadcast } from "../sse.js";
@@ -80,27 +82,24 @@ function itemWrite(apply: ItemWrite) {
 
 /** The caller's own overview and the items its agents author in it. */
 export function registerOverviewRoutes(
-  server: RouteRegistrar, db: Db, publicOrigin: string, turns: OverviewTurns, wake: OverviewWake,
+  server: RouteRegistrar, db: Db, reader: LedgerReader, publicOrigin: string, turns: OverviewTurns, wake: OverviewWake,
 ): void {
-  /** Sends the caller's overview; true when it was sent. */
-  const sendOverview = (res: ResponseLike): boolean => {
+  const reads = readRoutes(server, reader);
+  const overviewParams = (): RouteParams<LedgerReadParams<"overview">> => {
     const self = caller();
-    if (!self.ok) { sendJson(res, ERROR_STATUS[self.error.code], self.error); return false; }
-    const resolved = resolveSessionRef(db, overviewSessionRef(self.value.session));
-    if (resolved.status !== "resolved") {
-      sendJson(res, 404, { code: "session_not_found", error: "Mandible has not recorded this session yet." });
-      return false;
-    }
-    sendJson(res, 200, sessionOverview(db, resolved.resolution, publicOrigin));
-    return true;
+    return self.ok
+      ? { ok: true, value: { session: self.value.session, publicOrigin } }
+      : { ok: false, status: ERROR_STATUS[self.error.code], body: self.error };
   };
 
-  server.get("/api/overview", (_req, res) => { sendOverview(res); },
+  reads.get("/api/overview", { read: "overview", params: overviewParams },
     { operation: { id: "get:/api/overview", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   // `mandible overview`: the overview as `GET` gives it, recorded as the caller's review in its current turn.
-  server.post("/api/overview/review", (_req, res) => {
-    if (sendOverview(res)) turns.reviewed(currentRequestOrigin()!);
+  reads.post("/api/overview/review", {
+    read: "overview",
+    params: overviewParams,
+    settled: (reply) => { if (reply.status === 200) turns.reviewed(currentRequestOrigin()!); },
   }, { operation: { id: "post:/api/overview/review", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   server.post("/api/overview/items", (req, res) => {
