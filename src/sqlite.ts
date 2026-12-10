@@ -224,9 +224,10 @@ export default class SqliteDatabase {
   }
   #backupCommand(staging: string, compression?: { file: string; zstdLevel: number }): string[] {
     const runtimeUrl = new URL(import.meta.url.endsWith(".ts") ? "./sqlite-runtime.ts" : "./sqlite-runtime.js", import.meta.url).href;
-    const snapshot = `import {configureSqliteRuntime} from ${JSON.stringify(runtimeUrl)}; import {DatabaseSync,backup} from "node:sqlite"; configureSqliteRuntime(DatabaseSync); const db=new DatabaseSync(process.argv[1],{readOnly:true}); try {await backup(db,process.argv[2]);} finally {db.close();} const snapshot=new DatabaseSync(process.argv[2]); try {snapshot.exec("PRAGMA journal_mode=DELETE");} finally {snapshot.close();}`;
+    const phase = (name: BackupPhase) => `process.stderr.write(${JSON.stringify(`${BACKUP_PHASE_MARK}${name}\n`)});`;
+    const snapshot = `import {configureSqliteRuntime} from ${JSON.stringify(runtimeUrl)}; import {DatabaseSync,backup} from "node:sqlite"; configureSqliteRuntime(DatabaseSync); ${phase("copy")} const db=new DatabaseSync(process.argv[1],{readOnly:true,timeout:2147483647}); try {await backup(db,process.argv[2],{rate:-1});} finally {db.close();} ${phase("journal-mode switch")} const snapshot=new DatabaseSync(process.argv[2]); try {snapshot.exec("PRAGMA journal_mode=DELETE");} finally {snapshot.close();}`;
     if (!compression) return ["--no-install", "--eval", snapshot, this.name, staging];
-    const compress = `const fs=await import("node:fs"); const zlib=await import("node:zlib"); const {pipeline}=await import("node:stream/promises"); await pipeline(fs.createReadStream(process.argv[2],{highWaterMark:1<<20}), zlib.createZstdCompress({params:{[zlib.constants.ZSTD_c_compressionLevel]:Number(process.argv[4])}}), fs.createWriteStream(process.argv[3],{mode:0o600}));`;
+    const compress = `${phase("compress")} const fs=await import("node:fs"); const zlib=await import("node:zlib"); const {pipeline}=await import("node:stream/promises"); await pipeline(fs.createReadStream(process.argv[2],{highWaterMark:1<<20}), zlib.createZstdCompress({params:{[zlib.constants.ZSTD_c_compressionLevel]:Number(process.argv[4])}}), fs.createWriteStream(process.argv[3],{mode:0o600}));`;
     return ["--no-install", "--eval", `${snapshot} ${compress}`, this.name, staging, compression.file, String(compression.zstdLevel)];
   }
 
@@ -236,22 +237,34 @@ export default class SqliteDatabase {
     return fs.mkdtempSync(path.join(path.dirname(path.resolve(destination)), ".mandible-snapshot-"));
   }
 
+  #backupFailure(stderr: string, outcome: { timedOut: true; budgetMs: number } | { timedOut: false; code: number | null; signal: NodeJS.Signals | null }): Error {
+    const lines = stderr.split("\n");
+    const phase = lines.filter(line => line.startsWith(BACKUP_PHASE_MARK)).at(-1)?.slice(BACKUP_PHASE_MARK.length) ?? "start";
+    const detail = lines.filter(line => !line.startsWith(BACKUP_PHASE_MARK)).join("\n").trim();
+    const size = `${(sourceBytes(this.name) / 1e6).toFixed(0)} MB with WAL`;
+    const what = outcome.timedOut
+      ? `exceeded its ${Math.round(outcome.budgetMs / 1000)} s budget`
+      : `failed (${outcome.signal ?? `exit ${outcome.code}`})`;
+    return new Error(`SQLite backup of ${this.name} (${size}) ${what} during ${phase}${detail ? `: ${detail}` : ""}`);
+  }
+
   /**
    * Snapshot the committed database, WAL included, from a read-only process,
    * stream it through zstd at `zstdLevel`, and publish the compressed file at
    * `destination` only once it is complete and synced. A caller that holds the
    * writer keeps the snapshot equal to what it is about to change.
    */
-  durableCompressedBackup(destination: string, zstdLevel: number): void {
+  durableCompressedBackup(destination: string, zstdLevel: number, budgetMs = backupBudgetMs(this.name)): void {
     const directory = this.#backupDirectory(destination);
     const staging = path.join(directory, "snapshot.db");
     const compressed = path.join(directory, "snapshot.db.zst");
     try {
       const child = spawnSync(process.execPath, this.#backupCommand(staging, { file: compressed, zstdLevel }), {
-        encoding: "utf8", timeout: 120_000, stdio: ["ignore", "ignore", "pipe"],
+        encoding: "utf8", timeout: budgetMs, killSignal: "SIGKILL", stdio: ["ignore", "ignore", "pipe"],
       });
+      if ((child.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") throw this.#backupFailure(child.stderr ?? "", { timedOut: true, budgetMs });
       if (child.error) throw child.error;
-      if (child.status !== 0) throw new Error(`SQLite backup failed (${child.status}): ${child.stderr}`);
+      if (child.status !== 0) throw this.#backupFailure(child.stderr, { timedOut: false, code: child.status, signal: child.signal });
       const sync = (file: string) => {
         const fd = fs.openSync(file, "r");
         try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
@@ -265,10 +278,11 @@ export default class SqliteDatabase {
     }
   }
 
-  backup(destination: string, options: { signal?: AbortSignal } = {}): Promise<void> {
+  backup(destination: string, options: { signal?: AbortSignal; budgetMs?: number } = {}): Promise<void> {
     return new Promise((resolve, reject) => {
       const directory = this.#backupDirectory(destination);
       const staging = path.join(directory, "snapshot.db");
+      const budgetMs = options.budgetMs ?? backupBudgetMs(this.name);
       let child: ReturnType<typeof spawn>;
       try {
         child = spawn(process.execPath, this.#backupCommand(staging), { stdio: ["ignore", "ignore", "pipe"], signal: options.signal });
@@ -279,12 +293,16 @@ export default class SqliteDatabase {
       }
       let detail = "";
       let failure: Error | undefined;
+      let timedOut = false;
+      const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, budgetMs);
       child.stderr?.setEncoding("utf8").on("data", text => { detail = (detail + text).slice(-8192); });
       child.once("error", error => { failure = error; });
-      child.once("close", code => {
+      child.once("close", (code, signal) => {
+        clearTimeout(timer);
         try {
+          if (timedOut) throw this.#backupFailure(detail, { timedOut: true, budgetMs });
           if (failure) throw failure;
-          if (code !== 0) throw new Error(`SQLite backup failed (${code}): ${detail}`);
+          if (code !== 0) throw this.#backupFailure(detail, { timedOut: false, code, signal });
           fs.linkSync(staging, destination);
           resolve();
         } catch (error) { reject(error); }
@@ -292,4 +310,20 @@ export default class SqliteDatabase {
       });
     });
   }
+}
+
+type BackupPhase = "copy" | "journal-mode switch" | "compress";
+const BACKUP_PHASE_MARK = "mandible-backup-phase:";
+
+function sourceBytes(filename: string): number {
+  return [filename, `${filename}-wal`].reduce((total, file) => total + (fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0), 0);
+}
+
+/**
+ * Time allowed for a backup child: 30 s plus 1 s per 20 MB of database and
+ * WAL, about 30 times the measured single-step copy rate, so it fires only
+ * when the child is stuck.
+ */
+export function backupBudgetMs(filename: string): number {
+  return 30_000 + Math.ceil(sourceBytes(filename) / 20_000);
 }
