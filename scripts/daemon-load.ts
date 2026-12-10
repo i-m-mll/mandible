@@ -19,6 +19,7 @@ import { getMandibleCacheDir } from "../src/platform-paths.ts";
 import { resolveLedgerDbPath } from "../src/db-read.ts";
 import { conversationStructureCachePath } from "../src/conversations/structure-cache-path.ts";
 import { EVENT_LOOP_STALL_BUDGET_MS } from "../src/runtime-health-contract.ts";
+import { evictFileCache } from "./evict-file-cache.ts";
 import {
   bunRuntime,
   previewInstanceEnv,
@@ -49,6 +50,9 @@ scripts/daemon-stall-probe.mjs. Prints one JSON report on stdout.
                          every n original seconds (default 90; 0 disables)
   --duration <s>         Measured wall seconds (default 300)
   --rate-scale <x>       Multiply the swarm's production request rates (default 1)
+  --evict                Evict the ledger copy and its WAL from the OS file
+                         cache as the window opens (macOS), so the run starts
+                         with cold ledger reads
   --probe-interval-ms <n>  Stall probe cadence (default 20)
   --snapshot <file>      A ledger snapshot from \`mandible db backup <label>\`
                          (.db.zst or .db); required, and never modified
@@ -64,6 +68,7 @@ const { values: opts } = parseArgs({
     "rewrite-subagent-s": { type: "string", default: "90" },
     duration: { type: "string", default: "300" },
     "rate-scale": { type: "string", default: "1" },
+    evict: { type: "boolean", default: false },
     "probe-interval-ms": { type: "string", default: "20" },
     snapshot: { type: "string" },
     checkout: { type: "string" },
@@ -664,6 +669,19 @@ async function main() {
     replay.nudges.clear();
     log(`ingested ${seeded.length} seeded copies in ${warmup.ms} ms`);
 
+    let evicted: { files: number; bytes: number } | null = null;
+    if (opts.evict) {
+      evicted = { files: 0, bytes: 0 };
+      for (const file of [dbCopy, `${dbCopy}-wal`]) {
+        if (!fs.existsSync(file)) continue;
+        const result = evictFileCache(file);
+        if (!result.ok) throw result.error;
+        evicted.files++;
+        evicted.bytes += result.bytes;
+      }
+      log(`evicted ${evicted.bytes} bytes of the ledger copy from the file cache`);
+    }
+
     const probeOut = path.join(root, "probe.jsonl");
     const probeFd = fs.openSync(probeOut, "w");
     probe = spawn(process.execPath, [path.join(SCRIPT_ROOT, "scripts", "daemon-stall-probe.mjs"), "--socket", socketPath,
@@ -709,6 +727,7 @@ async function main() {
         p50_ms: percentile(result.ms, 0.5), p99_ms: percentile(result.ms, 0.99), max_ms: percentile(result.ms, 1),
         errors: Object.fromEntries(result.errors) }])),
       rate_scale: rateScale,
+      evicted,
       reader_waits: daemonLog.readerWaits,
       stalls: daemonLog.stalls.map(({ level: _level, message: _message, event: _event, ...rest }) => rest),
       holders: holders(daemonLog.stalls, daemonLog.routes),
