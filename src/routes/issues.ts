@@ -80,7 +80,7 @@ import {
   getLedgerIssueDetailForRoute,
   resolveLedgerIssueIdForRoute,
 } from "../ledger/issue-projection.js";
-import { issueSearchExpression, searchLedgerIssues } from "../ledger/issue-search.js";
+import { issueSearchExpression } from "../ledger/issue-search.js";
 import {
   linkCommitToLedgerIssue,
   resolveOperationalIssueRef,
@@ -1009,7 +1009,7 @@ export function registerIssueRoutes(
     }
   }, { operation: { id: "get:/api/issues", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
-  server.get("/api/issues/search", (req, res) => {
+  server.get("/api/issues/search", async (req, res) => {
     const expression = issueSearchExpression(getQueryParam(req, "q") ?? "");
     const status = getQueryParam(req, "status") ?? "all";
     const limit = Number(getQueryParam(req, "limit") ?? 20);
@@ -1028,7 +1028,7 @@ export function registerIssueRoutes(
       projectIds = [resolved.project.id];
     }
 
-    sendJson(res, 200, searchLedgerIssues(db, { expression, projectIds, status: status as LedgerIssueStatus | "all", limit }));
+    sendJson(res, 200, await reader.run("issue_search", { expression, projectIds, status: status as LedgerIssueStatus | "all", limit }));
   }, { operation: { id: "get:/api/issues/search", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   // GET /api/ledger/issues/:issueId — canonical ledger issue detail projection

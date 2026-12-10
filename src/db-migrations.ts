@@ -6,6 +6,7 @@ import { PROTECTION_ANCHOR_MIGRATIONS } from "./db-migrations-protection-anchors
 import type { Db } from "./db.js";
 import { takeLedgerBackup } from "./ledger-backups.js";
 import { applyMaintenanceIssueRepair, planMaintenanceIssueRepair } from "./ledger/maintenance-issue-repair.js";
+import { ISSUE_SEARCH_REBUILD_SQL, ISSUE_SEARCH_TABLE_SQL } from "./ledger/issue-search.js";
 import { normalizeTagSpelling, parseTag, type Tag } from "./tags/tag.js";
 
 const SCHEMA_VERSION_KEY = "schema_version";
@@ -185,6 +186,12 @@ export const MIGRATIONS: readonly Migration[] = [
     ],
   },
   ...PROTECTION_ANCHOR_MIGRATIONS,
+  {
+    version: 291,
+    name: "issue_search_prefix_indexes",
+    // The triggers name the table, so they resume writing to the recreated one.
+    statements: ["DROP TABLE issue_search", ISSUE_SEARCH_TABLE_SQL, ISSUE_SEARCH_REBUILD_SQL],
+  },
 ];
 
 /**
