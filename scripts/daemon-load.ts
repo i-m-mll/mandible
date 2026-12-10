@@ -28,6 +28,7 @@ import {
   seedPreviewUserPreferences,
   seedProjectedConversationStructureCache,
 } from "./iab-preview.mjs";
+import { sqliteFamilyBytes, volumeSpace } from "./preview-space-policy.mjs";
 
 const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -257,6 +258,10 @@ function freePort(): Promise<number> {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Free space a run leaves on its volume, for the production daemon that shares it. */
+const RUN_FREE_FLOOR_BYTES = 3 * 1024 ** 3;
+const gib = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
+
 function percentile(values: number[], q: number): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -271,19 +276,49 @@ function percentile(values: number[], q: number): number | null {
  * A rewrite drops the copy's last line and has it ingested before the line is
  * appended again: the checkpoint's tail no longer matches, so the daemon
  * re-ingests the whole file, and the copy still ends byte-identical.
+ *
+ * A daemon that only queues a nudge (202 `queued`) may coalesce it or skip
+ * an unchanged file without logging, so a nudged copy is pending until the
+ * ledger's ingest checkpoint for it reaches the copy's current length.
  */
+class IngestState {
+  private readonly db: InstanceType<typeof SqliteDatabase>;
+  private readonly statement;
+
+  constructor(dbPath: string) {
+    this.db = new SqliteDatabase(dbPath, { readonly: true, fileMustExist: true });
+    this.statement = this.db.prepare("SELECT byte_offset FROM conversation_ingest_state WHERE file_path = ?");
+  }
+
+  caughtUp(file: string, length: number): boolean {
+    return (this.statement.get(file) as { byte_offset: number } | undefined)?.byte_offset === length;
+  }
+
+  close() { this.db.close(); }
+}
+
 class Replay {
   readonly files: { source: Source; target: string; cursor: number; written: number; dirty: boolean;
-    inFlight: boolean; lastNudge: number; lastRewrite: number; holdUntilNudged: boolean }[];
+    inFlight: boolean; lastNudge: number; lastRewrite: number; holdUntilNudged: boolean; queuedAt: number | null; rewrites: number; rewrittenAt: number[] }[];
   readonly nudges = new Map<string, number>();
   nudgeErrors = 0;
   rewrites = 0;
   linesWritten = 0;
   private readonly agent = new http.Agent({ keepAlive: true, maxSockets: 64 });
 
-  constructor(sources: { source: Source; target: string }[], private readonly socketPath: string) {
+  constructor(sources: { source: Source; target: string }[], private readonly socketPath: string, readonly state: IngestState) {
     this.files = sources.map(({ source, target }) => ({ source, target, cursor: 0, written: 0, dirty: false,
-      inFlight: false, lastNudge: 0, lastRewrite: 0, holdUntilNudged: false }));
+      inFlight: false, lastNudge: 0, lastRewrite: 0, holdUntilNudged: false, queuedAt: null, rewrites: 0, rewrittenAt: [] }));
+  }
+
+  /** Clears the files whose queued ingestion the daemon has logged. */
+  private settle(): void {
+    for (const file of this.files) {
+      if (file.queuedAt !== null && !file.dirty && this.state.caughtUp(file.target, file.written)) {
+        file.queuedAt = null;
+        file.holdUntilNudged = false;
+      }
+    }
   }
 
   /** Writes every line before `time`; returns the files that now exist. */
@@ -301,21 +336,28 @@ class Replay {
   }
 
   advance(time: number, now: number): void {
+    this.settle();
     for (const file of this.files) {
-      if (file.holdUntilNudged) continue;
-      const grew = this.append(file, time);
-      const main = !file.source.relative.includes(path.sep);
-      const period = main ? rewriteMainMs : rewriteSubagentMs;
-      if (period > 0 && file.cursor > 1 && !file.inFlight && (main || grew) && time - file.lastRewrite >= period) {
-        file.cursor -= 1;
-        file.written = file.source.ends[file.cursor - 1];
-        fs.truncateSync(file.target, file.written);
-        file.lastRewrite = time;
-        file.holdUntilNudged = true;
-        file.dirty = true;
-        this.rewrites++;
-      }
+      if (!file.holdUntilNudged) this.step(file, time);
       if (file.dirty && !file.inFlight && now - file.lastNudge >= 250) void this.nudge(file, now);
+    }
+  }
+
+  /** Appends the copy's due lines and rewrites it when its period has passed. */
+  private step(file: Replay["files"][number], time: number): void {
+    const grew = this.append(file, time);
+    const main = !file.source.relative.includes(path.sep);
+    const period = main ? rewriteMainMs : rewriteSubagentMs;
+    if (period > 0 && file.cursor > 1 && !file.inFlight && file.queuedAt === null && (main || grew) && time - file.lastRewrite >= period) {
+      file.cursor -= 1;
+      file.written = file.source.ends[file.cursor - 1];
+      fs.truncateSync(file.target, file.written);
+      file.lastRewrite = time;
+      file.holdUntilNudged = true;
+      file.dirty = true;
+      this.rewrites++;
+      file.rewrites++;
+      file.rewrittenAt.push(Date.now());
     }
   }
 
@@ -340,6 +382,7 @@ class Replay {
     file.inFlight = true;
     file.dirty = false;
     file.lastNudge = now;
+    const sent = Date.now();
     const reply = await request(this.socketPath, this.agent, "POST", "/api/hooks/ingest-nudge", { transcriptPath: file.target });
     let status = `HTTP ${reply.status}`;
     if (reply.status === 202) {
@@ -347,13 +390,20 @@ class Replay {
     } else this.nudgeErrors++;
     this.nudges.set(status, (this.nudges.get(status) ?? 0) + 1);
     if (status === "rate_limited") file.dirty = true;
+    else if (status === "queued") file.queuedAt = sent;
     else file.holdUntilNudged = false;
     file.inFlight = false;
   }
 
-  async drain(): Promise<void> {
-    while (this.files.some((file) => file.inFlight || file.dirty)) {
-      for (const file of this.files) if (file.dirty && !file.inFlight) void this.nudge(file, Date.now());
+  /** Nudges until every copy is ingested; fails after `timeoutMs`. */
+  async drain(timeoutMs = 600_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      this.settle();
+      const pending = this.files.filter((file) => file.inFlight || file.dirty || file.queuedAt !== null);
+      if (pending.length === 0) return;
+      if (Date.now() > deadline) throw new Error(`ingestion did not settle: ${pending.length} copies pending, e.g. ${pending[0].target}`);
+      for (const file of pending) if (file.dirty && !file.inFlight) void this.nudge(file, Date.now());
       await sleep(250);
     }
   }
@@ -445,19 +495,38 @@ interface LogLine { message?: string; time?: string; [key: string]: unknown }
  * Replayed ingestion is of the run's copies; the rest is of the original
  * transcripts, which reads of linked conversations refresh.
  */
-async function readDaemonLog(file: string, from: number, to: number, root: string) {
+/**
+ * Reads the run's daemon log for the window. `rewrittenAt` holds the wall
+ * times at which the replay truncated each copy: a source-changed error is
+ * `rewritten` when its file was truncated after the file's previous completed
+ * ingestion (the worker is serial, so the failed one started after it), and
+ * `grew_only` when the file was only appended to.
+ */
+async function readDaemonLog(file: string, from: number, to: number, root: string, rewrittenAt: Map<string, number[]>) {
   const stalls: LogLine[] = [];
   const counts = () => ({ completions: 0, full: 0, append: 0, blocks: 0, full_blocks: 0 });
   const ingestion = { replayed: counts(), other: counts(), failures: 0, worker_busy_ms: 0 };
   const fulls = new Map<string, { blocks: number; times: number[] }>();
   const routes = new Map<string, number[]>();
   const readWaits: number[] = [];
+  const lastCompleted = new Map<string, number>();
+  const sourceChanged = { grew_only: 0, rewritten: 0, grew_only_files: [] as string[] };
+  let aborted = 0;
   const lines = readline.createInterface({ input: fs.createReadStream(file) });
   for await (const text of lines) {
     if (!text.startsWith("{")) continue;
     let line: LogLine;
     try { line = JSON.parse(text) as LogLine; } catch { continue; }
     const time = Date.parse(String(line.time));
+    if (line.message === "ingestion_complete") lastCompleted.set(String(line.file), time);
+    if (line.message === "ingestion_debounced_error" && /ConversationSourceChangedError/.test(String(line.error)) && time >= from) {
+      for (const changed of (line.files as string[] | undefined) ?? []) {
+        if (!changed.startsWith(root)) continue;
+        const since = lastCompleted.get(changed) ?? 0;
+        if ((rewrittenAt.get(changed) ?? []).some((at) => at > since && at <= time)) sourceChanged.rewritten++;
+        else { sourceChanged.grew_only++; sourceChanged.grew_only_files.push(path.basename(changed)); }
+      }
+    }
     if (!(time >= from && time <= to)) continue;
     if (line.message === "daemon_event_loop_stall") stalls.push(line);
     else if (line.message === "ledger_read_wait") readWaits.push(Number(line.wait_ms));
@@ -477,6 +546,7 @@ async function readDaemonLog(file: string, from: number, to: number, root: strin
     } else if (typeof line.message === "string" && line.message.startsWith("ingestion_") && /fail|error/.test(line.message)) {
       ingestion.failures++;
     } else if (line.message === "http_request") {
+      if (line.aborted === true) aborted++;
       const key = `${line.method} ${routeShape(String(line.pathname))}`;
       const onLoop = Number(line.on_loop_ms ?? line.duration_ms);
       if (!routes.has(key)) routes.set(key, []);
@@ -489,7 +559,7 @@ async function readDaemonLog(file: string, from: number, to: number, root: strin
   }));
   const readerWaits = { records: readWaits.length, over_50ms: readWaits.filter((ms) => ms > 50).length,
     max_ms: readWaits.length ? Math.round(Math.max(...readWaits)) : null };
-  return { stalls, readerWaits, ingestion: { ...ingestion, worker_busy_share: Math.round((ingestion.worker_busy_ms / (to - from)) * 1000) / 1000, large_fulls: largeFulls }, routes };
+  return { stalls, readerWaits, sourceChanged, aborted, ingestion: { ...ingestion, worker_busy_share: Math.round((ingestion.worker_busy_ms / (to - from)) * 1000) / 1000, large_fulls: largeFulls }, routes };
 }
 
 /** Collapses ids in a logged path so one route's requests group together. */
@@ -502,6 +572,18 @@ function routeShape(pathname: string): string {
  * daemon attributes them; until then the coarse holders are routes whose
  * logged duration, which includes queueing, reached the budget.
  */
+/**
+ * A stall record is the daemon's when its main thread used at least the
+ * budget in CPU, or one holder spent at least the budget in statements, lock
+ * waits or child waits; below both, the thread was waiting to be scheduled.
+ */
+function classifyStall(stall: LogLine): "daemon" | "host" {
+  const budget = EVENT_LOOP_STALL_BUDGET_MS;
+  if ((Number(stall.cpu_ms) || 0) >= budget) return "daemon";
+  const held = (stall.holders as Record<string, unknown>[] | undefined) ?? [];
+  return held.some((holder) => ["sql_ms", "lock_wait_ms", "child_wait_ms"].some((field) => (Number(holder[field]) || 0) >= budget)) ? "daemon" : "host";
+}
+
 function holders(stalls: LogLine[], routes: Map<string, number[]>) {
   const named = new Map<string, { windows: number; on_loop_ms: number; max_on_loop_ms: number; sql_ms: number | null; lock_wait_ms: number | null; slowest_sql: unknown }>();
   let stalledMs = 0;
@@ -596,6 +678,7 @@ async function main() {
     probe?.kill();
     if (daemon) await stopDaemon(daemon);
     replay?.close();
+    replay?.state.close();
     if (!opts.keep) fs.rmSync(root, { recursive: true, force: true });
   };
   for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
@@ -604,6 +687,15 @@ async function main() {
 
   try {
     log(`run directory ${root}`);
+    // The run holds a ledger copy and a structure cache the size of
+    // production's; it must leave the free-space floor for the daemon that
+    // shares the volume.
+    const needBytes = sqliteFamilyBytes(resolveLedgerDbPath())
+      + sqliteFamilyBytes(conversationStructureCachePath(resolveLedgerDbPath(), process.env.MANDIBLE_CONVERSATION_STRUCTURE_DB));
+    const { availableBytes } = volumeSpace(root);
+    if (availableBytes < needBytes + RUN_FREE_FLOOR_BYTES) {
+      throw new Error(`insufficient free space: ${gib(availableBytes)} GiB available, the run needs ${gib(needBytes)} GiB plus a ${gib(RUN_FREE_FLOOR_BYTES)} GiB floor`);
+    }
     let started = performance.now();
     await copySnapshot(sourceDb, dbCopy);
     sanitizePreviewDatabase(dbCopy);
@@ -614,7 +706,7 @@ async function main() {
       sourceCache: conversationStructureCachePath(resolveLedgerDbPath(), process.env.MANDIBLE_CONVERSATION_STRUCTURE_DB),
       targetCache: path.join(root, "conversations", "structure.db"),
       projectedDb: dbCopy,
-      floorBytes: 8 * 1024 ** 3,
+      floorBytes: RUN_FREE_FLOOR_BYTES,
     });
     seedPreviewUserPreferences({ previewRoot: root });
     fs.mkdirSync(path.join(root, "artifacts"), { recursive: true });
@@ -629,7 +721,7 @@ async function main() {
         fs.writeFileSync(target, bytes);
       }
     }
-    replay = new Replay(sources.map(({ session, source }) => ({ source, target: path.join(projects, session.key, source.relative) })), socketPath);
+    replay = new Replay(sources.map(({ session, source }) => ({ source, target: path.join(projects, session.key, source.relative) })), socketPath, new IngestState(dbCopy));
     const seeded = replay.seed(from);
 
     // A test-role instance on the copy: the effects the swarm and the
@@ -691,6 +783,7 @@ async function main() {
     const probeDone = new Promise<void>((resolve) => probe!.once("exit", () => resolve()));
 
     const windowStart = Date.now();
+    const loadAtStart = os.loadavg()[0];
     const until = windowStart + durationMs;
     const swarmDone = swarm(swarmRoutes(socketPath, fixtures), until, rateScale);
     const replayDone = (async () => {
@@ -702,36 +795,76 @@ async function main() {
     })();
     const [routes] = await Promise.all([swarmDone, replayDone, probeDone]);
     const windowEnd = Date.now();
+    const loadAtEnd = os.loadavg()[0];
+    const sessionState = replay.files.filter((file) => !file.source.relative.includes(path.sep)).map((file) => ({
+      file: path.basename(file.target), rewrites: file.rewrites, held: file.holdUntilNudged, queued: file.queuedAt !== null,
+      dirty: file.dirty, in_flight: file.inFlight, written: file.written, caught_up: replay!.state.caughtUp(file.target, file.written) }));
     log("measured window done; waiting for ingestion to settle");
     await replay.drain();
 
     const probeLines = fs.readFileSync(probeOut, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
     const summary = probeLines.find((line) => line.summary)?.summary ?? null;
     const healthWaits = probeLines.filter((line) => !line.summary).map((line) => ({ start: line.start, ms: line.ms, ...(line.error ? { error: line.error } : {}) }));
-    const daemonLog = await readDaemonLog(stderrLog, windowStart, windowEnd, root);
+    const daemonLog = await readDaemonLog(stderrLog, windowStart, windowEnd, root,
+      new Map(replay.files.map((file) => [file.target, file.rewrittenAt])));
 
+    const cpus = os.availableParallelism();
+    const contended = loadAtStart > cpus || loadAtEnd > cpus;
+    const routeSummary = Object.fromEntries([...routes].map(([route, result]) => [route, { count: result.ms.length,
+      p50_ms: percentile(result.ms, 0.5), p99_ms: percentile(result.ms, 0.99), max_ms: percentile(result.ms, 1),
+      errors: Object.fromEntries(result.errors) }]));
+    const stallRecords = daemonLog.stalls.map(({ level: _level, message: _message, event: _event, ...rest }) => ({ ...rest, cause: classifyStall(rest as LogLine) }));
+    const daemonStalls = stallRecords.filter((stall) => stall.cause === "daemon").length;
+    const clientErrors = Object.values(routeSummary).reduce((sum, route) => sum + Object.values(route.errors).reduce((a, b) => a + b, 0), 0);
+    const p99Under = (route: string, limit: number) => { const p99 = routeSummary[route]?.p99_ms; return p99 === null || p99 === undefined ? null : p99 < limit; };
+    const timing = {
+      health_max_under_250ms: summary ? summary.max_ms < EVENT_LOOP_STALL_BUDGET_MS : null,
+      health_p99_under_100ms: summary ? summary.p99_ms < 100 : null,
+      issue_search_p99_under_100ms: p99Under("GET /api/issues/search", 100),
+      issue_report_p99_under_100ms: p99Under("GET /api/ledger/issues/:id", 100),
+      requests_queue_p99_under_100ms: p99Under("GET /api/requests/queue", 100),
+      session_overview_max_under_2s: routeSummary["GET /api/sessions/:id/overview"]?.max_ms == null ? null : routeSummary["GET /api/sessions/:id/overview"].max_ms! < 2000,
+    };
+    const always = {
+      no_daemon_stalls: daemonStalls === 0,
+      no_reader_wait_over_50ms: daemonLog.readerWaits.over_50ms === 0,
+      no_ingest_nudge_500s: (replay.nudges.get("HTTP 500") ?? 0) === 0,
+      no_grew_only_source_changes: daemonLog.sourceChanged.grew_only === 0,
+      no_failed_or_aborted_requests: clientErrors === 0 && daemonLog.aborted === 0,
+    };
+    const judged = { ...always, ...(contended ? {} : timing) };
+    const verdict = {
+      pass: Object.values(judged).every((value) => value !== false),
+      contended,
+      load_1m: { start: Math.round(loadAtStart * 10) / 10, end: Math.round(loadAtEnd * 10) / 10, cpus },
+      daemon_stalls: daemonStalls,
+      host_stalls: stallRecords.length - daemonStalls,
+      criteria: always,
+      timing: { judged: !contended, ...timing },
+      source_changed: daemonLog.sourceChanged,
+      client_errors: clientErrors,
+      aborted_requests: daemonLog.aborted,
+    };
     const report = {
       schema: "mandible-daemon-load@1",
       revision,
+      verdict,
       window: { start: new Date(windowStart).toISOString(), end: new Date(windowEnd).toISOString(), duration_s: (windowEnd - windowStart) / 1000 },
       replay: {
         from: new Date(from).toISOString(), to: new Date(from + (windowEnd - windowStart) * speed).toISOString(), speed,
         rewrite_main_s: rewriteMainMs / 1000, rewrite_subagent_s: rewriteSubagentMs / 1000, files: replay.files.length, lines_written: replay.linesWritten, rewrites: replay.rewrites,
-        nudges: Object.fromEntries(replay.nudges), nudge_errors: replay.nudgeErrors, warmup,
+        nudges: Object.fromEntries(replay.nudges), nudge_errors: replay.nudgeErrors, warmup, sessions: sessionState,
       },
       ingestion: daemonLog.ingestion,
       health: summary && { requests: summary.requests, p50_ms: summary.p50_ms, p99_ms: summary.p99_ms, max_ms: summary.max_ms,
         over_budget: healthWaits.length, over_10s: healthWaits.filter((wait) => wait.ms > 10_000).length,
         worst: [...healthWaits].sort((a, b) => b.ms - a.ms).slice(0, 10) },
-      routes: Object.fromEntries([...routes].map(([route, result]) => [route, { count: result.ms.length,
-        p50_ms: percentile(result.ms, 0.5), p99_ms: percentile(result.ms, 0.99), max_ms: percentile(result.ms, 1),
-        errors: Object.fromEntries(result.errors) }])),
+      routes: routeSummary,
       rate_scale: rateScale,
       evicted,
       reader_waits: daemonLog.readerWaits,
-      stalls: daemonLog.stalls.map(({ level: _level, message: _message, event: _event, ...rest }) => rest),
+      stalls: stallRecords,
       holders: holders(daemonLog.stalls, daemonLog.routes),
-      load: { loadavg_1m: os.loadavg()[0], cpus: os.availableParallelism() },
       ...(opts.keep ? { run_directory: root } : {}),
     };
     console.log(JSON.stringify(report, null, 2));
