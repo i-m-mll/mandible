@@ -55,6 +55,18 @@
   min-width: 0;
 }
 
+/* Body-owned header controls: one flex row, so a lead control can precede controls the body mounted first. */
 .change-list__header-controls {
-  display: contents;
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+}
+
+.change-list__header-controls:empty {
+  display: none;
+}
+
+.change-list__header-lead {
+  display: inline-flex;
+  order: -1;
 }

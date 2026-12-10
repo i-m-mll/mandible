@@ -29,8 +29,8 @@ it('reviews changed Git text beside its reasons and uses the same draft in file 
   const writeFile = (file: string, value: string) => writeFileSync(join(root, file), value);
   const first = 'first.md';
   const second = 'second.md';
-  const before = '## Local base\n\nUnchanged\n\nReconcile on startup.\n';
-  const proposed = '## Snapshot custody\n\nUnchanged\n\nReconcile after refresh.\n';
+  const before = '## Local base\n\nUnchanged\n\nReconcile on startup.\n\nKeep\n\nOld tail.\n';
+  const proposed = '## Snapshot custody\n\nUnchanged\n\nReconcile after refresh.\n\nKeep\n\nNew tail.\n';
   writeFile(first, before);
   writeFile(second, 'Report the old lifecycle.\n');
   git('add', first, second);
@@ -106,7 +106,7 @@ it('reviews changed Git text beside its reasons and uses the same draft in file 
   try {
     render(<Review />);
     await screen.findByRole('textbox', { name: second });
-    await waitFor(() => expect(screen.getAllByRole('textbox', { name: first })).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByRole('textbox', { name: first })).toHaveLength(3));
     const beforeEdit = screen.getAllByRole('textbox', { name: first });
     const compare = beforeEdit.find(editor => editor.textContent?.includes('Snapshot'));
     expect(compare?.textContent).toContain('Local base');
@@ -115,6 +115,8 @@ it('reviews changed Git text beside its reasons and uses the same draft in file 
     expect(groups.map(group => group.querySelector('.change-list__path')?.textContent)).toEqual([second, first, first, first]);
     expect(groups.every(group => within(group).getByRole('link', { name: 'Open in file order' }))).toBe(true);
     expect(within(groups[2]).queryByRole('textbox')).toBeNull();
+    expect(within(groups[3]).getAllByRole('textbox', { name: first })).toHaveLength(2);
+    expect(within(groups[3]).getAllByRole('group', { name: `Draft actions for ${first}` })).toHaveLength(1);
     expect(groups[2].querySelector('.request-review__unresolved-quote')?.textContent).toBe('e');
     expect(screen.queryByRole('region', { name: /outside\.md$/ })).toBeNull();
     expect([...loads].sort()).toEqual([0, 1]);

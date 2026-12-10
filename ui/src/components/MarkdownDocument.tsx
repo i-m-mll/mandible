@@ -123,7 +123,7 @@ const editorTheme = EditorView.theme({
   '&': { fontFamily: 'inherit', color: 'inherit', fontSize: 'inherit' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': { fontFamily: 'inherit', lineHeight: 'inherit' },
-  '.cm-content': { fontFamily: 'inherit', padding: '0' },
+  '.cm-content': { fontFamily: 'inherit', padding: '0', caretColor: 'currentColor' },
   '.cm-line': { padding: '0' },
 });
 

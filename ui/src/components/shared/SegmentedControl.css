@@ -31,3 +31,12 @@
   background: var(--bg-card);
   color: var(--text-primary);
 }
+
+.segmented-control--compact {
+  padding: 1px;
+}
+
+.segmented-control--compact .segmented-control__option {
+  height: 20px;
+  padding: 0 8px;
+}

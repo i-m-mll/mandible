@@ -1,11 +1,12 @@
 /* The box surface shared by collapsible panels and Issue body and comment cards: a header row, then the body. */
 .detail-box {
   --overflow-fade-color: var(--surface-content);
+  --detail-box-padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
-  padding: 12px;
+  padding: var(--detail-box-padding);
   border: 1px solid var(--neutral-alpha-06);
   border-radius: var(--radius-panel);
   background: var(--surface-content);
@@ -71,6 +72,16 @@
   color: var(--text-primary);
   max-height: 500px;
   overflow-y: auto;
+}
+
+/* An expanded body scrolls to the box's inner edge and carries the bottom padding itself, so its fade ends at the
+ * border and its last content sits as far above the border as the header sits below it. */
+.collapsible-panel--expanded {
+  padding-bottom: 0;
+}
+
+.collapsible-panel--expanded > .collapsible-panel__overflow > .collapsible-panel__body {
+  padding-bottom: var(--detail-box-padding);
 }
 
 .collapsible-panel__title,
