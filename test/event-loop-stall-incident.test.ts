@@ -37,7 +37,7 @@ describe("event-loop stall incident", () => {
     });
   }
 
-  const HOLDERS = [{ label: "get:/api/issues/search", on_loop_ms: STALL.maxMs - 40, sql_ms: 60, lock_wait_ms: STALL.maxMs - 120, slowest_sql: "SELECT issue_id FROM issue_search WHERE issue_search MATCH ?" }];
+  const HOLDERS = [{ label: "get:/api/issues/search", on_loop_ms: STALL.maxMs - 40, sql_ms: 60, lock_wait_ms: STALL.maxMs - 120, child_wait_ms: 0, slowest_sql: "SELECT issue_id FROM issue_search WHERE issue_search MATCH ?" }];
 
   function window(shape: { maxMs: number; p95Ms: number; warning: boolean }): EventLoopWindow {
     sequence += 1;
@@ -51,8 +51,8 @@ describe("event-loop stall incident", () => {
       backgroundBackoffMs: 0,
       ...shape,
       attribution: shape.maxMs >= EVENT_LOOP_STALL_BUDGET_MS
-        ? { stalled_ms: shape.maxMs, holders: HOLDERS, unattributed_ms: 40, sql_ms: 60, lock_wait_ms: STALL.maxMs - 120, wall_ms: STALL.maxMs + 20, cpu_ms: 30, major_page_faults: 900, involuntary_context_switches: 4, stalls: [] }
-        : { stalled_ms: 0, holders: [], unattributed_ms: 0, sql_ms: 0, lock_wait_ms: 0, wall_ms: 0, cpu_ms: 0, major_page_faults: 0, involuntary_context_switches: 0, stalls: [] },
+        ? { stalled_ms: shape.maxMs, holders: HOLDERS, unattributed_ms: 40, sql_ms: 60, lock_wait_ms: STALL.maxMs - 120, child_wait_ms: 0, wall_ms: STALL.maxMs + 20, cpu_ms: 30, major_page_faults: 900, involuntary_context_switches: 4, stalls: [] }
+        : { stalled_ms: 0, holders: [], unattributed_ms: 0, sql_ms: 0, lock_wait_ms: 0, child_wait_ms: 0, wall_ms: 0, cpu_ms: 0, major_page_faults: 0, involuntary_context_switches: 0, stalls: [] },
     };
   }
 
@@ -83,6 +83,7 @@ describe("event-loop stall incident", () => {
       unattributed_ms: 40,
       sql_ms: 60,
       lock_wait_ms: STALL.maxMs - 120,
+      child_wait_ms: 0,
       stalled_wall_ms: STALL.maxMs + 20,
       stalled_cpu_ms: 30,
       major_page_faults: 900,
