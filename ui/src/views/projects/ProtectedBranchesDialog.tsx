@@ -91,7 +91,6 @@ export function ProtectedBranchesDialog({ repo, branches, onClose, onSaved }: {
       titleId={titleId}
       title={`Protected branches of ${repoTitle(repo)}`}
       closeLabel="Close protected branches"
-      panelClassName="detail-pane-modal__panel--form"
     >
       <form
         className="detail-pane-modal__form"

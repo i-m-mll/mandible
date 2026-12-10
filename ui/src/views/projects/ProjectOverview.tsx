@@ -166,7 +166,6 @@ function TrashAllModal({ entries, onClose, onConfirm }: {
       titleId={titleId}
       title={`Move ${entries.length} branches to the trash`}
       closeLabel="Close trash"
-      panelClassName="detail-pane-modal__panel--form"
     >
       <div className="detail-pane-modal__form">
         <div className="projects-overview__list">
@@ -213,7 +212,6 @@ function ProjectDialogModal({ kind, title, onClose, onRename, onRemove }: {
       titleId={titleId}
       title={rename ? 'Rename project' : `Remove ${title}`}
       closeLabel={rename ? 'Close rename' : 'Close remove'}
-      panelClassName="detail-pane-modal__panel--form"
     >
       <form
         className="detail-pane-modal__form"

@@ -1657,7 +1657,7 @@ function RequestDetail({
       <RequestReviewComments review={review} onNavigate={selectComment} />
       <DetailPaneModal open={responsibilityDialog !== null} onClose={() => setResponsibilityDialog(null)}
         titleId="request-responsibility-title" title="Request responsibility" closeLabel="Close responsibility"
-        panelClassName="detail-pane-modal__panel--form">
+       >
         <div className="detail-pane-modal__form">
           <textarea className="detail-pane-modal__input" rows={3} placeholder="Reason" aria-label="Reason"
             value={responsibilityReason} onChange={event => setResponsibilityReason(event.currentTarget.value)} />

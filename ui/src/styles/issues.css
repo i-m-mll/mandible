@@ -264,8 +264,6 @@
   padding: 14px;
 }
 
-.detail-pane-modal__panel--form { width: min(420px, 100%); }
-
 .detail-pane-modal__form {
   display: grid;
   gap: 10px;
