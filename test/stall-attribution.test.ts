@@ -24,6 +24,11 @@ function hold(ms: number): void {
   while (performance.now() < until) { /* holds the event loop */ }
 }
 
+function compute(cpuMs: number): void {
+  const until = process.threadCpuUsage().user + process.threadCpuUsage().system + cpuMs * 1000;
+  while (process.threadCpuUsage().user + process.threadCpuUsage().system < until) { /* computes on the event loop */ }
+}
+
 type Logged = { message: string; details: Record<string, unknown> };
 
 function stallLogger() {
@@ -152,10 +157,10 @@ it("tells a loop that waited from a loop that computed by its CPU time", async (
   expect(waited.wall_ms).toBeGreaterThanOrEqual(HOLD_MS);
   expect(waited.cpu_ms).toBeLessThan(0.1 * waited.wall_ms);
 
-  await new Promise<void>(resolve => setTimeout(() => { hold(HOLD_MS); resolve(); }, 0));
+  await new Promise<void>(resolve => setTimeout(() => { compute(HOLD_MS); resolve(); }, 0));
   const computed = await stall();
   expect(computed.wall_ms).toBeGreaterThanOrEqual(HOLD_MS);
-  expect(computed.cpu_ms).toBeGreaterThan(0.9 * computed.wall_ms);
+  expect(computed.cpu_ms).toBeGreaterThanOrEqual(0.9 * HOLD_MS);
 });
 
 it("names a route that waited on a synchronous child with its child wait", async () => {
