@@ -944,7 +944,7 @@ function RequestDetail({
   onSelectRequest: (id: string) => void;
   history?: boolean;
   branchMerged?: boolean;
-  /** The Actions on merge panel and the actions it shows. */
+  /** The deferred-actions panel ("Actions on merge" or "Actions on completion") and the actions it shows. */
   mergeActions: { panel: JSX.Element; actions: RequestAction[] | undefined };
   renderActions: (review: RequestReviewState, openCandidate: () => void, rejectButton: RefObject<HTMLButtonElement | null>) => JSX.Element | null;
   onReject: (id: string, reason: string) => void | Promise<void>;
@@ -1385,7 +1385,7 @@ function RequestDetail({
       panel: <AcceptancePanel acceptance={acceptance} now={acceptanceNow} />,
     }] : []),
     {
-      id: 'actions', label: 'Actions on merge', icon: 'tasks',
+      id: 'actions', label: requestType === 'merge' ? 'Actions on merge' : 'Actions on completion', icon: 'tasks',
       ...(hasMergeActions(request, mergeActions.actions ?? []) ? {
         summary: mergeActionsSummary(request, mergeActions.actions),
         panel: mergeActions.panel,
@@ -1656,19 +1656,29 @@ function RequestDetail({
       )}
       <RequestReviewComments review={review} onNavigate={selectComment} />
       <DetailPaneModal open={responsibilityDialog !== null} onClose={() => setResponsibilityDialog(null)}
-        titleId="request-responsibility-title" title="Request responsibility" closeLabel="Close responsibility">
-        <p>Taking responsibility preserves authorship and existing execution. Protected effects still require human approval.</p>
-        <label>Reason<textarea value={responsibilityReason} onChange={event => setResponsibilityReason(event.currentTarget.value)} /></label>
-        {responsibilityError && <DetailPaneNotice severity="error" density="compact" placement="inline">{responsibilityError}</DetailPaneNotice>}
-        <div className="request-detail__header-actions">
-          {(['assume', 'release', 'withdraw'] as const).map(action => <button type="button"
-            disabled={responsibilityBusy || !responsibilityReason.trim()}
-            onClick={() => { void changeResponsibility(action); }}>{action === 'assume' ? 'Assume responsibility' : action === 'release' ? 'Relinquish responsibility' : 'Withdraw request'}</button>)}
+        titleId="request-responsibility-title" title="Request responsibility" closeLabel="Close responsibility"
+        panelClassName="detail-pane-modal__panel--form">
+        <div className="detail-pane-modal__form">
+          <textarea className="detail-pane-modal__input" rows={3} placeholder="Reason" aria-label="Reason"
+            value={responsibilityReason} onChange={event => setResponsibilityReason(event.currentTarget.value)} />
+          {responsibilityError && <DetailPaneNotice severity="error" density="compact" placement="inline">{responsibilityError}</DetailPaneNotice>}
+          <div className="detail-pane-modal__form-actions">
+            {RESPONSIBILITY_ACTIONS.map(({ action, label, tip, variant }) => <button key={action} type="button"
+              className={`btn btn--xs btn--${variant}`} {...appTip(tip)}
+              disabled={responsibilityBusy || !responsibilityReason.trim()}
+              onClick={() => { void changeResponsibility(action); }}>{label}</button>)}
+          </div>
         </div>
       </DetailPaneModal>
     </DetailPaneShell>
   );
 }
+
+const RESPONSIBILITY_ACTIONS = [
+  { action: 'assume', label: 'Assume', tip: 'Make you responsible for this request', variant: 'ghost' },
+  { action: 'release', label: 'Relinquish', tip: 'Leave this request with no responsible actor', variant: 'ghost' },
+  { action: 'withdraw', label: 'Withdraw request', tip: 'Close this request without executing it', variant: 'danger' },
+] as const;
 
 /** Compact sidebar list item for the request queue sidebar layout. */
 function RequestSidebarRow({ request, selected, onSelect, actions, reorder, drag }: {
