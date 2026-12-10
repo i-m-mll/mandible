@@ -175,6 +175,48 @@ it("checks out each candidate's pinned submodule commit before installing", asyn
   expect(fs.readFileSync(path.join(f.checkout, "vendor/shell/tokens.css"), "utf8")).toBe("second");
 });
 
+function submoduleFixture() {
+  const f = fixture();
+  const env = { ...f.env, GIT_ALLOW_PROTOCOL: "file" };
+  const shell = path.join(f.root, "shell");
+  const remote = path.join(f.root, "shell.git");
+  const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env, encoding: "utf8", timeout: 10_000 }).trim();
+  const commit = (cwd: string, message: string) => run(cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "-c", "commit.gpgsign=false", "commit", "-qam", message);
+  fs.mkdirSync(shell);
+  run(shell, "init", "-q");
+  fs.writeFileSync(path.join(shell, "tokens.css"), "first");
+  run(shell, "add", ".");
+  commit(shell, "first");
+  run(f.root, "clone", "-q", "--bare", shell, remote);
+  run(f.repoRoot, "submodule", "add", "-q", `file://${remote}`, "vendor/shell");
+  commit(f.repoRoot, "pin first");
+  const inSubmodule = path.join(f.repoRoot, "vendor/shell");
+  fs.writeFileSync(path.join(inSubmodule, "tokens.css"), "unpublished");
+  commit(inSubmodule, "unpublished");
+  const unpublished = run(inSubmodule, "rev-parse", "HEAD");
+  run(f.repoRoot, "add", "vendor/shell");
+  commit(f.repoRoot, "pin unpublished");
+  const candidate = () => runCandidateAcceptance({ repoRoot: f.repoRoot, pinSha: run(f.repoRoot, "rev-parse", "HEAD"), projectId: "fixture", workUnitId: "fixture", env, signal: new AbortController().signal });
+  return { ...f, remote, unpublished, candidate, run };
+}
+
+it("fails as a branch fault, naming the submodule and commit, when the submodule's remote lacks the pinned commit", async () => {
+  const f = submoduleFixture();
+  const outcome = await f.candidate();
+  expect(outcome).toMatchObject({ status: "failed", result: { phases: { checkout: { status: "failed" } } } });
+  expect(outcome.error).toContain(`vendor/shell is pinned to ${f.unpublished.slice(0, 8)}, which its remote at file://${f.remote} does not have`);
+  expect(outcome.error).toContain("This points at the branch");
+});
+
+it("fails as an environment fault when the submodule's remote cannot be reached", async () => {
+  const f = submoduleFixture();
+  fs.rmSync(f.remote, { recursive: true });
+  const outcome = await f.candidate();
+  expect(outcome).toMatchObject({ status: "failed", result: { phases: { checkout: { status: "failed" } } } });
+  expect(outcome.error).toContain(`the remote of vendor/shell at file://${f.remote} could not be reached`);
+  expect(outcome.error).toContain("points at the acceptance environment");
+});
+
 it("starts each run without the build outputs an earlier run left in the checkout", async () => {
   const f = fixture();
   await expect(f.run()).resolves.toMatchObject({ status: "passed" });
