@@ -113,7 +113,7 @@ import {
   type CandidateAcceptanceExecutor,
   type CandidateAcceptanceInput,
 } from "./candidate-acceptance.js";
-import type { RequestPublicationBlocker, CandidateAcceptanceProjection, ProtectedBaseAudit } from "./contracts.js";
+import { summarizeBaseAuditFindings, type RequestPublicationBlocker, type CandidateAcceptanceProjection, type ProtectedBaseAudit } from "./contracts.js";
 import { ACCEPTANCE_EXPECTED_TOTAL_MS } from "../scripts/acceptance-progress.mjs";
 import { REQUEST_HOOK_ENV_ALLOWLIST, RequestHookManager, type PlannedRequestHook, requestHookPath, formatHookExecutionResult, MANDIBLE_REBUILD_HOOK_ID, type RuntimeCleanupDebt, type RuntimeHandoffReconcileScope, type RuntimeVerificationResult } from "./request-hooks.js";
 import { getMandibleCacheDir, getMandibleHome, getUserHome } from "./platform-paths.js";
@@ -128,7 +128,6 @@ import { findMissingWorktrees, previewLedgerRefusal } from "../scripts/preview-c
 import { branchHasOwnCommits } from "./trash-service.js";
 import {
   auditProtectedBase,
-  describeBaseAuditFindings,
   heldCommits,
   saveProtectedBaseAudit,
   unseenBaseAuditFindings,
@@ -6008,7 +6007,7 @@ export class RequestQueue {
     const observed = this.observationToken(request.id, request);
     const evidence = await this.recordedQueueMerges(request);
     const recordedMerges = new Map(
-      [...evidence.recorded].map(([sha, row]) => [sha, row.resolved_at ?? 0]),
+      [...evidence.recorded].map(([sha, row]) => [sha, { request_id: row.id, resolved_at: row.resolved_at ?? 0 }]),
     );
     const audit = (await auditProtectedBase(this.db, {
       cwd: request.cwd, baseSha: request.merge_preflight_base_sha, recordedMerges, now: this.now(),
@@ -6025,7 +6024,7 @@ export class RequestQueue {
     if (audit.status === "unexpected" || audit.status === "error") {
       requestLog("warn", "request_protected_base_audit", {
         subsystem: "request", request_id: request.id, base_sha: audit.base_sha, status: audit.status,
-        unexpected: audit.unexpected.map((commit) => commit.sha), missing_merges: audit.missing_merges, error: audit.error,
+        unexpected: audit.unexpected.map((commit) => commit.sha), missing_merges: audit.missing_merges.map((merge) => merge.sha), error: audit.error,
       });
     }
     return audit;
@@ -6037,9 +6036,9 @@ export class RequestQueue {
    * refuses to merge onto any other, so a base whose audit was stored before
    * this approval began needs no further check: its findings were on the
    * request. When approval itself established or moved the base, the base is
-   * audited now and any finding not already shown refuses, naming each commit.
-   * The refusal stores the audit, so the operator sees the list on the request
-   * and decides by approving again.
+   * audited now and any finding not already shown refuses with their counts.
+   * The refusal stores and announces the audit, so the operator sees the list
+   * on the request and decides by approving again.
    */
   private async assertBaseAuditShown(request: MandibleRequest, shown: ProtectedBaseAudit | null): Promise<void> {
     if (shown && shown.base_sha === request.merge_preflight_base_sha) return;
@@ -6049,9 +6048,8 @@ export class RequestQueue {
     if (unseen.unexpected.length === 0 && unseen.missing_merges.length === 0) return;
     throw new RequestQueueError(
       "merge_check_failed",
-      `Protected ${request.base_branch} has history that is neither a recorded Mandible merge nor signed by an operator signer, ` +
-        `and this approval had not shown it:\n${describeBaseAuditFindings(unseen)}\n` +
-        "It is now listed on the request. Review it and approve again to proceed. No protected state changed.",
+      `Protected ${request.base_branch} has history this approval had not shown: ${summarizeBaseAuditFindings(unseen)}. ` +
+        "Review the base history on the request and approve again to proceed. No protected state changed.",
     );
   }
 
