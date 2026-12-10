@@ -21,6 +21,7 @@ let uiDistDir: string;
 beforeEach(async () => {
   uiDistDir = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-boundary-dist-"));
   fs.writeFileSync(path.join(uiDistDir, "interface-notes-embed.js"), "export {};\n");
+  fs.writeFileSync(path.join(uiDistDir, "interface-notes-bridge.js"), "export {};\n");
   const router = new Router();
   router.post("/api/issues/test-write", (req, res) => {
     res.json({ ok: true, body: req.body });
