@@ -2,7 +2,7 @@ import { readLatestPersistedUsage } from '../conversations/persisted-usage.js';
 import { SessionExecutionStore } from "../session-execution.js";
 import { raiseHookNotificationAttention } from "../claude-hook-attention.js";
 import { getDb } from "../db.js";
-import { triggerTargetedIngest } from "../ingestion.js";
+import { queueTargetedIngest } from "../ingestion.js";
 import type { RequestLike, RouteRegistrar } from "../server.js";
 import { broadcastConsoleTelemetry } from "../sse.js";
 import { normalizeClaudeStatusline } from "../parsers/context-usage.js";
@@ -81,7 +81,7 @@ export function registerHookRoutes(server: RouteRegistrar): void {
       return;
     }
 
-    const result = await triggerTargetedIngest(payload);
+    const result = await queueTargetedIngest(payload);
     sendJson(res, 202, result);
   }, { operation: { id: "post:/api/hooks/ingest-nudge", effects: ["delivery:background"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
 
@@ -102,7 +102,7 @@ export function registerHookRoutes(server: RouteRegistrar): void {
   server.post("/api/hooks/statusline", async (req, res) => {
     const parsed = parseStatuslinePayload(req);
     const telemetry = persistStatuslineTelemetry(parsed);
-    const ingest = await triggerTargetedIngest({
+    const ingest = await queueTargetedIngest({
       sessionRef: telemetry.providerSessionId ?? parsed.sessionRef,
       transcriptPath: telemetry.transcriptPath,
     });

@@ -2,7 +2,7 @@ import {
   openLogicalSource, LogicalSourceChangedError, isCodexLogicalSource, sourceFilesystemIdentity, sameSourceFilesystemIdentity,
   type LogicalSourceHandle, type SourceFilesystemIdentity,
 } from "./logical-source.js";
-import { createHash } from "node:crypto";
+import { createHash, type Hash } from "node:crypto";
 import * as fs from "node:fs";
 import path from "node:path";
 import type { ConversationSourceAlias } from "./source-types.js";
@@ -65,6 +65,98 @@ export class SourceObservationError extends Error {
   ) {
     super(message);
   }
+}
+
+/** Where a record scan of the prefix resumes: the records it closed and the start of the record still open at its end. */
+export interface PrefixRecordResume {
+  count: number;
+  start: number;
+}
+
+/** A sealed prefix proved by one full hash, kept so later passes check only its last block and extend its digest. */
+export interface SealedPrefixProof {
+  state: Hash;
+  records: PrefixRecordResume | null;
+}
+
+interface PrefixProofKey {
+  path: string;
+  inode: string;
+  byteLength: number;
+  contentSha256: string;
+}
+
+const MAX_PREFIX_PROOFS = 256;
+const prefixProofs = new Map<string, SealedPrefixProof & { checkSha256: string; ctimeNs: string }>();
+
+function prefixProofKey(key: PrefixProofKey): string {
+  return `${key.path}\0${key.inode}\0${key.byteLength}\0${key.contentSha256.toLowerCase()}`;
+}
+
+/** SHA-256 of a prefix that keeps the digest state and the prefix's last block, so the proof can be recorded. */
+export class PrefixDigest {
+  private readonly hash: Hash;
+  private tail: Buffer;
+
+  constructor(from?: { state: Hash; tail: Buffer }) {
+    this.hash = from ? from.state.copy() : createHash("sha256");
+    this.tail = from ? Buffer.from(from.tail) : Buffer.alloc(0);
+  }
+
+  update(bytes: Buffer): void {
+    this.hash.update(bytes);
+    this.tail = bytes.length >= TAIL_HASH_BYTES
+      ? Buffer.from(bytes.subarray(bytes.length - TAIL_HASH_BYTES))
+      : Buffer.concat([this.tail, bytes]).subarray(-TAIL_HASH_BYTES);
+  }
+
+  /** Digest the prefix; with `proof`, record it as proved for that file and byte length. */
+  digest(proof?: { handle: LogicalSourceHandle; identity: SourceFilesystemIdentity; byteLength: number; records: PrefixRecordResume | null }): string {
+    const state = proof && proof.handle.logicalHash === null ? this.hash.copy() : null;
+    const contentSha256 = this.hash.digest("hex");
+    if (proof && state) {
+      const key = prefixProofKey({ path: proof.handle.physicalPath, inode: proof.identity.inode, byteLength: proof.byteLength, contentSha256 });
+      prefixProofs.delete(key);
+      prefixProofs.set(key, {
+        state, records: proof.records, ctimeNs: proof.identity.ctimeNs,
+        checkSha256: createHash("sha256").update(this.tail).digest("hex"),
+      });
+      if (prefixProofs.size > MAX_PREFIX_PROOFS) prefixProofs.delete(prefixProofs.keys().next().value!);
+    }
+    return contentSha256;
+  }
+}
+
+/**
+ * The recorded proof of `[0, byteLength)` with `contentSha256` on this file,
+ * if the file has only grown since and the prefix's last block is unchanged;
+ * null means the prefix needs a full proof. A file of the same length whose
+ * change time moved was rewritten, not appended to, so it needs the full proof.
+ * Reads only the last block. Decoded sources have their own logical hash and are never recorded.
+ */
+export async function provenSealedPrefix(
+  handle: LogicalSourceHandle,
+  current: { identity: SourceFilesystemIdentity; byteLength: number },
+  prefix: { byteLength: number; contentSha256: string },
+  onRead?: (position: number, length: number) => void,
+): Promise<(SealedPrefixProof & { tail: Buffer }) | null> {
+  if (handle.logicalHash !== null) return null;
+  const key = prefixProofKey({ path: handle.physicalPath, inode: current.identity.inode, byteLength: prefix.byteLength, contentSha256: prefix.contentSha256 });
+  const proof = prefixProofs.get(key);
+  if (!proof || (current.byteLength <= prefix.byteLength && current.identity.ctimeNs !== proof.ctimeNs)) return null;
+  const length = Math.min(TAIL_HASH_BYTES, prefix.byteLength);
+  const tail = Buffer.alloc(length);
+  onRead?.(prefix.byteLength - length, length);
+  const { bytesRead } = await handle.read(tail, 0, length, prefix.byteLength - length);
+  if (bytesRead !== length || createHash("sha256").update(tail).digest("hex") !== proof.checkSha256) {
+    prefixProofs.delete(key);
+    return null;
+  }
+  return { state: proof.state, records: proof.records, tail };
+}
+
+export function prefixDigestFrom(proof: SealedPrefixProof & { tail: Buffer }): PrefixDigest {
+  return new PrefixDigest({ state: proof.state, tail: proof.tail });
 }
 
 export interface VerifiedSourceExpectation {
@@ -144,27 +236,34 @@ export class VerifiedSourceLease {
       if (!sameFile && length !== this.expected.byteLength) {
         throw new SourceObservationError("replacement source does not match indexed extent", "changed");
       }
-      const hash = createHash("sha256");
-      const chunk = Buffer.alloc(64 * 1024);
-      for (let offset = 0; offset < this.expected.byteLength;) {
-        this.checkCancellation();
-        const size = Math.min(chunk.length, this.expected.byteLength - offset);
-        this.instrumentation?.({ position: offset, length: size, fileSize: length });
-        const bytesRead = await this.read(chunk, 0, size, offset);
-        if (bytesRead !== size) throw new SourceObservationError("source changed during sealed-prefix proof", "changed");
-        hash.update(chunk.subarray(0, size));
-        offset += size;
-      }
-      if (hash.digest("hex") !== this.expected.contentSha256) {
-        throw new SourceObservationError("conversation source prefix no longer matches its indexed version", "changed");
-      }
+      const proven = await provenSealedPrefix(this.handle, { identity, byteLength: length }, this.expected,
+        (position, size) => this.instrumentation?.({ position, length: size, fileSize: length }));
+      if (!proven) await this.proveSealedPrefix(identity, length);
     }
+    // Reads stay inside the sealed prefix, so an append to the same file during verification changes nothing they return.
     const after = await this.stat();
-    if (!sameSourceFilesystemIdentity(identity, sourceFilesystemIdentity(after))
-        || before.size !== after.size || before.mtimeNs !== after.mtimeNs) {
+    if (sourceFilesystemIdentity(after).inode !== identity.inode || numericSourceExtent(after).byteLength < this.expected.byteLength) {
       throw new SourceObservationError("source changed during version verification", "changed");
     }
     this.observed = after;
+  }
+
+  private async proveSealedPrefix(identity: SourceFilesystemIdentity, fileSize: number): Promise<void> {
+    const digest = new PrefixDigest();
+    const chunk = Buffer.alloc(64 * 1024);
+    for (let offset = 0; offset < this.expected.byteLength;) {
+      this.checkCancellation();
+      const size = Math.min(chunk.length, this.expected.byteLength - offset);
+      this.instrumentation?.({ position: offset, length: size, fileSize });
+      const bytesRead = await this.read(chunk, 0, size, offset);
+      if (bytesRead !== size) throw new SourceObservationError("source changed during sealed-prefix proof", "changed");
+      digest.update(chunk.subarray(0, size));
+      offset += size;
+    }
+    const proof = { handle: this.handle, identity, byteLength: this.expected.byteLength, records: null };
+    if (digest.digest(proof) !== this.expected.contentSha256) {
+      throw new SourceObservationError("conversation source prefix no longer matches its indexed version", "changed");
+    }
   }
 
   async readRanges(
@@ -426,42 +525,54 @@ export async function observeStableSourceAliasRanges(
             || beforeIdentity.inode !== prefix.filesystemIdentity.inode) {
           throw new SourceObservationError("conversation source no longer contains the indexed prefix", "changed");
         }
-        const orderedRanges = ranges.map((range, index) => ({ ...range, index }))
-          .sort((left, right) => left.offset - right.offset || left.length - right.length);
-        const prefixHash = createHash("sha256");
-        const chunk = Buffer.alloc(64 * 1024);
-        let position = 0;
-        let rangeIndex = 0;
-        while (position < prefix.byteLength) {
-          const requested = Math.min(chunk.length, prefix.byteLength - position);
-          options.instrumentation?.({ position, length: requested, fileSize: beforeExtent.byteLength });
-          const result = await handle.read(chunk, 0, requested, position);
-          if (result.bytesRead !== requested) {
-            throw new SourceObservationError("conversation source changed while hashing its indexed prefix", "changed");
-          }
-          const chunkEnd = position + requested;
-          const bytes = chunk.subarray(0, requested);
-          prefixHash.update(bytes);
-          while (rangeIndex < orderedRanges.length && orderedRanges[rangeIndex].offset < chunkEnd) {
-            const range = orderedRanges[rangeIndex];
-            const overlapStart = Math.max(position, range.offset);
-            const overlapEnd = Math.min(chunkEnd, range.offset + range.length);
-            if (overlapStart < overlapEnd) {
-              bytes.copy(
-                buffers[range.index],
-                overlapStart - range.offset,
-                overlapStart - position,
-                overlapEnd - position,
-              );
+        const proven = await provenSealedPrefix(handle, { identity: beforeIdentity, byteLength: beforeExtent.byteLength }, prefix,
+          (position, length) => options.instrumentation?.({ position, length, fileSize: beforeExtent.byteLength }));
+        const prefixSha256 = prefix.contentSha256.toLowerCase();
+        if (proven) {
+          for (const [index, range] of ranges.entries()) {
+            options.instrumentation?.({ position: range.offset, length: range.length, fileSize: beforeExtent.byteLength });
+            const result = await handle.read(buffers[index], 0, range.length, range.offset);
+            if (result.bytesRead !== range.length) {
+              throw new SourceObservationError("conversation source changed while reading its indexed prefix", "changed");
             }
-            if (range.offset + range.length <= chunkEnd) rangeIndex += 1;
-            else break;
           }
-          position = chunkEnd;
-        }
-        const prefixSha256 = prefixHash.digest("hex");
-        if (prefixSha256 !== prefix.contentSha256.toLowerCase()) {
-          throw new SourceObservationError("conversation source prefix no longer matches its indexed version", "changed");
+        } else {
+          const orderedRanges = ranges.map((range, index) => ({ ...range, index }))
+            .sort((left, right) => left.offset - right.offset || left.length - right.length);
+          const prefixHash = new PrefixDigest();
+          const chunk = Buffer.alloc(64 * 1024);
+          let position = 0;
+          let rangeIndex = 0;
+          while (position < prefix.byteLength) {
+            const requested = Math.min(chunk.length, prefix.byteLength - position);
+            options.instrumentation?.({ position, length: requested, fileSize: beforeExtent.byteLength });
+            const result = await handle.read(chunk, 0, requested, position);
+            if (result.bytesRead !== requested) {
+              throw new SourceObservationError("conversation source changed while hashing its indexed prefix", "changed");
+            }
+            const chunkEnd = position + requested;
+            const bytes = chunk.subarray(0, requested);
+            prefixHash.update(bytes);
+            while (rangeIndex < orderedRanges.length && orderedRanges[rangeIndex].offset < chunkEnd) {
+              const range = orderedRanges[rangeIndex];
+              const overlapStart = Math.max(position, range.offset);
+              const overlapEnd = Math.min(chunkEnd, range.offset + range.length);
+              if (overlapStart < overlapEnd) {
+                bytes.copy(
+                  buffers[range.index],
+                  overlapStart - range.offset,
+                  overlapStart - position,
+                  overlapEnd - position,
+                );
+              }
+              if (range.offset + range.length <= chunkEnd) rangeIndex += 1;
+              else break;
+            }
+            position = chunkEnd;
+          }
+          if (prefixHash.digest({ handle, identity: beforeIdentity, byteLength: prefix.byteLength, records: null }) !== prefixSha256) {
+            throw new SourceObservationError("conversation source prefix no longer matches its indexed version", "changed");
+          }
         }
         const after = await handle.stat({ bigint: true });
         const afterExtent = numericSourceExtent(after);

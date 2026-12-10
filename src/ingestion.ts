@@ -895,28 +895,36 @@ export interface TargetedIngestInput {
 
 export interface TargetedIngestResult {
   ok: boolean;
-  status: "ingested" | "rate_limited" | "no_target" | "unsupported";
+  status: "ingested" | "queued" | "inactive" | "rate_limited" | "no_target" | "unsupported";
   transcript_path: string | null;
   session_ref: string | null;
 }
 
-export async function triggerTargetedIngest(input: TargetedIngestInput): Promise<TargetedIngestResult> {
+type TargetedIngestClaim =
+  | { kind: "claimed"; sessionRef: string | null; transcriptPath: string }
+  | { kind: "declined"; result: TargetedIngestResult };
+
+/** Resolve a hook's target and take its rate-limit slot, cancelling any debounced watcher pass for it. */
+async function claimTargetedIngest(input: TargetedIngestInput, accepting = true): Promise<TargetedIngestClaim> {
   const sessionRef = normalizeTargetRef(input.sessionRef);
   const transcriptPath = normalizeTargetPath(input.transcriptPath) ?? await findTranscriptPathForSession(sessionRef);
   if (!transcriptPath) {
-    return { ok: true, status: "no_target", transcript_path: null, session_ref: sessionRef };
+    return { kind: "declined", result: { ok: true, status: "no_target", transcript_path: null, session_ref: sessionRef } };
   }
 
   if (!isWorkflowIngestArtifactPath(transcriptPath) && !getParserForFile(transcriptPath)) {
     logger("debug", "ingestion_targeted_unsupported", { file: transcriptPath, session_ref: sessionRef });
-    return { ok: true, status: "unsupported", transcript_path: transcriptPath, session_ref: sessionRef };
+    return { kind: "declined", result: { ok: true, status: "unsupported", transcript_path: transcriptPath, session_ref: sessionRef } };
+  }
+  if (!accepting) {
+    return { kind: "declined", result: { ok: true, status: "inactive", transcript_path: transcriptPath, session_ref: sessionRef } };
   }
 
   const now = input.now ?? Date.now();
   const key = `${sessionRef ?? ""}\u0000${transcriptPath}`;
   const last = targetedIngestLastRun.get(key) ?? 0;
   if (now - last < TARGETED_INGEST_MIN_INTERVAL_MS) {
-    return { ok: true, status: "rate_limited", transcript_path: transcriptPath, session_ref: sessionRef };
+    return { kind: "declined", result: { ok: true, status: "rate_limited", transcript_path: transcriptPath, session_ref: sessionRef } };
   }
   targetedIngestLastRun.set(key, now);
 
@@ -925,8 +933,30 @@ export async function triggerTargetedIngest(input: TargetedIngestInput): Promise
     clearTimeout(pendingTimer);
     debounceTimers.delete(transcriptPath);
   }
-  queuedIngestPaths.delete(transcriptPath);
+  return { kind: "claimed", sessionRef, transcriptPath };
+}
 
+/**
+ * Queue a hook's transcript on the worker's dirty-path queue and return. The
+ * pass's failures are the worker's to log and retry, never the hook's response.
+ * `inactive` means no ingestion run accepts paths, as before startup or during shutdown.
+ */
+export async function queueTargetedIngest(input: TargetedIngestInput): Promise<TargetedIngestResult> {
+  const runToken = ingestionRunToken;
+  const claim = await claimTargetedIngest(input, isCurrentIngestionRun(runToken));
+  if (claim.kind === "declined") return claim.result;
+  const { sessionRef, transcriptPath } = claim;
+  enqueueIngest(transcriptPath, runToken);
+  clearHookNotificationAttention({ sessionRef, transcriptPath });
+  return { ok: true, status: "queued", transcript_path: transcriptPath, session_ref: sessionRef };
+}
+
+/** Ingest a target now and wait for the pass. */
+export async function triggerTargetedIngest(input: TargetedIngestInput): Promise<TargetedIngestResult> {
+  const claim = await claimTargetedIngest(input);
+  if (claim.kind === "declined") return claim.result;
+  const { sessionRef, transcriptPath } = claim;
+  queuedIngestPaths.delete(transcriptPath);
   if (ingestionActor) {
     await ingestionActor.ingest([transcriptPath]);
   } else {

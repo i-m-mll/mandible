@@ -24,6 +24,7 @@ import { runCli, scratchDir } from "./helpers/cli-process.js";
 import { waitUntilPasses } from "./helpers/wait-until.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 import { registerHookRoutes } from "../src/routes/hooks.js";
+import { configureIngestionWorker, stopIngestionGracefully } from "../src/ingestion.js";
 import { Router } from "../src/server.js";
 import { SseManager, setSseManager } from "../src/sse.js";
 
@@ -151,37 +152,43 @@ describe("execution observation boundaries", () => {
 });
 
 describe("Claude hook routes", () => {
-  it("ingests one transcript path immediately and rate-limits a burst nudge", async () => {
+  it("queues one transcript path for the worker and rate-limits a burst nudge", async () => {
     const transcriptPath = writeClaudeTranscript("claude-session-1");
-    // One instant for both nudges: the burst is defined by the clock, not by how long ingestion takes.
-    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    configureIngestionWorker(() => {}, () => {});
+    try {
+      // One instant for both nudges: the burst is defined by the clock, not by how long ingestion takes.
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
 
-    const first = await router.invoke({
-      method: "POST",
-      url: "/api/hooks/ingest-nudge",
-      body: { sessionRef: "claude-session-1", transcriptPath },
-    });
+      const first = await router.invoke({
+        method: "POST",
+        url: "/api/hooks/ingest-nudge",
+        body: { sessionRef: "claude-session-1", transcriptPath },
+      });
 
-    expect(first.status).toBe(202);
-    expect(first.body).toMatchObject({
-      ok: true,
-      status: "ingested",
-      transcript_path: transcriptPath,
-      session_ref: "claude-session-1",
-    });
-    expect(
-      db.prepare(`SELECT c.session_id, p.path FROM conversations c
-        JOIN conversation_current_paths p ON p.conversation_id = c.id WHERE p.path = ?`).get(transcriptPath),
-    ).toEqual({ session_id: "claude-session-1", path: transcriptPath });
+      expect(first.status).toBe(202);
+      expect(first.body).toMatchObject({
+        ok: true,
+        status: "queued",
+        transcript_path: transcriptPath,
+        session_ref: "claude-session-1",
+      });
 
-    const second = await router.invoke({
-      method: "POST",
-      url: "/api/hooks/ingest-nudge",
-      body: { sessionRef: "claude-session-1", transcriptPath },
-    });
+      const second = await router.invoke({
+        method: "POST",
+        url: "/api/hooks/ingest-nudge",
+        body: { sessionRef: "claude-session-1", transcriptPath },
+      });
 
-    expect(second.status).toBe(202);
-    expect(second.body).toMatchObject({ ok: true, status: "rate_limited" });
+      expect(second.status).toBe(202);
+      expect(second.body).toMatchObject({ ok: true, status: "rate_limited" });
+      vi.useRealTimers();
+      await waitUntilPasses(() => expect(
+        db.prepare(`SELECT c.session_id, p.path FROM conversations c
+          JOIN conversation_current_paths p ON p.conversation_id = c.id WHERE p.path = ?`).get(transcriptPath),
+      ).toEqual({ session_id: "claude-session-1", path: transcriptPath }));
+    } finally {
+      await stopIngestionGracefully();
+    }
   });
 
   it("raises notification attention for a known provider session and skips unknown ones without failing", async () => {
