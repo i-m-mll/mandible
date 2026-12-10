@@ -67,6 +67,43 @@ export class SourceObservationError extends Error {
   }
 }
 
+/** The extent `[0, byteLength)` of one file that a version seals, with the SHA-256 of the extent's last block. */
+export interface SealedExtent {
+  inode: string;
+  byteLength: number;
+  tailSha256: string;
+  /** The file's change time when it was observed holding the extent. */
+  ctimeNs: string;
+}
+
+const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
+
+/** SHA-256 of the last block of `[0, byteLength)`, or null if the file no longer holds that many bytes. */
+function extentTailSha256(handle: LogicalSourceHandle, byteLength: number): string | null {
+  const length = Math.min(TAIL_HASH_BYTES, byteLength);
+  const tail = Buffer.alloc(length);
+  return handle.readSync(tail, 0, length, byteLength - length) === length ? sha256(tail) : null;
+}
+
+/**
+ * The file's current stat if it still holds `extent`, else null. It holds the
+ * extent while it is the same inode, at least as long, and the extent's last
+ * block is unchanged. Bytes past the extent are a later pass's work, so an
+ * append keeps the extent; a rewrite in place changes its last block, even
+ * when it leaves the file longer. An append always lengthens the file, so one
+ * of exactly the extent's length whose change time moved was rewritten.
+ * Every check between a snapshot and its
+ * publication applies this rule. It is synchronous, so the in-transaction
+ * publication guard can apply it too; it reads one block.
+ */
+export function holdsSealedExtent(handle: LogicalSourceHandle, extent: SealedExtent): fs.BigIntStats | null {
+  const stat = handle.statSync();
+  const size = Number(stat.size);
+  if (stat.ino.toString(10) !== extent.inode || size < extent.byteLength
+      || (size === extent.byteLength && stat.ctimeNs.toString(10) !== extent.ctimeNs)) return null;
+  return extentTailSha256(handle, extent.byteLength) === extent.tailSha256 ? stat : null;
+}
+
 /** Where a record scan of the prefix resumes: the records it closed and the start of the record still open at its end. */
 export interface PrefixRecordResume {
   count: number;
@@ -110,6 +147,11 @@ export class PrefixDigest {
       : Buffer.concat([this.tail, bytes]).subarray(-TAIL_HASH_BYTES);
   }
 
+  /** SHA-256 of the last block of the bytes so far. */
+  tailSha256(): string {
+    return sha256(this.tail);
+  }
+
   /** Digest the prefix; with `proof`, record it as proved for that file and byte length. */
   digest(proof?: { handle: LogicalSourceHandle; identity: SourceFilesystemIdentity; byteLength: number; records: PrefixRecordResume | null }): string {
     const state = proof && proof.handle.logicalHash === null ? this.hash.copy() : null;
@@ -119,7 +161,7 @@ export class PrefixDigest {
       prefixProofs.delete(key);
       prefixProofs.set(key, {
         state, records: proof.records, ctimeNs: proof.identity.ctimeNs,
-        checkSha256: createHash("sha256").update(this.tail).digest("hex"),
+        checkSha256: this.tailSha256(),
       });
       if (prefixProofs.size > MAX_PREFIX_PROOFS) prefixProofs.delete(prefixProofs.keys().next().value!);
     }
@@ -148,7 +190,7 @@ export async function provenSealedPrefix(
   const tail = Buffer.alloc(length);
   onRead?.(prefix.byteLength - length, length);
   const { bytesRead } = await handle.read(tail, 0, length, prefix.byteLength - length);
-  if (bytesRead !== length || createHash("sha256").update(tail).digest("hex") !== proof.checkSha256) {
+  if (bytesRead !== length || sha256(tail) !== proof.checkSha256) {
     prefixProofs.delete(key);
     return null;
   }
@@ -168,6 +210,8 @@ export interface VerifiedSourceExpectation {
 /** One selected logical descriptor and one sealed version proof for a complete read. */
 export class VerifiedSourceLease {
   private observed: fs.BigIntStats | null = null;
+  /** The expected extent, once proved on this file. */
+  private sealed: SealedExtent | null = null;
 
   private constructor(
     private readonly handle: LogicalSourceHandle,
@@ -220,35 +264,49 @@ export class VerifiedSourceLease {
     finally { this.onVerification?.(performance.now() - started); }
   }
 
+  /** Whether the file still holds the proved extent; records the stat it was judged on. */
+  private holds(extent: SealedExtent): boolean {
+    this.checkCancellation();
+    let stat: fs.BigIntStats | null;
+    try { stat = holdsSealedExtent(this.handle, extent); }
+    catch (error) {
+      if (error instanceof LogicalSourceChangedError) throw new SourceObservationError(error.message, "changed");
+      throw new SourceObservationError(error instanceof Error ? error.message : "source unavailable", "unavailable");
+    }
+    if (stat) this.observed = stat;
+    return stat !== null;
+  }
+
   private async verifyState(): Promise<void> {
+    if (this.sealed && this.holds(this.sealed)) return;
     const before = await this.stat();
     const identity = sourceFilesystemIdentity(before);
     const length = numericSourceExtent(before).byteLength;
-    if (this.observed && sameSourceFilesystemIdentity(identity, sourceFilesystemIdentity(this.observed))
-        && before.size === this.observed.size && before.mtimeNs === this.observed.mtimeNs) return;
     if (length < this.expected.byteLength) throw new SourceObservationError("source no longer contains indexed extent", "changed");
     const exact = sameSourceFilesystemIdentity(identity, this.expected.filesystemIdentity)
       && length === this.expected.byteLength;
     const decoded = this.handle.logicalHash === this.expected.contentSha256 && length === this.expected.byteLength;
-    if (!exact && !decoded) {
-      const authority = this.observed ? sourceFilesystemIdentity(this.observed) : this.expected.filesystemIdentity;
-      const sameFile = identity.inode === authority.inode;
-      if (!sameFile && length !== this.expected.byteLength) {
+    let tailSha256: string | null;
+    if (exact || decoded) tailSha256 = extentTailSha256(this.handle, this.expected.byteLength);
+    else {
+      const authority = this.sealed?.inode ?? this.expected.filesystemIdentity.inode;
+      if (identity.inode !== authority && length !== this.expected.byteLength) {
         throw new SourceObservationError("replacement source does not match indexed extent", "changed");
       }
       const proven = await provenSealedPrefix(this.handle, { identity, byteLength: length }, this.expected,
         (position, size) => this.instrumentation?.({ position, length: size, fileSize: length }));
-      if (!proven) await this.proveSealedPrefix(identity, length);
+      tailSha256 = proven ? sha256(proven.tail) : await this.proveSealedPrefix(identity, length);
     }
-    // Reads stay inside the sealed prefix, so an append to the same file during verification changes nothing they return.
-    const after = await this.stat();
-    if (sourceFilesystemIdentity(after).inode !== identity.inode || numericSourceExtent(after).byteLength < this.expected.byteLength) {
+    // Reads stay inside the sealed extent, so an append to the same file during verification changes nothing they return.
+    this.sealed = tailSha256 === null ? null : { inode: identity.inode, byteLength: this.expected.byteLength, tailSha256, ctimeNs: identity.ctimeNs };
+    if (!this.sealed || !this.holds(this.sealed)) {
+      this.sealed = null;
       throw new SourceObservationError("source changed during version verification", "changed");
     }
-    this.observed = after;
   }
 
-  private async proveSealedPrefix(identity: SourceFilesystemIdentity, fileSize: number): Promise<void> {
+  /** Hash the expected extent in full and return the SHA-256 of its last block. */
+  private async proveSealedPrefix(identity: SourceFilesystemIdentity, fileSize: number): Promise<string> {
     const digest = new PrefixDigest();
     const chunk = Buffer.alloc(64 * 1024);
     for (let offset = 0; offset < this.expected.byteLength;) {
@@ -264,6 +322,7 @@ export class VerifiedSourceLease {
     if (digest.digest(proof) !== this.expected.contentSha256) {
       throw new SourceObservationError("conversation source prefix no longer matches its indexed version", "changed");
     }
+    return digest.tailSha256();
   }
 
   async readRanges(
@@ -528,7 +587,9 @@ export async function observeStableSourceAliasRanges(
         const proven = await provenSealedPrefix(handle, { identity: beforeIdentity, byteLength: beforeExtent.byteLength }, prefix,
           (position, length) => options.instrumentation?.({ position, length, fileSize: beforeExtent.byteLength }));
         const prefixSha256 = prefix.contentSha256.toLowerCase();
+        let tailSha256: string;
         if (proven) {
+          tailSha256 = sha256(proven.tail);
           for (const [index, range] of ranges.entries()) {
             options.instrumentation?.({ position: range.offset, length: range.length, fileSize: beforeExtent.byteLength });
             const result = await handle.read(buffers[index], 0, range.length, range.offset);
@@ -573,14 +634,14 @@ export async function observeStableSourceAliasRanges(
           if (prefixHash.digest({ handle, identity: beforeIdentity, byteLength: prefix.byteLength, records: null }) !== prefixSha256) {
             throw new SourceObservationError("conversation source prefix no longer matches its indexed version", "changed");
           }
+          tailSha256 = prefixHash.tailSha256();
         }
-        const after = await handle.stat({ bigint: true });
-        const afterExtent = numericSourceExtent(after);
-        const afterIdentity = sourceFilesystemIdentity(after);
-        if (afterExtent.byteLength < prefix.byteLength
-            || beforeIdentity.inode !== afterIdentity.inode) {
+        const after = holdsSealedExtent(handle, { ...beforeIdentity, byteLength: prefix.byteLength, tailSha256 });
+        if (!after) {
           throw new SourceObservationError("conversation source changed while its indexed prefix was verified", "changed");
         }
+        const afterExtent = numericSourceExtent(after);
+        const afterIdentity = sourceFilesystemIdentity(after);
         return {
           path: alias.path,
           byteLength: afterExtent.byteLength,
