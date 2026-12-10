@@ -37,6 +37,8 @@ export class EventLoopStallIncident {
             interval_ended_at: window.intervalEndedAt,
             stalled_ms: window.attribution.stalled_ms,
             unattributed_ms: window.attribution.unattributed_ms,
+            sql_ms: window.attribution.sql_ms,
+            lock_wait_ms: window.attribution.lock_wait_ms,
           },
           holders: window.attribution.holders,
         }).incident_id;

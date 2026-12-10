@@ -1,5 +1,7 @@
 // @vitest-environment node
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { afterEach, expect, it } from "vitest";
 
@@ -10,6 +12,7 @@ import { createServer, Router } from "../src/server.js";
 import SqliteDatabase from "../src/sqlite.js";
 import { SseManager } from "../src/sse.js";
 import type { StallAttribution } from "../src/main-thread-work.js";
+import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 
 const HOLD_MS = 600;
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -37,6 +40,31 @@ function stallLogger() {
     return record!.details as { max_ms: number } & StallAttribution;
   };
   return { logger, logged, diagnostics, stall };
+}
+
+function walDb() {
+  const root = fs.mkdtempSync(path.join(testRuntimeRoot, "stall-lock-"));
+  cleanups.push(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, "ledger.db");
+  const db = new SqliteDatabase(file);
+  cleanups.push(() => { db.close(); });
+  db.pragma("journal_mode = WAL");
+  db.exec("CREATE TABLE t (id INTEGER)");
+  return { file, db };
+}
+
+/** Another thread runs `sql` in a transaction it holds open for `holdMs`; resolves once it holds it. */
+async function holdInWorker(file: string, sql: string, holdMs: number): Promise<void> {
+  const worker = new Worker(`
+    const { parentPort, workerData } = require("node:worker_threads");
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(workerData.file);
+    db.exec(workerData.sql);
+    parentPort.postMessage("held");
+    setTimeout(() => { db.exec("COMMIT"); db.close(); }, workerData.holdMs);
+  `, { eval: true, workerData: { file, sql, holdMs } });
+  cleanups.push(() => { void worker.terminate(); });
+  await new Promise(resolve => worker.once("message", resolve));
 }
 
 function expectNamed(stall: { max_ms: number } & StallAttribution, label: string) {
@@ -80,4 +108,37 @@ it("names the route, the timer and the worker-message handler that held the even
   cleanups.push(() => { void worker.terminate(); });
   await new Promise<void>(resolve => worker.once("message", attribute("test_worker:go", () => { hold(HOLD_MS); resolve(); })));
   expectNamed(await stall(), "test_worker:go");
+});
+
+it("separates the time a holder waited for the write lock from the time it executed", async () => {
+  const { stall, diagnostics } = stallLogger();
+  diagnostics.sample();
+  const { file, db } = walDb();
+  await holdInWorker(file, "BEGIN IMMEDIATE; INSERT INTO t VALUES (1)", HOLD_MS);
+  attribute("test_writer:write", () => db.prepare("INSERT INTO t VALUES (2)").run())();
+
+  const record = await stall();
+  const writer = expectNamed(record, "test_writer:write");
+  expect(writer.lock_wait_ms).toBeGreaterThanOrEqual(0.8 * writer.on_loop_ms);
+  expect(writer.sql_ms).toBeLessThan(0.2 * writer.on_loop_ms);
+  expect(record.lock_wait_ms).toBeGreaterThanOrEqual(writer.lock_wait_ms);
+  expect(db.prepare("SELECT count(*) AS n FROM t").get()).toEqual({ n: 2 });
+});
+
+it("waits for the write lock inside a transaction, whether begun by transaction() or a raw BEGIN", async () => {
+  const { file, db } = walDb();
+  await holdInWorker(file, "BEGIN IMMEDIATE; INSERT INTO t VALUES (1)", 400);
+  db.transaction(() => { db.prepare("INSERT INTO t VALUES (2)").run(); }).deferred();
+  await holdInWorker(file, "BEGIN IMMEDIATE; INSERT INTO t VALUES (3)", 400);
+  db.exec("BEGIN");
+  db.prepare("INSERT INTO t VALUES (4)").run();
+  db.exec("COMMIT");
+  expect(db.prepare("SELECT count(*) AS n FROM t").get()).toEqual({ n: 4 });
+});
+
+it("completes a TRUNCATE checkpoint that has to wait for a reader", async () => {
+  const { file, db } = walDb();
+  db.prepare("INSERT INTO t VALUES (1)").run();
+  await holdInWorker(file, "BEGIN; SELECT count(*) FROM t", 300);
+  expect(db.pragma("wal_checkpoint(TRUNCATE)")).toEqual([{ busy: 0, log: 0, checkpointed: 0 }]);
 });

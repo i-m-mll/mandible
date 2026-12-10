@@ -37,7 +37,7 @@ describe("event-loop stall incident", () => {
     });
   }
 
-  const HOLDERS = [{ label: "get:/api/issues/search", on_loop_ms: STALL.maxMs - 40, slowest_sql: "SELECT issue_id FROM issue_search WHERE issue_search MATCH ?" }];
+  const HOLDERS = [{ label: "get:/api/issues/search", on_loop_ms: STALL.maxMs - 40, sql_ms: 60, lock_wait_ms: STALL.maxMs - 120, slowest_sql: "SELECT issue_id FROM issue_search WHERE issue_search MATCH ?" }];
 
   function window(shape: { maxMs: number; p95Ms: number; warning: boolean }): EventLoopWindow {
     sequence += 1;
@@ -51,8 +51,8 @@ describe("event-loop stall incident", () => {
       backgroundBackoffMs: 0,
       ...shape,
       attribution: shape.maxMs >= EVENT_LOOP_STALL_BUDGET_MS
-        ? { stalled_ms: shape.maxMs, holders: HOLDERS, unattributed_ms: 40, stalls: [] }
-        : { stalled_ms: 0, holders: [], unattributed_ms: 0, stalls: [] },
+        ? { stalled_ms: shape.maxMs, holders: HOLDERS, unattributed_ms: 40, sql_ms: 60, lock_wait_ms: STALL.maxMs - 120, stalls: [] }
+        : { stalled_ms: 0, holders: [], unattributed_ms: 0, sql_ms: 0, lock_wait_ms: 0, stalls: [] },
     };
   }
 
@@ -81,6 +81,8 @@ describe("event-loop stall incident", () => {
       interval_ended_at: 1_000_000 + 2 * WINDOW_MS,
       stalled_ms: STALL.maxMs,
       unattributed_ms: 40,
+      sql_ms: 60,
+      lock_wait_ms: STALL.maxMs - 120,
     });
     expect(facts.holders).toEqual(HOLDERS);
 

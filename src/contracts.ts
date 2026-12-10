@@ -2561,6 +2561,10 @@ export type OperationalIncidentFacts = {
 export type EventLoopHolder = {
   label: string;
   on_loop_ms: number;
+  /** Time its SQLite calls spent executing, lock waits excluded. */
+  sql_ms: number;
+  /** Time its SQLite calls spent waiting for a database lock. */
+  lock_wait_ms: number;
   /** A whitespace-collapsed prefix of the slowest statement's SQL. */
   slowest_sql: string | null;
 };
