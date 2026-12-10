@@ -29,6 +29,12 @@ mandible_request_merge_preflight() {
   errors=$(mktemp)
   output=$(bash "$check_script" "${args[@]}" 2>"$errors") || true
   status=$(printf '%s' "$output" | jq -r '.check.status // empty' 2>/dev/null)
+  if [[ -z "$status" ]]; then
+    cat "$errors" >&2
+    rm -f "$errors"
+    printf "Error: Mandible merge preflight could not run the request check; nothing was submitted.\n" >&2
+    return 1
+  fi
   if [[ "$status" != "clean" ]]; then
     cat "$errors" >&2
     rm -f "$errors"
@@ -44,7 +50,7 @@ mandible_request_merge_preflight() {
 mandible_request_resolve_merge_base() {
   local repo="$1" root="$2" head_branch="$3" payload response base
   payload=$(jq -nc --arg repo "$repo" --arg root "$root" --arg head "$head_branch" '{repo: $repo, head_branch: $head, base_branch: null, cwd: $root, actions: []}')
-  response=$(api_send POST "/api/requests/check" "$payload") || return 1
+  response=$(api_send POST "/api/requests/check" "$payload") || return
   base=$(jq -r '.check.base_branch // empty' <<<"$response")
   [[ -n "$base" ]] || return 1
   printf '%s' "$base"
