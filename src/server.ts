@@ -38,7 +38,8 @@ const UI_DIR = path.join(ROOT_DIR, "ui");
 const UI_INDEX_PATH = path.join(UI_DIR, "index.html");
 const UI_DIST_DIR = path.join(UI_DIR, "dist");
 const UI_BOOTSTRAP_SCRIPT_RE = /<script\s+id="mandible-bootstrap"\s+type="application\/json"><\/script>/;
-const HASHED_ASSET_NAME_RE = /-[A-Za-z0-9_-]{8,}\.[^.]+$/;
+/** esbuild's `[hash]`: eight base32 characters. */
+export const HASHED_ASSET_NAME_RE = /-[A-Z2-7]{8}\.[^.]+$/;
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -1643,37 +1644,44 @@ function previewEmbedAuthorization(req: http.IncomingMessage, method: string, pa
 const EMBED_FRAME_ANCESTORS = ["localhost", "127.0.0.1", "[::1]", "*.localhost"]
   .flatMap((host) => [`http://${host}:*`, `https://${host}:*`]).join(" ");
 
-const EMBED_BRIDGE_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>Mandible notes bridge</title>
-<script type="module" src="/dist/interface-notes-bridge.js"></script></head><body></body></html>`;
+/**
+ * The bridge document carries its script inline: it is served no-store, so a frame always runs the
+ * daemon's current bridge, whatever a browser cached from an earlier build.
+ */
+function embedBridgeHtml(script: string): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Mandible notes bridge</title>
+<script type="module">${script.replace(/<\/(script)/gi, "<\\/$1")}</script></head><body></body></html>`;
+}
 
 async function sendEmbedAsset(asset: EmbedAsset, method: string, res: http.ServerResponse, distDir: string): Promise<void> {
-  if (asset.kind === "bridge") {
-    res.writeHead(200, {
-      "Content-Type": "text/html; charset=utf-8",
-      "Content-Length": Buffer.byteLength(EMBED_BRIDGE_HTML),
-      "Cache-Control": "no-store",
-      "Content-Security-Policy": `frame-ancestors ${EMBED_FRAME_ANCESTORS}`,
-      "Referrer-Policy": "no-referrer",
-    });
-    res.end(method === "HEAD" ? undefined : EMBED_BRIDGE_HTML);
-    return;
-  }
-  let body: Buffer;
+  let script: string;
   try {
-    body = await fs.promises.readFile(path.join(distDir, "interface-notes-embed.js"));
+    script = await fs.promises.readFile(path.join(distDir, asset.kind === "bridge" ? "interface-notes-bridge.js" : "interface-notes-embed.js"), "utf8");
   } catch {
     writeJsonResponse(res, 404, { error: "not_found" });
     return;
   }
+  if (asset.kind === "bridge") {
+    const html = embedBridgeHtml(script);
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Length": Buffer.byteLength(html),
+      "Cache-Control": "no-store",
+      "Content-Security-Policy": `frame-ancestors ${EMBED_FRAME_ANCESTORS}`,
+      "Referrer-Policy": "no-referrer",
+    });
+    res.end(method === "HEAD" ? undefined : html);
+    return;
+  }
   res.writeHead(200, {
     "Content-Type": "text/javascript; charset=utf-8",
-    "Content-Length": body.length,
+    "Content-Length": Buffer.byteLength(script),
     "Cache-Control": "no-cache",
     // A module script from another origin loads only with CORS; the script carries no data.
     "Access-Control-Allow-Origin": "*",
     "X-Content-Type-Options": "nosniff",
   });
-  res.end(method === "HEAD" ? undefined : body);
+  res.end(method === "HEAD" ? undefined : script);
 }
 
 function validateDaemonWriteBoundary(

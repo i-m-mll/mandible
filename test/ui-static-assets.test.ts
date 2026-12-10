@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { resolveInstanceInfo } from "../src/instance-policy.js";
 import { registerDesktopHandoffRoute } from "../src/routes/desktop-handoff.js";
-import { createServer, Router } from "../src/server.js";
+import { createServer, HASHED_ASSET_NAME_RE, Router } from "../src/server.js";
 import { SseManager } from "../src/sse.js";
 import type { Db } from "../src/db.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
@@ -130,6 +130,32 @@ describe("UI static asset delivery", () => {
       expect(revalidated.status).toBe(304);
       expect(revalidated.headers.get("cache-control")).toBe("no-cache");
     } finally {
+      await closeServer(server);
+    }
+  });
+
+  it("takes only content-hashed build outputs for immutable", () => {
+    const outputs = fs.readdirSync(uiDistDir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+    const hashedDirectories = new Set(["chunks", "assets"].map((directory) => path.join(uiDistDir, directory)));
+    for (const output of outputs) {
+      expect(HASHED_ASSET_NAME_RE.test(output.name), output.name).toBe(hashedDirectories.has(output.parentPath));
+    }
+    expect(outputs.map((output) => output.name)).toContain("interface-notes-bridge.js");
+  });
+
+  it("frames the interface-notes bridge with the current build's script", async () => {
+    const { server, origin } = await startServer();
+    const bridge = path.join(uiDistDir, "interface-notes-bridge.js");
+    const built = fs.readFileSync(bridge);
+    try {
+      fs.writeFileSync(bridge, "globalThis.bridgeBuild = '</script>';\n");
+      const response = await fetch(`${origin}/embed/bridge`, { headers: { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate" } });
+      const html = await response.text();
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(html).toContain("globalThis.bridgeBuild = '<\\/script>';");
+      expect(html).not.toMatch(/<script[^>]*\ssrc=/);
+    } finally {
+      fs.writeFileSync(bridge, built);
       await closeServer(server);
     }
   });
