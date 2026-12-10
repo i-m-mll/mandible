@@ -206,7 +206,7 @@ describe("Bun SQLite boundary", () => {
         expect(copied).toBeLessThanOrEqual(after);
       } finally { copy.close(); }
     } finally { db.close(); }
-  }), 30_000);
+  }));
 
   it("kills a stuck backup child at its budget and names the phase", async () => temporaryDatabase(async filename => {
     const db = new SqliteDatabase(filename);
@@ -217,5 +217,5 @@ describe("Bun SQLite boundary", () => {
       expect(fs.existsSync(`${filename}.zst`)).toBe(false);
       db.exec("ROLLBACK");
     } finally { db.close(); }
-  }), 30_000);
+  }));
 });
