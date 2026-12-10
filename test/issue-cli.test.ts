@@ -103,14 +103,16 @@ describe("issue CLI", () => {
   });
 
   it("reads through a file-URL base and keeps a POST's response when the spool turns read-only", async () => {
-    const report = spool(() => ({ status: 200, body: { display_id: "abc", worker_status: "done", comments: [] } }));
+    const relationship = { direction: "outgoing", relationship_type: "parent_child", related_issue: { display_id: "def" } };
+    const report = spool(() => ({ status: 200, body: { display_id: "abc", worker_status: "done", comments: [], relationships: [relationship] } }));
     // Removing the response file fails once the spool is read-only; the POST still succeeded.
     const postDir = scratchDir("spool");
     const post = fileRpc(() => ({ status: 200, body: { id: "comment-3" } }), postDir, { afterResponse: () => fs.chmodSync(postDir, 0o555) });
     cleanups.push(() => { post.responder.stop(); fs.chmodSync(postDir, 0o755); });
 
-    const [reported, posted] = await Promise.all([
+    const [reported, shown, posted] = await Promise.all([
       runCli(["issue", "report", "abc", "--json"], { env: report.env }),
+      runCli(["issue", "show", "abc", "--json"], { env: report.env }),
       runCli(["-c", [
         "set -euo pipefail",
         `source ${JSON.stringify(path.join(process.cwd(), "cli", "api.sh"))}`,
@@ -122,8 +124,12 @@ describe("issue CLI", () => {
     ]);
 
     expect(reported.status, reported.stderr).toBe(0);
-    expect(report.responder.requests).toMatchObject([{ method: "GET", path: "/api/ledger/issues/abc" }]);
-    expect(JSON.parse(reported.stdout)).toMatchObject({ display_id: "abc", worker_status: "done" });
+    expect(report.responder.requests).toMatchObject([
+      { method: "GET", path: "/api/ledger/issues/abc" }, { method: "GET", path: "/api/ledger/issues/abc" },
+    ]);
+    expect(JSON.parse(reported.stdout)).toMatchObject({ display_id: "abc", worker_status: "done", relationships: [relationship] });
+    expect(shown.status, shown.stderr).toBe(0);
+    expect(JSON.parse(shown.stdout)).toEqual(JSON.parse(reported.stdout));
     expect(posted.status, posted.stderr).toBe(0);
     expect(posted.stdout).toBe("200\n{\"id\":\"comment-3\"}\n");
   });

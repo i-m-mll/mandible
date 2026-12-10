@@ -5,7 +5,7 @@
 mandible issue new -t <title> -m <body> --kind bug|feature|umbrella|experiment|tracker [--priority low|normal|high|urgent] [--tag <tag>]...
 mandible issue maintenance [--project <ref>] [--json]           # the project's one maintenance issue, created on first use
 mandible issue list [--status open|closed|all] [--repo R]  # NO --json, NO --limit
-mandible issue show <id>                                      # NO --json
+mandible issue show <id> [--json]                             # same JSON as issue report --json
 mandible issue title <id> [--set <title>] [--json] [--graceful]
 mandible issue report <id> [--json]                          # exit 3 = NOT from this CLI (curl -sf exits 22 on HTTP err)
 mandible umbrella status <id> [--deep] [--json]
@@ -178,7 +178,6 @@ The client takes explicit mechanism inputs such as issue, repo, branch, session,
 
 - `mandible issue list --json` — `cmd_list` has no `--json` case; only `--status`
 - `mandible issue list --limit N` — no `--limit` in `cmd_list`
-- `mandible issue show --json` — `cmd_show` takes one positional arg only
 - `mandible logs inventory --until` — `inventory` subparser has only `--since`, not `--until` (`--until` exists only under `logs inspect --parse`)
 - `mandible request --help` as a lone flag — does NOT error; dispatcher matches `""|-h|--help|help` and prints request usage (was previously reported as "Unknown request subcommand")
 
