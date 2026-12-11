@@ -4,6 +4,7 @@ import { ISSUE_TAG_MIGRATIONS } from "./db-migrations-issue-tags.js";
 import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
 import { AGENDA_RULES_PINS_MIGRATION, AGENDAS_MIGRATION, SESSION_OVERVIEW_ITEMS_MIGRATION } from "./db-migrations-agendas.js";
 import { AGENDA_SUBMISSION_NOTICES_MIGRATION, SIGNED_AGENDAS_MIGRATION } from "./db-migrations-agenda-delivery.js";
+import { AGENT_DISPATCH_STARTERS_MIGRATION } from "./db-migrations-agent-dispatch.js";
 import { PROTECTION_ANCHOR_MIGRATIONS } from "./db-migrations-protection-anchors.js";
 import type { Db } from "./db.js";
 import { takeLedgerBackup } from "./ledger-backups.js";
@@ -201,6 +202,7 @@ export const MIGRATIONS: readonly Migration[] = [
   AGENDA_RULES_PINS_MIGRATION,
   AGENDA_SUBMISSION_NOTICES_MIGRATION,
   SIGNED_AGENDAS_MIGRATION,
+  AGENT_DISPATCH_STARTERS_MIGRATION,
 ];
 
 /**

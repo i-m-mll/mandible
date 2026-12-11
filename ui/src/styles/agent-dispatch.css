@@ -73,8 +73,7 @@
   font-size: var(--text-sm);
 }
 
-.agent-dispatch-dialog__prompt pre,
-.agent-dispatch-dialog__attach {
+.agent-dispatch-dialog__prompt pre {
   background: var(--surface-muted);
   border: 1px solid var(--border-muted);
   border-radius: var(--radius-sm);
