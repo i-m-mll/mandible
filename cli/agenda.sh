@@ -42,12 +42,20 @@ AGE_JQ='
       elif $s < 86400 then "\($s / 3600 | floor)h" else "\($s / 86400 | floor)d" end;
 '
 
+# A rule in full, as the hook prints it: an agent'"'"'s quote is marked until the user writes or confirms the text.
+RULE_JQ='
+  def rule_text: "rule \(.ordinal): \(.title)\(if .author.kind == "agent" then " (quoted by \(.author.agent_ref); not confirmed by the user)" else "" end)",
+    (.body | select(. != "") | split("\n")[] | if . == "" then "" else "  \(.)" end);
+'
+
 # One item as `show` prints it: its fields, a blank line, then its body.
 ITEM_JQ="$AGE_JQ"'
   "item \(.ordinal) [\(.kind), \(.state.status)] \(.title)",
   "ref: item:\(.id)",
-  "added by: \(.author_agent_ref), \(.created_at | age) ago",
+  "added by: \(if .author.kind == "agent" then .author.agent_ref else "the user" end), \(.created_at | age) ago",
+  (if .kind == "rule" and .author.kind == "agent" then "quoted by an agent; not confirmed by the user" else empty end),
   "updated: \(.updated_at | age) ago",
+  (if .pinned_at then "pinned: \(.pinned_at | age) ago" else empty end),
   (if .state.status == "closed" then
     "closed by: \(if .state.closed_by.kind == "agent" then .state.closed_by.agent_ref else "the user" end), \(.state.closed_at | age) ago",
     "outcome: \(.state.outcome)"
@@ -78,15 +86,17 @@ cmd_agenda() {
   eval "$binding"
   response="$(call POST /api/agenda/review "{}")"
   if (( json )); then printf '%s\n' "$response" | jq .; return; fi
-  printf '%s\n' "$response" | api_jq_human "$AGE_JQ"'
+  printf '%s\n' "$response" | api_jq_human "$AGE_JQ$RULE_JQ"'
     .url,
+    ([.items[] | select(.kind == "rule" and .state.status == "open")] as $rules
+      | if ($rules | length) > 0 then "", "Rules:", ($rules[] | rule_text) else empty end),
     (if (.approvals | length) > 0 then "", "Awaiting your approval:",
       (.approvals[] | "  request:\(.short_id)\t\(.type)\t\(.title)") else empty end),
     (if (.reminders | length) > 0 then "", "Armed reminders:",
       (.reminders[] | "  reminder:\(mandible_display_id)\t\(.revision.payload.message)") else empty end),
-    ([.items[] | select(.state.status == "open")] as $open
+    ([.items[] | select(.kind != "rule" and .state.status == "open")] as $open
       | if ($open | length) > 0 then "", "Open items:",
-          ($open[] | "  \(.ordinal)\t\(.kind)\t\(.title)\t\(.updated_at | age)") else empty end)
+          ($open[] | "  \(.ordinal)\t\(.kind)\t\(.title)\t\(.updated_at | age)\(if .pinned_at then "\tpinned" else "" end)") else empty end)
   '
 }
 
@@ -103,13 +113,24 @@ print_item() {
 }
 
 cmd_add() {
-  local kind="" title="" message="" json=0 binding payload response message_given=0
-  binding=$(mandible_bind_arguments "agenda.add" '{"kind":{"option":"kind"},"title":{"option":"title"},"message":{"option":["m","message"]},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  local kind="" title="" message="" quote="" json=0 binding payload response message_given=0 quote_given=0
+  binding=$(mandible_bind_arguments "agenda.add" '{"kind":{"option":"kind"},"title":{"option":"title"},"message":{"option":["m","message"]},"quote":{"option":"quote"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
   eval "$binding"
-  for arg in "$@"; do [[ "$arg" != "-m" && "$arg" != "--message" && "$arg" != --message=* ]] || message_given=1; done
-  # From stdin the body is exact but for one trailing newline.
-  if (( ! message_given )) && [[ ! -t 0 ]]; then message="$(cat; printf .)"; message="${message%.}"; message="${message%$'\n'}"; fi
-  payload="$(jq -n --arg kind "$kind" --arg title "$title" --arg body "$message" '{kind:$kind, title:$title, body:$body}')"
+  for arg in "$@"; do
+    case "$arg" in
+      -m|--message|--message=*) message_given=1 ;;
+      --quote|--quote=*) quote_given=1 ;;
+    esac
+  done
+  if [[ "$kind" == rule ]]; then
+    (( quote_given && ! message_given )) || fail "a rule is added by quoting the user: --quote <text>, without -m"
+    payload="$(jq -n --arg title "$title" --arg quote "$quote" '{kind:"rule", title:$title, quote:$quote}')"
+  else
+    (( ! quote_given )) || fail "--quote belongs to --kind rule"
+    # From stdin the body is exact but for one trailing newline.
+    if (( ! message_given )) && [[ ! -t 0 ]]; then message="$(cat; printf .)"; message="${message%.}"; message="${message%$'\n'}"; fi
+    payload="$(jq -n --arg kind "$kind" --arg title "$title" --arg body "$message" '{kind:$kind, title:$title, body:$body}')"
+  fi
   response="$(call POST /api/agenda/items "$payload")"
   if (( json )); then printf '%s\n' "$response" | jq .; else printf '%s\n' "$response" | jq -r .item.ordinal; fi
 }
@@ -149,6 +170,14 @@ cmd_close() {
   print_item "$json" "$(call POST "/api/agenda/items/$(urlencode "$n")/close" "$(jq -n --arg outcome "$outcome" '{outcome:$outcome}')")"
 }
 
+cmd_pin() {
+  local action="$1" n="" json=0 binding
+  shift
+  binding=$(mandible_bind_arguments "agenda.$action" '{"n":{"position":0},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  eval "$binding"
+  print_item "$json" "$(call POST "/api/agenda/items/$(urlencode "$n")/$action" "{}")"
+}
+
 cmd_reopen() {
   local n="" json=0 binding
   binding=$(mandible_bind_arguments "agenda.reopen" '{"n":{"position":0},"json":{"option":"json","constant":"1"}}' "$@") || return $?
@@ -156,13 +185,14 @@ cmd_reopen() {
   print_item "$json" "$(call POST "/api/agenda/items/$(urlencode "$n")/reopen" "{}")"
 }
 
-# Prints a take's or hand's response: each moved item's old and new place, then the agenda and its holder.
+# Prints a take's or hand's response: each moved item's old and new place, the agenda and its holder, then its rules in full.
 print_transfer() {
   local json="$1" response="$2"
   if (( json )); then printf '%s\n' "$response" | jq .; return; fi
-  printf '%s\n' "$response" | jq -r '
+  printf '%s\n' "$response" | jq -r "$RULE_JQ"'
     (.moved[] | "item \(.from.ordinal) of agenda \(.from.agenda_id) -> item \(.item.ordinal)\t\(.item.title)"),
-    "agenda \(.agenda.id)\(if .agenda.name then " (\(.agenda.name))" else "" end), held by \(if .agenda.holder then "\(.agenda.holder.provider):\(.agenda.holder.provider_session_id)" else "no session" end)"'
+    "agenda \(.agenda.id)\(if .agenda.name then " (\(.agenda.name))" else "" end), held by \(if .agenda.holder then "\(.agenda.holder.provider):\(.agenda.holder.provider_session_id)" else "no session" end)",
+    (if (.rules | length) > 0 then "", "Rules, in force until the user withdraws them:", (.rules[] | rule_text) else empty end)'
 }
 
 cmd_take() {
@@ -191,6 +221,7 @@ case "${1:-}" in
   edit) shift; cmd_edit "$@" ;;
   close) shift; cmd_close "$@" ;;
   reopen) shift; cmd_reopen "$@" ;;
+  pin|unpin) cmd_pin "$@" ;;
   take) shift; cmd_take "$@" ;;
   hand) shift; cmd_hand "$@" ;;
   *) cmd_agenda "$@" ;;

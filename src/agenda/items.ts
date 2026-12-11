@@ -12,12 +12,12 @@ import { agendaItemReview } from "./item-review.js";
 import { agendaItemDirectives, agendaItemReviewRound } from "./review.js";
 
 export type ItemRow = {
-  id: string; agenda_id: string; ordinal: number; kind: AgendaItemKind; title: string; body: string; author_agent_ref: string;
-  created_at: number; updated_at: number; closed_at: number | null; outcome: string | null;
+  id: string; agenda_id: string; ordinal: number; kind: AgendaItemKind; title: string; body: string;
+  author_kind: "agent" | "user"; author_agent_ref: string | null; created_at: number; updated_at: number; pinned_at: number | null; closed_at: number | null; outcome: string | null;
   closed_by_kind: "agent" | "user" | null; closed_by_agent_ref: string | null;
 };
 
-const ITEM_COLUMNS = `id, agenda_id, ordinal, kind, title, body, author_agent_ref, created_at, updated_at,
+const ITEM_COLUMNS = `id, agenda_id, ordinal, kind, title, body, author_kind, author_agent_ref, created_at, updated_at, pinned_at,
   closed_at, outcome, closed_by_kind, closed_by_agent_ref`;
 
 /** The shortest item ref prefix a lookup accepts. */
@@ -32,15 +32,19 @@ function latestSubmissions(db: Db, itemIds: readonly string[]): Map<string, Agen
   return new Map(rows.map(({ item_id, ...submission }) => [item_id, submission]));
 }
 
+const actorOf = (kind: "agent" | "user", agentRef: string | null): AgendaActor =>
+  kind === "agent" ? { kind: "agent", agent_ref: agentRef! } : { kind: "user" };
+
 export function toItems(db: Db, rows: readonly ItemRow[]): AgendaItem[] {
   const submissions = latestSubmissions(db, rows.map((row) => row.id));
   const reviewer = getOperatorId(db);
   return rows.map((row) => ({
     id: row.id, agenda_id: row.agenda_id, ordinal: row.ordinal, kind: row.kind, title: row.title, body: row.body,
-    directives: agendaItemDirectives(row), author_agent_ref: row.author_agent_ref, created_at: row.created_at, updated_at: row.updated_at,
+    directives: agendaItemDirectives(row), author: actorOf(row.author_kind, row.author_agent_ref),
+    created_at: row.created_at, updated_at: row.updated_at, pinned_at: row.pinned_at,
     state: row.closed_at === null ? { status: "open" } : {
       status: "closed", outcome: row.outcome!, closed_at: row.closed_at,
-      closed_by: row.closed_by_kind === "agent" ? { kind: "agent", agent_ref: row.closed_by_agent_ref! } : { kind: "user" },
+      closed_by: actorOf(row.closed_by_kind!, row.closed_by_agent_ref),
     },
     round_id: agendaItemReviewRound(row).id,
     latest_submission: submissions.get(row.id) ?? null,
@@ -50,13 +54,16 @@ export function toItems(db: Db, rows: readonly ItemRow[]): AgendaItem[] {
 
 export const toItem = (db: Db, row: ItemRow): AgendaItem => toItems(db, [row])[0];
 
-/** Every item row of the agenda: open items first, each group by ordinal. */
+/** Pinned items first, in the order they were pinned, then the rest by ordinal. */
+const ITEM_ORDER = "pinned_at IS NULL, pinned_at, ordinal";
+
+/** Every item row of the agenda: open items first, then closed; each group pinned first. */
 export function agendaItemRows(db: Db, agendaId: string): ItemRow[] {
-  return db.prepare(`SELECT ${ITEM_COLUMNS} FROM agenda_items WHERE agenda_id = ? ORDER BY closed_at IS NOT NULL, ordinal`)
+  return db.prepare(`SELECT ${ITEM_COLUMNS} FROM agenda_items WHERE agenda_id = ? ORDER BY closed_at IS NOT NULL, ${ITEM_ORDER}`)
     .all(agendaId) as ItemRow[];
 }
 
-/** Every item of the agenda: open items first, each group by ordinal. */
+/** Every item of the agenda: open items first, then closed; each group pinned first. */
 export function agendaItems(db: Db, agendaId: string): AgendaItem[] {
   return toItems(db, agendaItemRows(db, agendaId));
 }
@@ -116,7 +123,7 @@ export function writableItem(db: Db, scope: ItemScope, ref: string): Result<Item
 }
 
 /** Refuses a body whose answer directives are malformed, or that has any outside an `ask`. */
-function checkDirectives(item: { kind: AgendaItemKind; title: string; body: string }): AgendaItemError | null {
+export function checkDirectives(item: { kind: AgendaItemKind; title: string; body: string }): AgendaItemError | null {
   try {
     const directives = agendaItemDirectives(item);
     if (directives.length > 0 && item.kind !== "ask") {
@@ -130,31 +137,66 @@ function checkDirectives(item: { kind: AgendaItemKind; title: string; body: stri
 }
 
 /** Adds an item to the session's agenda, which is created with its first item. */
+/**
+ * Adds an item to the session's agenda, which is created with its first item.
+ * An agent's rule is its quote of the user, which becomes the body.
+ */
 export function addAgendaItem(db: Db, session: AgendaSession, authorAgentRef: string, input: AgendaItemAddRequest,
   now: number): Result<AgendaItem, AgendaItemError> {
-  const refused = checkDirectives(input);
+  const item = { kind: input.kind, title: input.title, body: input.kind === "rule" ? input.quote : input.body };
+  const refused = checkDirectives(item);
   if (refused) return { ok: false, error: refused };
   return db.transaction(() => {
     const agendaId = ensureSessionAgenda(db, session, now);
-    const id = randomUUID();
-    db.prepare(`INSERT INTO agenda_items (id, agenda_id, ordinal, kind, title, body, author_agent_ref, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, agendaId, nextOrdinal(db, agendaId), input.kind, input.title, input.body, authorAgentRef, now, now);
-    return { ok: true as const, value: toItem(db, itemRowById(db, id)!) };
+    return { ok: true as const, value: insertAgendaItem(db, agendaId, item, { kind: "agent", agent_ref: authorAgentRef }, now) };
   }).immediate();
 }
 
+/** Inserts an item as the agenda's next number; the caller has checked its text. */
+export function insertAgendaItem(db: Db, agendaId: string, item: { kind: AgendaItemKind; title: string; body: string },
+  author: AgendaActor, now: number): AgendaItem {
+  const id = randomUUID();
+  db.prepare(`INSERT INTO agenda_items (id, agenda_id, ordinal, kind, title, body, author_kind, author_agent_ref, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, agendaId, nextOrdinal(db, agendaId), item.kind, item.title, item.body, author.kind,
+      author.kind === "agent" ? author.agent_ref : null, now, now);
+  return toItem(db, itemRowById(db, id)!);
+}
+
+const RULE_IS_THE_USERS = "A rule is the user's instruction; only the user edits, withdraws or reinstates it.";
+
+/** Refuses an agent's write to a rule. */
+function agentRuleRefusal(scope: ItemScope, row: ItemRow): { ok: false; error: AgendaItemError } | null {
+  return scope.kind === "agent" && row.kind === "rule" ? failure("user_required", RULE_IS_THE_USERS) : null;
+}
+
+/**
+ * Replaces an item's fields. An agent edits only the kinds it adds, and never
+ * turns an item into a rule, which would be a rule without a quote. The user
+ * edits only a rule's title and body, and becomes the author of its text: an
+ * edit that leaves the text unchanged confirms an agent's quote.
+ */
 export function editAgendaItem(db: Db, scope: ItemScope, ref: string, edit: AgendaItemEditRequest,
   now: number): Result<AgendaItem, AgendaItemError> {
   return db.transaction((): Result<AgendaItem, AgendaItemError> => {
     const found = writableItem(db, scope, ref);
     if (!found.ok) return found;
     const row = found.value;
+    if (scope.kind === "agent") {
+      const refusal = agentRuleRefusal(scope, row)
+        ?? (edit.kind === "rule" ? failure("user_required", "An agent adds a rule only by quoting the user: mandible agenda add --kind rule --quote <text>.") : null);
+      if (refusal) return refusal;
+    } else if (row.kind !== "rule" || (edit.kind !== undefined && edit.kind !== "rule")) {
+      return failure("user_required", "The user edits only a rule's title and body.");
+    }
     const next = { kind: edit.kind ?? row.kind, title: edit.title ?? row.title, body: edit.body ?? row.body };
     const refused = checkDirectives(next);
     if (refused) return { ok: false, error: refused };
     db.prepare("UPDATE agenda_items SET kind = ?, title = ?, body = ?, updated_at = ? WHERE id = ?")
       .run(next.kind, next.title, next.body, now, row.id);
+    if (scope.kind === "user") {
+      db.prepare("UPDATE agenda_items SET author_kind = 'user', author_agent_ref = NULL WHERE id = ?").run(row.id);
+    }
     return { ok: true, value: toItem(db, itemRowById(db, row.id)!) };
   }).immediate();
 }
@@ -165,6 +207,8 @@ export function closeAgendaItem(db: Db, scope: ItemScope, ref: string, closer: A
     const found = writableItem(db, scope, ref);
     if (!found.ok) return found;
     const row = found.value;
+    const refusal = agentRuleRefusal(scope, row);
+    if (refusal) return refusal;
     if (row.closed_at !== null) return failure("item_state_conflict", `Item ${row.ordinal} is already closed: ${row.outcome}`);
     db.prepare(`UPDATE agenda_items SET closed_at = ?, outcome = ?, closed_by_kind = ?, closed_by_agent_ref = ?,
       updated_at = ? WHERE id = ?`)
@@ -178,6 +222,8 @@ export function reopenAgendaItem(db: Db, scope: ItemScope, ref: string, now: num
     const found = writableItem(db, scope, ref);
     if (!found.ok) return found;
     const row = found.value;
+    const refusal = agentRuleRefusal(scope, row);
+    if (refusal) return refusal;
     if (row.closed_at === null) return failure("item_state_conflict", `Item ${row.ordinal} is open.`);
     db.prepare(`UPDATE agenda_items SET closed_at = NULL, outcome = NULL, closed_by_kind = NULL, closed_by_agent_ref = NULL,
       updated_at = ? WHERE id = ?`).run(now, row.id);
@@ -218,4 +264,21 @@ export function moveAgendaItem(db: Db, row: ItemRow, toAgendaId: string, mover: 
 export function openItemRows(db: Db, agendaId: string): ItemRow[] {
   return db.prepare(`SELECT ${ITEM_COLUMNS} FROM agenda_items WHERE agenda_id = ? AND closed_at IS NULL ORDER BY ordinal`)
     .all(agendaId) as ItemRow[];
+}
+
+/** The rules in force on the agenda: pinned first, then by ordinal. */
+export function openRules(db: Db, agendaId: string): AgendaItem[] {
+  return toItems(db, db.prepare(`SELECT ${ITEM_COLUMNS} FROM agenda_items WHERE agenda_id = ? AND kind = 'rule' AND closed_at IS NULL
+    ORDER BY ${ITEM_ORDER}`).all(agendaId) as ItemRow[]);
+}
+
+/** Pins or unpins an item; pinning a pinned item keeps its place. */
+export function pinAgendaItem(db: Db, scope: ItemScope, ref: string, pinned: boolean, now: number): Result<AgendaItem, AgendaItemError> {
+  return db.transaction((): Result<AgendaItem, AgendaItemError> => {
+    const found = writableItem(db, scope, ref);
+    if (!found.ok) return found;
+    db.prepare(`UPDATE agenda_items SET pinned_at = ${pinned ? "COALESCE(pinned_at, ?)" : "NULL"} WHERE id = ?`)
+      .run(...(pinned ? [now, found.value.id] : [found.value.id]));
+    return { ok: true, value: toItem(db, itemRowById(db, found.value.id)!) };
+  }).immediate();
 }

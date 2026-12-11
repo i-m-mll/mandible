@@ -2792,9 +2792,12 @@
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "option","names": ["--kind"],"values": [{"kind": "argument","name": "kind","value": {"type": "enum","values": ["ask","wait","note"]}}]},
+          {"kind": "option","names": ["--kind"],"values": [{"kind": "argument","name": "kind","value": {"type": "enum","values": ["ask","wait","note","rule"]}}]},
           {"kind": "option","names": ["--title"],"values": [{"kind": "argument","name": "title","value": {"type": "string"}}]},
-          {"kind": "optional","item": {"kind": "option","hint": "the body, as Markdown; without -m it is read from stdin","names": ["-m","--message"],"values": [{"kind": "argument","name": "markdown","value": {"type": "string"}}]}},
+          {"kind": "optional","item": {"kind": "choice","items": [
+            {"kind": "option","hint": "the body, as Markdown; without -m it is read from stdin","names": ["-m","--message"],"values": [{"kind": "argument","name": "markdown","value": {"type": "string"}}]},
+            {"kind": "option","hint": "required for --kind rule, as its body: the user's own words, copied, not paraphrased","names": ["--quote"],"values": [{"kind": "argument","name": "text","value": {"type": "string"}}]}
+          ]}},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
         ]
       }
@@ -2835,6 +2838,26 @@
     },
     "agenda.reopen": {
       "route": ["agenda", "reopen"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "argument","hint": "a number in this session's agenda, or item:<id>","name": "item","value": {"type": "string"}},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
+    "agenda.pin": {
+      "route": ["agenda", "pin"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "argument","hint": "a number in this session's agenda, or item:<id>","name": "item","value": {"type": "string"}},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
+    "agenda.unpin": {
+      "route": ["agenda", "unpin"],
       "grammar": {
         "kind": "sequence",
         "items": [

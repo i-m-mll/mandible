@@ -63,6 +63,28 @@ const V287 = {
   ],
 } as const;
 
+/** The v294 agenda item shape, frozen: every item authored by an agent, and no pin. */
+const V294_AGENDA_ITEMS = `CREATE TABLE agenda_items (
+    id TEXT PRIMARY KEY,
+    agenda_id TEXT NOT NULL REFERENCES agendas(id) ON DELETE RESTRICT,
+    ordinal INTEGER NOT NULL CHECK(ordinal > 0),
+    kind TEXT NOT NULL CHECK(kind IN ('ask', 'wait', 'note', 'rule')),
+    title TEXT NOT NULL CHECK(trim(title) != ''),
+    body TEXT NOT NULL,
+    author_agent_ref TEXT NOT NULL CHECK(author_agent_ref != ''),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    closed_at INTEGER,
+    outcome TEXT,
+    closed_by_kind TEXT CHECK(closed_by_kind IN ('agent', 'user')),
+    closed_by_agent_ref TEXT,
+    UNIQUE(agenda_id, ordinal),
+    CHECK((closed_at IS NULL AND outcome IS NULL AND closed_by_kind IS NULL AND closed_by_agent_ref IS NULL)
+      OR (closed_at IS NOT NULL AND outcome IS NOT NULL AND trim(outcome) != ''
+        AND ((closed_by_kind = 'agent' AND closed_by_agent_ref IS NOT NULL AND closed_by_agent_ref != '')
+          OR (closed_by_kind = 'user' AND closed_by_agent_ref IS NULL))))
+  )`;
+
 const REVIEW_ROUNDS_COLUMNS = "id, owner_kind, briefing_round_id, request_id, standing_document_key";
 const ITEM_COLUMNS = `ordinal, kind, title, body, author_agent_ref, created_at, updated_at, closed_at, outcome, closed_by_kind,
   closed_by_agent_ref`;
@@ -131,6 +153,30 @@ export const AGENDAS_MIGRATION: Migration = {
   name: "agendas",
   backup: true,
   requires_foreign_keys_off: true,
-  statements: [...AGENDA_SCHEMA.tables, ...AGENDA_SCHEMA.objects],
+  statements: [
+    ...AGENDA_SCHEMA.tables.map((statement) => statement === AGENDA_SCHEMA.agendaItems("agenda_items") ? V294_AGENDA_ITEMS : statement),
+    ...AGENDA_SCHEMA.objects,
+  ],
   apply: moveItemsOntoAgendas,
+};
+
+const V294_ITEM_COLUMNS = `id, agenda_id, ordinal, kind, title, body, created_at, updated_at, closed_at, outcome, closed_by_kind,
+  closed_by_agent_ref`;
+
+/** Agenda items gain the user as an author, for rules, and a pin; every existing item was an agent's. */
+export const AGENDA_RULES_PINS_MIGRATION: Migration = {
+  version: 295,
+  name: "agenda_rules_pins",
+  backup: true,
+  requires_foreign_keys_off: true,
+  statements: [
+    // Review rounds and item moves reference agenda_items by name.
+    "PRAGMA legacy_alter_table = ON",
+    AGENDA_SCHEMA.agendaItems("agenda_items__v295"),
+    `INSERT INTO agenda_items__v295 (${V294_ITEM_COLUMNS}, author_kind, author_agent_ref)
+      SELECT ${V294_ITEM_COLUMNS}, 'agent', author_agent_ref FROM agenda_items`,
+    "DROP TABLE agenda_items",
+    "ALTER TABLE agenda_items__v295 RENAME TO agenda_items",
+    "PRAGMA legacy_alter_table = OFF",
+  ],
 };
