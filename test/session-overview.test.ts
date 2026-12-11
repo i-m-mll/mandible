@@ -17,8 +17,8 @@ import { sessionDisplayName } from "../src/session-name.js";
 import { conversationForkOrigin } from "../src/session-summary.js";
 import SqliteDatabase from "../src/sqlite.js";
 import { inlineLedgerReader } from "../src/ledger-reads/index.js";
+import { agendaState } from "./helpers/agenda-state.js";
 import { registerAgendaRoutes } from "../src/routes/agenda.js";
-import { AgendaTurns } from "../src/agenda/turn-check.js";
 import { Router } from "../src/server.js";
 
 let db: Db;
@@ -35,7 +35,7 @@ beforeEach(() => {
   db = migratedMemoryDb();
   setDb(db);
   router = new Router();
-  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), "http://localhost", new AgendaTurns(), async () => undefined, null);
+  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), agendaState(db, "http://localhost"), async () => undefined, null);
 });
 
 afterEach(() => {

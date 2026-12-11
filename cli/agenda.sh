@@ -89,6 +89,7 @@ cmd_agenda() {
   if (( json )); then printf '%s\n' "$response" | jq .; return; fi
   printf '%s\n' "$response" | api_jq_human "$AGE_JQ$RULE_JQ"'
     .url,
+    (.needs_showing // empty | .line),
     ([.items[] | select(.kind == "rule" and .state.status == "open")] as $rules
       | if ($rules | length) > 0 then "", "Rules:", ($rules[] | rule_text) else empty end),
     (if (.approvals | length) > 0 then "", "Awaiting your approval:",

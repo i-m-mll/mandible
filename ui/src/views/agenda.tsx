@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
 import { appPath } from '../../../src/app-routes';
 import type { AgendaItemResponse, AgendaListedItem } from '../../../src/contracts';
@@ -34,6 +34,7 @@ import { refreshAbandoned } from '../lib/coalesced-refresh';
 import { formatEntityFilter, matchesEntityFilter, parseEntityFilter } from '../query/entity-filter';
 import { useAppRightSidebarState } from '../right-sidebar-state';
 import { currentRoute, navigateTo, replaceRoute, routeWithParams } from '../routing';
+import { useAgendaOnScreen } from '../agenda/agenda-presence';
 import { sessionOverviewTabs } from '../session/session-overview-tabs';
 import { useSessionOverview } from '../session/useSessionOverview';
 import { acquireSharedSse } from '../sse-shared';
@@ -384,6 +385,8 @@ export function AgendaView({ itemRef = null, session, version, sidebarHidden = f
   const review = useAgendaReview('agenda', shownItems);
   const [dispatched, setDispatched] = useState<Dispatched | null>(null);
   const ruleTarget: RuleTarget | null = session ? { session } : null;
+  const mainRef = useRef<HTMLDivElement>(null);
+  useAgendaOnScreen(session, mainRef);
 
   const common = sharedSession(shownRows);
   const overview = useSessionOverview(common);
@@ -500,7 +503,7 @@ export function AgendaView({ itemRef = null, session, version, sidebarHidden = f
           }}
         />
       </ViewSidebar>
-      <div className="agenda-main">
+      <div className="agenda-main" ref={mainRef}>
         <AppOperationalNoticeOutlet registerAsMain />
         {main}
       </div>

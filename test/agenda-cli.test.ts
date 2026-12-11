@@ -85,6 +85,19 @@ describe("mandible agenda and show", () => {
     }
   });
 
+  it("prints the line that the agenda needs showing after its link", async () => {
+    const line = "Mandible: this session's agenda is not on screen (a page has it open but hidden); item 3 is the user's move. Show https://mandible.test/agenda?session=s1";
+    const daemon = await startStubDaemon(() => ({ body: { url: "https://mandible.test/agenda?session=s1", approvals: [], reminders: [], items: [],
+      needs_showing: { items: [3], url: "https://mandible.test/agenda?session=s1", screen: "hidden", line } } }));
+    try {
+      const agenda = await runCli(["agenda"], { env: daemon.env });
+      expect(agenda.status, agenda.stderr).toBe(0);
+      expect(agenda.stdout).toBe(`https://mandible.test/agenda?session=s1\n${line}\n`);
+    } finally {
+      await daemon.close();
+    }
+  });
+
   it("gives each submission's attestation, with the reason a signature is invalid", async () => {
     const submission = { submission_id: "s", round_id: "r", created_at: 0, current_version: true, received: true, answers: [], annotations: [] };
     const daemon = await startStubDaemon(() => ({ body: { item: rule, moves: [], submissions: [

@@ -1,4 +1,4 @@
-import { DOMAIN_EVENTS } from "./contracts.js";
+import { AGENDA_PRESENCE_PATH, DOMAIN_EVENTS } from "./contracts.js";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -44,6 +44,9 @@ import {
 import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerAgendaRoutes } from "./routes/agenda.js";
 import { AgendaTurns } from "./agenda/turn-check.js";
+import { AgendaPresence, yourMoveItems } from "./agenda/presence.js";
+import { acceptAgendaPresencePage } from "./agenda/presence-socket.js";
+import { resolveAgendaSession } from "./agenda/transfer.js";
 import { AGENDA_NOTICE_KINDS } from "./agenda/delivery.js";
 import { registerRequestRoutes } from "./routes/request.js";
 import { registerNoticeRoutes } from "./routes/notices.js";
@@ -328,8 +331,10 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     outcomeReporter: createOutcomeReporter(db),
   });
   registerRequestRoutes(router, requestQueue, ledgerReader);
-  const agendaTurns = new AgendaTurns();
-  registerNoticeRoutes(router, requestQueue.notices!, db, { reconciler: wakeReconciler }, agendaTurns);
+  const agendaPresence = new AgendaPresence((session) => yourMoveItems(db, session));
+  const agendaState = { turns: new AgendaTurns(), presence: agendaPresence, publicOrigin: instance.public_origin };
+  sse.observe((type) => { if (type === DOMAIN_EVENTS.AGENDA_CHANGED) agendaPresence.agendaChanged(); });
+  registerNoticeRoutes(router, requestQueue.notices!, db, { reconciler: wakeReconciler }, agendaState);
   const repoScanner = registerRepoRoutes(router, new RepoScanner({
     config_path: instance.role === "preview"
       ? path.join(instance.preview_root!, "work", "repos.json")
@@ -370,7 +375,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
 
   const reaperTimer = new ReaperTimer(sessionRegistry, logger);
   registerSessionRoutes(router, sessionRegistry);
-  registerAgendaRoutes(router, db, ledgerReader, instance.public_origin, agendaTurns,
+  registerAgendaRoutes(router, db, ledgerReader, agendaState,
     (session) => wakeReconciler.evaluate(session.provider, session.provider_session_id), operatorSigning);
 
   registerGraphRoutes(router, ledgerReader);
@@ -514,6 +519,11 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
         return;
       }
       const url = new URL(req.url ?? "/", "http://localhost");
+      if (url.pathname === AGENDA_PRESENCE_PATH) {
+        wss.handleUpgrade(req, socket, head, (ws) =>
+          acceptAgendaPresencePage(ws, agendaPresence, (ref) => resolveAgendaSession(db, ref)));
+        return;
+      }
       const match = url.pathname.match(/^\/terminal\/([^/]+)$/);
       if (!match) {
         socket.destroy();

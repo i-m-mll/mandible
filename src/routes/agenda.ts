@@ -10,7 +10,7 @@ import type { LedgerReader, LedgerReadParams } from "../ledger-reads/index.js";
 import { readRoutes, type RouteParams } from "../read-routes.js";
 import { currentRequestOrigin } from "../request-origin.js";
 import type { RequestLike, ResponseLike, RouteRegistrar } from "../server.js";
-import { agendaSessionOf, agendaSessionRef, sessionAgendaId } from "../agenda/agendas.js";
+import { agendaSessionOf, isClaudeSubagent, sessionAgendaId } from "../agenda/agendas.js";
 import { agendaItemVersions, attestedAgendaItemSubmissions } from "../agenda/item-review.js";
 import {
   addAgendaItem, agendaItemMoves, closeAgendaItem, editAgendaItem, itemRowById, pinAgendaItem, readableItem, reopenAgendaItem, toItem,
@@ -20,7 +20,7 @@ import {
   annotateAgendaItem, answerAgendaItem, submitAgendaReview, userAddRule, userCloseAgendaItem, userEditRule, userReopenAgendaItem,
 } from "../agenda/review-actions.js";
 import { handAgenda, resolveAgendaSession, takeAgenda, type AgendaTransfer } from "../agenda/transfer.js";
-import type { AgendaTurns } from "../agenda/turn-check.js";
+import type { AgendaState } from "../agenda/turn-check.js";
 import type { OperatorSigningAuthority } from "../operator-signing/authority.js";
 import { sendSigningRefusal } from "../operator-signing/http.js";
 import { broadcast } from "../sse.js";
@@ -84,18 +84,18 @@ const itemParam = (req: RequestLike) => decodeURIComponent(req.params.item ?? ""
 
 /** The caller's agenda, the items its agents author there, taking and handing agendas, and the user's review of items. */
 export function registerAgendaRoutes(
-  server: RouteRegistrar, db: Db, reader: LedgerReader, publicOrigin: string, turns: AgendaTurns, wake: AgendaWake,
+  server: RouteRegistrar, db: Db, reader: LedgerReader, { turns, presence, publicOrigin }: AgendaState, wake: AgendaWake,
   signing: OperatorSigningAuthority | null,
 ): void {
   const reads = readRoutes(server, reader);
-  const overviewParams = (): RouteParams<LedgerReadParams<"overview">> => {
+  const reviewParams = (): RouteParams<LedgerReadParams<"agenda_review">> => {
     const self = caller();
-    return self.ok
-      ? { ok: true, value: { ref: agendaSessionRef(self.value.session), publicOrigin } }
-      : { ok: false, status: ERROR_STATUS[self.error.code], body: self.error };
+    if (!self.ok) return { ok: false, status: ERROR_STATUS[self.error.code], body: self.error };
+    const { session } = self.value;
+    return { ok: true, value: { session, presence: isClaudeSubagent(currentRequestOrigin()!) ? null : presence.view(session), publicOrigin } };
   };
 
-  reads.get("/api/agenda", { read: "overview", params: overviewParams },
+  reads.get("/api/agenda", { read: "agenda_review", params: reviewParams },
     { operation: { id: "get:/api/agenda", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   // Any session alias or alias prefix: the session, its agenda, its descendants, the issues
@@ -109,8 +109,8 @@ export function registerAgendaRoutes(
 
   // `mandible agenda`: the agenda as `GET` gives it, recorded as the caller's review in its current turn.
   reads.post("/api/agenda/review", {
-    read: "overview",
-    params: overviewParams,
+    read: "agenda_review",
+    params: reviewParams,
     settled: (reply) => { if (reply.status === 200) turns.reviewed(currentRequestOrigin()!); },
   }, { operation: { id: "post:/api/agenda/review", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 

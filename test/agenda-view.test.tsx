@@ -251,3 +251,44 @@ it('edits a draft comment and leaves a sent one uneditable', async () => {
   await waitFor(() => expect(annotateAgendaItem).toHaveBeenCalledWith('item-1',
     { round_id: 'round-2', mutation: { operation: 'edit', annotation_event_id: 'comment-1', body: 'Thursday too?' } }));
 });
+
+it('reports the session its route filters to and its visibility to the daemon, and again when either changes', async () => {
+  class Socket extends EventTarget {
+    static readonly OPEN = 1;
+    static opened: Socket[] = [];
+    readyState = 0;
+    readonly sent: unknown[] = [];
+    constructor(readonly url: string) { super(); Socket.opened.push(this); }
+    send(text: string) { this.sent.push(JSON.parse(text)); }
+    close() { this.readyState = 3; this.dispatchEvent(new Event('close')); }
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private readonly callback: (entries: Array<{ isIntersecting: boolean }>) => void) {}
+    observe() { this.callback([{ isIntersecting: true }]); }
+    disconnect() {}
+  });
+  let visibility: DocumentVisibilityState = 'visible';
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  vi.mocked(getAgendaItems).mockResolvedValue(listing([item(1, 'ask')]));
+  try {
+    const view = render(<AgendaView session="abcd1234" version={null} />);
+    await waitFor(() => expect(Socket.opened).toHaveLength(1));
+    const socket = Socket.opened[0];
+    expect(socket.url).toBe(`ws://${window.location.host}/api/agenda/presence`);
+    act(() => { socket.readyState = 1; socket.dispatchEvent(new Event('open')); });
+    expect(socket.sent).toEqual([{ sessions: ['abcd1234'], visible: true }]);
+
+    view.rerender(<AgendaView session="ef567890" version={null} />);
+    await waitFor(() => expect(socket.sent.at(-1)).toEqual({ sessions: ['ef567890'], visible: true }));
+    act(() => { visibility = 'hidden'; document.dispatchEvent(new Event('visibilitychange')); });
+    expect(socket.sent.at(-1)).toEqual({ sessions: ['ef567890'], visible: false });
+
+    // Without a session filter the page shows no one session's agenda, and closes its report.
+    view.rerender(<AgendaView session={null} version={null} />);
+    await waitFor(() => expect(socket.readyState).toBe(3));
+    expect(Socket.opened).toHaveLength(1);
+  } finally {
+    delete (document as { visibilityState?: unknown }).visibilityState;
+  }
+});

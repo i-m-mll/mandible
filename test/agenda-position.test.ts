@@ -10,11 +10,11 @@ import { readDashboardBadgeCounts } from "../src/dashboard-badges.js";
 import { setDb, type Db } from "../src/db.js";
 import { AGENDA_SUBMISSION_NOTICES_MIGRATION } from "../src/db-migrations-agenda-delivery.js";
 import { resolveProjectForCheckout } from "../src/ledger/projects.js";
-import { AgendaTurns } from "../src/agenda/turn-check.js";
 import { NoticeLog } from "../src/notices/log.js";
 import { DEFAULT_WAKE_ENVIRONMENT } from "../src/notices/wake/environment.js";
 import { WakeReconciler } from "../src/notices/wake/reconciler.js";
 import { WakeRouteStore } from "../src/notices/wake/routes.js";
+import { agendaState } from "./helpers/agenda-state.js";
 import { registerAgendaRoutes } from "../src/routes/agenda.js";
 import { registerNoticeRoutes } from "../src/routes/notices.js";
 import { registerSessionRoutes } from "../src/routes/sessions.js";
@@ -40,13 +40,13 @@ beforeEach(() => {
   setDb(db);
   router = authenticatedTestRouter(setupOperator(db, { display_name: "Operator", email: "op@example.test" }));
   woken = [];
-  const turns = new AgendaTurns();
+  const agenda = agendaState(db, ORIGIN);
   registerSessionRoutes(router, new SessionRegistry(db));
-  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, turns, async (session) => { woken.push(session.provider_session_id); }, null);
+  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), agenda, async (session) => { woken.push(session.provider_session_id); }, null);
   const noRoute = async () => ({ ok: false as const, error: { code: "no_route" as const } });
   registerNoticeRoutes(router, new NoticeLog(db, () => null, () => null), db, { reconciler: new WakeReconciler({ db,
     routes: new WakeRouteStore(), executors: { claude: noRoute, codex: noRoute, antigravity: noRoute },
-    environment: DEFAULT_WAKE_ENVIRONMENT, kinds: ["message"], logger: () => undefined }) }, turns);
+    environment: DEFAULT_WAKE_ENVIRONMENT, kinds: ["message"], logger: () => undefined }) }, agenda);
   for (const [id, session, cwd] of [["a-row", A, "/work/alpha"], ["b-row", B, "/work/beta"], ["c-row", C, null]] as const) {
     db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, session_id, cwd, is_sidechain)
       VALUES (?, 'claude_code', 'hash', 0, ?, '2026-10-01T10:00:00Z', ?, ?, 0)`).run(id, id, session, cwd);

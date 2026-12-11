@@ -4,13 +4,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { AmbientProviderIdentity } from "../src/ambient-provider-identity.js";
-import { AgendaTurns } from "../src/agenda/turn-check.js";
 import type { AgendaItem } from "../src/contracts.js";
 import { setDb, type Db } from "../src/db.js";
 import { verifyReviewSubmission } from "../src/feedback/review-attestation.js";
 import { commitReviewSubmission, prepareReviewSubmission } from "../src/feedback/review-store.js";
 import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 import type { OperatorSigningAuthority } from "../src/operator-signing/authority.js";
+import { agendaState } from "./helpers/agenda-state.js";
 import { registerAgendaRoutes } from "../src/routes/agenda.js";
 import type { Router } from "../src/server.js";
 import { setupOperator } from "../src/users/store.js";
@@ -33,7 +33,7 @@ let signing: OperatorSigningAuthority | null;
 
 async function call(method: string, url: string, body?: unknown, from: AmbientProviderIdentity | null = null) {
   const router: Router = authenticatedTestRouter(operator);
-  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, new AgendaTurns(), async () => undefined, signing);
+  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), agendaState(db, ORIGIN), async () => undefined, signing);
   const response = await router.invoke({ method, url, ...(body === undefined ? {} : { body }), ...(from ? { ambient_identity: from } : {}) });
   return { status: response.status, body: response.body as any };
 }

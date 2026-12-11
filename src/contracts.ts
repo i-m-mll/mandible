@@ -1273,6 +1273,38 @@ export type SessionOverview = {
   forks: { items: SessionOverviewFork[] };
 };
 
+/**
+ * Where a session's agenda stands on screen, from the pages connected to the daemon: `on_screen` when one shows
+ * `/agenda` filtered to exactly that session (or Chat's Agenda tab for it) and is visible, `hidden` when one has it
+ * open but is not visible, `absent` when none has it open.
+ */
+export type AgendaScreen = "on_screen" | "hidden" | "absent";
+
+/** A session's agenda that holds items the user has not been shown: the items by ordinal, the page to show, and where it stands. */
+export type AgendaNeedsShowing = {
+  items: number[];
+  url: string;
+  screen: Exclude<AgendaScreen, "on_screen">;
+  /** The line `mandible agenda` and the turn-end check print. */
+  line: string;
+};
+
+/** `GET /api/agenda` and `POST /api/agenda/review`: the caller's overview, and whether its agenda needs showing; null for a subagent. */
+export type AgendaReview = SessionOverview & { needs_showing: AgendaNeedsShowing | null };
+
+/**
+ * What a page reports over `/api/agenda/presence`, at connect and whenever either changes: the session refs, as the
+ * `session` route parameter gives them, whose agenda it shows, and whether the document is visible.
+ */
+export const AGENDA_PRESENCE_REPORT = z.object({
+  sessions: z.array(z.string().trim().min(1)).max(8),
+  visible: z.boolean(),
+}).strict();
+export type AgendaPresenceReport = z.infer<typeof AGENDA_PRESENCE_REPORT>;
+
+/** The path of the WebSocket a page reports its agenda presence over. */
+export const AGENDA_PRESENCE_PATH = "/api/agenda/presence";
+
 /** `GET /api/sessions/:id/overview` for a prefix naming several sessions. */
 export type SessionOverviewAmbiguous = {
   as_of: number;
