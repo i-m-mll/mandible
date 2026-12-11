@@ -1,16 +1,16 @@
-import type { FeedbackResponseValue, OverviewItemAnnotation, OverviewItemReview, OverviewItemSubmissionDetail, OverviewReviewPending } from "../contracts.js";
+import type { FeedbackResponseValue, AgendaItemAnnotation, AgendaItemReview, AgendaItemSubmissionDetail, AgendaReviewPending } from "../contracts.js";
 import type { Db } from "../db.js";
 import { carryReviewRanges } from "../feedback/review-ranges.js";
 import type { CarriedReviewRange } from "../feedback/review-types.js";
-import { overviewItemReviewRound } from "./review.js";
-import { overviewItemReviewText } from "./review-text.js";
+import { agendaItemReviewRound } from "./review.js";
+import { agendaItemReviewText } from "./review-text.js";
 
 type ItemVersion = { id: string; title: string; body: string };
 
 /** A stored round of an item: one version's reviewed text and its single binding. */
 export type StoredItemRound = { id: string; binding_id: string; text: string };
 
-type EffectiveAnnotation = Omit<OverviewItemAnnotation, "anchor" | "sent" | "round_id"> & { start_offset: number; end_offset: number };
+type EffectiveAnnotation = Omit<AgendaItemAnnotation, "anchor" | "sent" | "round_id"> & { start_offset: number; end_offset: number };
 type EffectiveAnswer = { response_event_id: string; directive_instance_id: string; key: string; value: FeedbackResponseValue };
 
 /** What the reviewer holds in effect on one stored round of an item, beside the round's latest submission. */
@@ -25,7 +25,7 @@ export type ItemRoundState = {
 export function storedItemRounds(db: Db, itemId: string): StoredItemRound[] {
   return db.prepare(`SELECT r.id, b.id AS binding_id, json_extract(b.source_json, '$.text') AS text
     FROM review_rounds r JOIN review_document_bindings b ON b.round_id = r.id
-    WHERE r.overview_item_id = ? ORDER BY r.rowid`).all(itemId) as StoredItemRound[];
+    WHERE r.agenda_item_id = ? ORDER BY r.rowid`).all(itemId) as StoredItemRound[];
 }
 
 const EFFECTIVE = (table: string) => `e.round_id = ? AND e.actor_user_id = ? AND e.operation = 'set'
@@ -66,20 +66,20 @@ export function pendingMembers(state: ItemRoundState): string[] | null {
 }
 
 /** The reviewer's review of an item: annotations on every version placed in the current text, and the current answers. */
-export function overviewItemReview(db: Db, item: ItemVersion, reviewer: string | null): OverviewItemReview {
-  const current = overviewItemReviewRound(item);
-  const text = overviewItemReviewText(item);
+export function agendaItemReview(db: Db, item: ItemVersion, reviewer: string | null): AgendaItemReview {
+  const current = agendaItemReviewRound(item);
+  const text = agendaItemReviewText(item);
   const states = itemRoundStates(db, item.id, reviewer);
   const annotations = states.flatMap(({ round, annotations: notes, latest }) => {
     const carry = round.id === current.id ? null : carryReviewRanges(round.text, text);
-    return notes.map(({ start_offset, end_offset, ...note }): OverviewItemAnnotation => {
+    return notes.map(({ start_offset, end_offset, ...note }): AgendaItemAnnotation => {
       const range = { start_offset, end_offset, quote: note.quote };
       const anchor: CarriedReviewRange = carry ? carry(range) : { status: "preserved", ...range };
       return { ...note, round_id: round.id, anchor, sent: latest?.members.has(note.annotation_event_id) ?? false };
     });
   });
   const currentState = states.find(({ round }) => round.id === current.id);
-  const pending = states.flatMap(({ round, ...state }): OverviewReviewPending[] => {
+  const pending = states.flatMap(({ round, ...state }): AgendaReviewPending[] => {
     const members = pendingMembers({ round, ...state });
     return members ? [{ round_id: round.id, members }] : [];
   });
@@ -94,11 +94,11 @@ export function overviewItemReview(db: Db, item: ItemVersion, reviewer: string |
 }
 
 /** Every submission on the item's rounds, oldest first, with the answers and annotations each froze. */
-export function overviewItemSubmissions(db: Db, item: ItemVersion): OverviewItemSubmissionDetail[] {
-  const current = overviewItemReviewRound(item).id;
+export function agendaItemSubmissions(db: Db, item: ItemVersion): AgendaItemSubmissionDetail[] {
+  const current = agendaItemReviewRound(item).id;
   const rows = db.prepare(`SELECT s.id AS submission_id, s.round_id, s.ordinal, s.created_at
     FROM review_rounds r JOIN briefing_submissions s ON s.round_id = r.id
-    WHERE r.overview_item_id = ? ORDER BY s.created_at, s.rowid`).all(item.id) as Array<{
+    WHERE r.agenda_item_id = ? ORDER BY s.created_at, s.rowid`).all(item.id) as Array<{
       submission_id: string; round_id: string; ordinal: number; created_at: number;
     }>;
   const answers = db.prepare(`SELECT substr(e.directive_instance_id, length(e.document_binding_id) + 2) AS key, e.value_json
@@ -112,6 +112,6 @@ export function overviewItemSubmissions(db: Db, item: ItemVersion): OverviewItem
     current_version: row.round_id === current,
     answers: (answers.all(row.submission_id) as Array<{ key: string; value_json: string }>)
       .map(({ key, value_json }) => ({ key, value: JSON.parse(value_json) as FeedbackResponseValue })),
-    annotations: annotations.all(row.submission_id) as OverviewItemSubmissionDetail["annotations"],
+    annotations: annotations.all(row.submission_id) as AgendaItemSubmissionDetail["annotations"],
   }));
 }

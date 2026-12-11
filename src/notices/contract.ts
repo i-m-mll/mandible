@@ -153,8 +153,8 @@ export interface NoticeCaller extends NoticeRecipient {
 }
 
 export const NOTIFICATION_SUBJECT_KINDS = [
-  "request", "reminder", "credential_leak", "convergence_failure", "message", "overview_submission", "overview_close",
-  "overview_reopen",
+  "request", "reminder", "credential_leak", "convergence_failure", "message", "agenda_submission", "agenda_close",
+  "agenda_reopen",
 ] as const;
 export type NotificationSubjectKind = (typeof NOTIFICATION_SUBJECT_KINDS)[number];
 

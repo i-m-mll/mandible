@@ -47,7 +47,7 @@ interface LatestRow {
 interface OwedBase { id: string; subject_id: string; recipient_id: string; responsible_agent_ref: string }
 type OwedRow =
   | OwedBase & { subject_kind: "request"; text: string | null; sender_agent_ref: null }
-  | OwedBase & { subject_kind: "reminder" | "overview_submission" | "overview_close" | "overview_reopen"; text: string; sender_agent_ref: null }
+  | OwedBase & { subject_kind: "reminder" | "agenda_submission" | "agenda_close" | "agenda_reopen"; text: string; sender_agent_ref: null }
   | OwedBase & { subject_kind: "message"; text: string; sender_agent_ref: string | null };
 
 /** A delivered notice rendered before bases were stored told an open request with nothing failed or kept. */

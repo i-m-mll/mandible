@@ -73,7 +73,7 @@ export function useSessionOverview(ref: string | null): SessionOverviewLoad {
     if (!ref) return undefined;
     const events = acquireSharedSse();
     events.on('session:execution-updated', refresh);
-    events.on('session:overview-changed', refresh);
+    events.on('agenda:changed', refresh);
     events.on('request:updated', refresh);
     events.connect();
     window.addEventListener('focus', refresh);

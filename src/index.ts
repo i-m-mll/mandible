@@ -42,9 +42,9 @@ import {
   writePidFile,
 } from "./lifecycle.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
-import { registerOverviewRoutes } from "./routes/overview.js";
-import { OverviewTurns } from "./session-overview/turn-check.js";
-import { OVERVIEW_NOTICE_KINDS } from "./session-overview/review-actions.js";
+import { registerAgendaRoutes } from "./routes/agenda.js";
+import { AgendaTurns } from "./agenda/turn-check.js";
+import { AGENDA_NOTICE_KINDS } from "./agenda/review-actions.js";
 import { registerRequestRoutes } from "./routes/request.js";
 import { registerNoticeRoutes } from "./routes/notices.js";
 import { DEFAULT_WAKE_ENVIRONMENT } from "./notices/wake/environment.js";
@@ -294,7 +294,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     sessionAuthorityDir: process.env.MANDIBLE_LOCAL_SESSION_AUTHORITY_DIR?.trim() || undefined,
   });
   const wakeReconciler = new WakeReconciler({
-    db, routes: new WakeRouteStore(), executors: WAKE_EXECUTORS, environment: DEFAULT_WAKE_ENVIRONMENT, kinds: ["message", OVERVIEW_NOTICE_KINDS.submission], logger,
+    db, routes: new WakeRouteStore(), executors: WAKE_EXECUTORS, environment: DEFAULT_WAKE_ENVIRONMENT, kinds: ["message", AGENDA_NOTICE_KINDS.submission], logger,
   });
   const stopWakeWatch = wakeReconciler.watchExecution();
   // Create router and register all partition routes
@@ -328,8 +328,8 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     outcomeReporter: createOutcomeReporter(db),
   });
   registerRequestRoutes(router, requestQueue, ledgerReader);
-  const overviewTurns = new OverviewTurns();
-  registerNoticeRoutes(router, requestQueue.notices!, db, { reconciler: wakeReconciler }, overviewTurns);
+  const agendaTurns = new AgendaTurns();
+  registerNoticeRoutes(router, requestQueue.notices!, db, { reconciler: wakeReconciler }, agendaTurns);
   const repoScanner = registerRepoRoutes(router, new RepoScanner({
     config_path: instance.role === "preview"
       ? path.join(instance.preview_root!, "work", "repos.json")
@@ -370,7 +370,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
 
   const reaperTimer = new ReaperTimer(sessionRegistry, logger);
   registerSessionRoutes(router, sessionRegistry);
-  registerOverviewRoutes(router, db, ledgerReader, instance.public_origin, overviewTurns,
+  registerAgendaRoutes(router, db, ledgerReader, instance.public_origin, agendaTurns,
     (session) => wakeReconciler.evaluate(session.provider, session.provider_session_id));
 
   registerGraphRoutes(router, ledgerReader);

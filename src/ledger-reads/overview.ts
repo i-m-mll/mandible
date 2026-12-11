@@ -1,6 +1,6 @@
 import type { Db } from "../db.js";
 import { resolveSessionRef } from "../entity-refs.js";
-import { sessionOverview } from "../session-overview/overview.js";
+import { sessionOverview } from "../agenda/session-overview.js";
 import { summarizeResolutions } from "../session-summary.js";
 import { reply, type ReadReply } from "./reply.js";
 

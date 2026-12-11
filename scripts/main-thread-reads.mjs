@@ -105,8 +105,8 @@ export const PENDING = {
   'src/routes/operational-incidents.ts': [
     'GET /api/operational-incidents',
   ],
-  'src/routes/overview.ts': [
-    'GET /api/overview/items/:ordinal',
+  'src/routes/agenda.ts': [
+    'GET /api/agenda/items/:item',
   ],
   'src/routes/projects.ts': [
     'GET /api/projects/audit',

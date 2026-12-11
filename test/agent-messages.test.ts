@@ -14,7 +14,7 @@ import { DEFAULT_WAKE_ENVIRONMENT } from "../src/notices/wake/environment.js";
 import { WakeReconciler } from "../src/notices/wake/reconciler.js";
 import { WakeRouteStore } from "../src/notices/wake/routes.js";
 import { registerNoticeRoutes } from "../src/routes/notices.js";
-import { OverviewTurns } from "../src/session-overview/turn-check.js";
+import { AgendaTurns } from "../src/agenda/turn-check.js";
 import { encodeHookOutput, HOOK_ADAPTERS } from "../src/parsers/hook-adapters.js";
 import { PRODUCTION_EFFECTS } from "../src/security/effect-policy.js";
 import { Router } from "../src/server.js";
@@ -40,7 +40,7 @@ beforeEach(() => {
     mode: () => "strict", recordUnattributedWrite: () => undefined } });
   const reconciler = new WakeReconciler({ db, routes: new WakeRouteStore(), executors: NO_ROUTE_EXECUTORS,
     environment: DEFAULT_WAKE_ENVIRONMENT, kinds: ["message"], logger: () => undefined });
-  registerNoticeRoutes(router, queue.notices!, db, { reconciler }, new OverviewTurns());
+  registerNoticeRoutes(router, queue.notices!, db, { reconciler }, new AgendaTurns());
 });
 afterEach(async () => { await queue.dispose(); db.close(); });
 
