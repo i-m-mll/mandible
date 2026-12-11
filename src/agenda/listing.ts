@@ -29,6 +29,11 @@ function sessionProjects(db: Db, sessions: readonly AgendaSession[]): Map<string
 
 const sessionKey = (session: AgendaSession) => `${session.provider}\0${session.provider_session_id}`;
 
+/** The project of a session's main conversation, as the conversation sidebar places it. */
+export function sessionProject(db: Db, session: AgendaSession): AgendaItemProject | null {
+  return sessionProjects(db, [session]).get(sessionKey(session)) ?? null;
+}
+
 /** The agendas a session has taken at any time. */
 function agendasHeldBy(db: Db, session: AgendaSession): string[] {
   return (db.prepare("SELECT DISTINCT agenda_id FROM agenda_attachments WHERE provider = ? AND provider_session_id = ?")

@@ -42,6 +42,10 @@ import {
 } from "./operational-incidents.js";
 import type { OperationalIncidentProjection } from "./contracts.js";
 import { getUserById } from "./users/store.js";
+import { readableItem, type ItemRow } from "./agenda/items.js";
+import { sessionProject } from "./agenda/listing.js";
+import { agendaFacts } from "./agenda/position.js";
+import { shortRefs } from "./entity-refs.js";
 import {
   startVisibleSession, type StartFailure, type StartProvider, type StartedSession, type VisibleSessionStarter,
 } from "./notices/wake/start.js";
@@ -87,11 +91,15 @@ export class AgentDispatchError extends Error {
   }
 }
 
-export type AgentDispatchSubjectKind = "issue" | "incident";
+export type AgentDispatchSubjectKind = "issue" | "incident" | "agenda_items";
 
+/** A subject whose session is briefed by a prompt file the person previews and confirms. */
 export type AgentDispatchSubjectInput =
   | { kind: "issue"; issue_ref: string }
   | { kind: "incident"; incident_id: string };
+
+/** Agenda items handed to a new session, which takes them itself. */
+export type AgendaItemsSubjectInput = { kind: "agenda_items"; item_refs: string[] };
 
 export type AgentDispatchProvider = StartProvider;
 
@@ -103,9 +111,12 @@ export interface AgentDispatchEvent {
   issue_id: string | null;
   incident_id: string | null;
   incident_telemetry_sha256: string | null;
+  /** The items handed over; agenda item subjects only. */
+  agenda_item_ids: string[] | null;
   actor_user_id: string | null;
   provider: AgentDispatchProvider;
-  instruction: string;
+  /** The person's instruction; agenda item subjects have none. */
+  instruction: string | null;
   cwd: string;
   prompt_path: string | null;
   prompt_sha256: string | null;
@@ -421,10 +432,13 @@ function startFailureText(failure: DispatchFailure): string {
 
 // --- event store ------------------------------------------------------------
 
+type EventRow = Omit<AgentDispatchEvent, "agenda_item_ids"> & { agenda_item_ids: string | null };
+
+const toEvent = (row: EventRow): AgentDispatchEvent =>
+  ({ ...row, agenda_item_ids: row.agenda_item_ids === null ? null : JSON.parse(row.agenda_item_ids) as string[] });
+
 function readEvent(db: Db, id: string): AgentDispatchEvent {
-  return db
-    .prepare("SELECT * FROM agent_dispatch_events WHERE id = ?")
-    .get(id) as AgentDispatchEvent;
+  return toEvent(db.prepare("SELECT * FROM agent_dispatch_events WHERE id = ?").get(id) as EventRow);
 }
 
 export function listAgentDispatchEvents(
@@ -433,24 +447,24 @@ export function listAgentDispatchEvents(
 ): AgentDispatchEvent[] {
   const limit = Math.max(1, Math.min(filter.limit ?? 50, 200));
   if (filter.issueId) {
-    return db
+    return (db
       .prepare(
         `SELECT * FROM agent_dispatch_events
           WHERE issue_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`,
       )
-      .all(filter.issueId, limit) as AgentDispatchEvent[];
+      .all(filter.issueId, limit) as EventRow[]).map(toEvent);
   }
   if (filter.incidentId) {
-    return db
+    return (db
       .prepare(
         `SELECT * FROM agent_dispatch_events
           WHERE incident_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`,
       )
-      .all(filter.incidentId, limit) as AgentDispatchEvent[];
+      .all(filter.incidentId, limit) as EventRow[]).map(toEvent);
   }
-  return db
+  return (db
     .prepare("SELECT * FROM agent_dispatch_events ORDER BY created_at DESC, rowid DESC LIMIT ?")
-    .all(limit) as AgentDispatchEvent[];
+    .all(limit) as EventRow[]).map(toEvent);
 }
 
 export interface AgentDispatchInput {
@@ -587,4 +601,90 @@ export async function dispatchAgent(
   }
 
   return { ok: result.ok, plan, event: readEvent(db, eventId), incident };
+}
+
+// --- agenda items -----------------------------------------------------------
+
+export interface AgendaItemsDispatchInput {
+  itemRefs: readonly string[];
+  provider: AgentDispatchProvider;
+  actorUserId: string;
+  now?: number;
+}
+
+/**
+ * The first prompt of a session that takes agenda items. It is generated from
+ * item refs alone, with no item text, so it carries no untrusted content.
+ */
+export function agendaItemsPrompt(shortIds: readonly string[]): string {
+  const refs = shortIds.map((id) => `agenda-item:${id}`);
+  return [
+    "Mandible hands you these agenda items:",
+    "",
+    ...refs.map((ref) => `- [${ref}]`),
+    "",
+    "Take them with this command, which moves them to this session's agenda and prints each with its history and the"
+      + " user's submissions:",
+    "",
+    `mandible agenda take ${refs.join(" ")}`,
+    "",
+    "Then act on them.",
+  ].join("\n");
+}
+
+/**
+ * The root checkout of the project of the sessions that hold the items, when
+ * they all agree on one; otherwise the configured default, then home.
+ */
+function agendaItemsCwd(db: Db, agendaIds: readonly string[]): string {
+  const facts = agendaFacts(db, agendaIds);
+  const projects = new Set(agendaIds.map((id) => {
+    const latest = facts.get(id)?.latest ?? null;
+    return latest ? sessionProject(db, latest)?.id ?? null : null;
+  }));
+  const [projectId] = projects;
+  if (projects.size !== 1 || !projectId) return resolveDispatchCwd(db, null);
+  const project = resolveProjectRef(db, projectId);
+  return resolveDispatchCwd(db, project.ok ? (project.project?.checkouts[0]?.root ?? null) : null);
+}
+
+/**
+ * Starts a session that is told to take the items. Nothing here touches the
+ * items: they stay with their holder until the new session takes them, so a
+ * start that fails loses nothing.
+ */
+export async function dispatchAgendaItems(
+  db: Db,
+  input: AgendaItemsDispatchInput,
+  start: VisibleSessionStarter = startVisibleSession,
+): Promise<{ ok: boolean; event: AgentDispatchEvent }> {
+  if (input.itemRefs.length === 0) throw new AgentDispatchError("item_refs must name at least one agenda item");
+  const rows = new Map<string, ItemRow>();
+  for (const ref of input.itemRefs) {
+    const located = readableItem(db, { kind: "user" }, ref);
+    if (!located.ok) throw new AgentDispatchError(located.error.error, 404, { code: located.error.code });
+    rows.set(located.value.id, located.value);
+  }
+  const items = [...rows.values()];
+  const ids = items.map((row) => row.id);
+  const prompt = agendaItemsPrompt(shortRefs(db, "agenda_item", items.map((row) => ({ id: row.id }))));
+  const cwd = agendaItemsCwd(db, [...new Set(items.map((row) => row.agenda_id))]);
+
+  const eventId = randomUUID();
+  db.prepare(
+    `INSERT INTO agent_dispatch_events (
+       id, subject_kind, agenda_item_ids, actor_user_id, provider, cwd, prompt_sha256, status, created_at
+     ) VALUES (?, 'agenda_items', ?, ?, ?, ?, ?, 'dispatching', ?)`,
+  ).run(
+    eventId,
+    JSON.stringify(ids),
+    input.actorUserId,
+    input.provider,
+    cwd,
+    createHash("sha256").update(prompt).digest("hex"),
+    input.now ?? Date.now(),
+  );
+  const result = await start({ provider: input.provider, cwd, prompt });
+  settleEvent(db, eventId, result);
+  return { ok: result.ok, event: readEvent(db, eventId) };
 }
