@@ -1960,7 +1960,7 @@
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "argument","name": "label","value": {"type": "string"}},
+          {"kind": "choice","items": [{"kind": "argument","name": "label","value": {"type": "string"}},{"kind": "option","names": ["--output"],"values": [{"kind": "argument","name": "path","value": {"type": "string"}}]}]},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}}
         ]
       }

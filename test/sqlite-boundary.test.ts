@@ -213,7 +213,7 @@ describe("Bun SQLite boundary", () => {
     try {
       db.exec("CREATE TABLE item(id INTEGER); BEGIN EXCLUSIVE; INSERT INTO item VALUES(1)");
       await expect(db.backup(`${filename}.snapshot`, { budgetMs: 2_000 })).rejects.toThrow(/exceeded its 2 s budget during copy/);
-      expect(() => db.durableCompressedBackup(`${filename}.zst`, 1, 2_000)).toThrow(/exceeded its 2 s budget during copy/);
+      expect(() => db.durableBackup(`${filename}.zst`, { zstdLevel: 1, budgetMs: 2_000 })).toThrow(/exceeded its 2 s budget during copy/);
       expect(fs.existsSync(`${filename}.zst`)).toBe(false);
       db.exec("ROLLBACK");
     } finally { db.close(); }
