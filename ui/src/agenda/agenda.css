@@ -48,6 +48,9 @@
   color: var(--text-muted);
 }
 
+/* An item's chevron states its fold, folded or not, rather than hinting on hover as a folded caret elsewhere does. */
+.agenda-sequence__chevron [data-disclosure-chevron='right'] { opacity: 1; }
+
 .agenda-sequence__title {
   min-width: 0;
   color: var(--text-primary);
