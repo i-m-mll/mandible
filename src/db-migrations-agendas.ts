@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "./db.js";
 import type { Migration } from "./db-migrations.js";
-import { AGENDA_SCHEMA } from "./agenda/schema.js";
+import { AGENDA_SCHEMA, immutable } from "./agenda/schema.js";
 
 /** The v287 shapes, frozen: session overview items keyed on the provider session, and their review round owner. */
 const V287 = {
@@ -140,6 +140,11 @@ function moveItemsOntoAgendas(db: Db): void {
     ...AGENDA_SCHEMA.reviewRoundObjects,
     "PRAGMA legacy_alter_table = OFF",
     "DROP TABLE session_overview_items",
+    // An item's binding source kind is renamed with its owner kind; the bindings are otherwise immutable.
+    "DROP TRIGGER review_document_bindings_immutable_update",
+    `UPDATE review_document_bindings SET source_json = json_set(source_json, '$.kind', 'agenda_item_text')
+      WHERE json_extract(source_json, '$.kind') = 'overview_item_text'`,
+    immutable("review_document_bindings", "Review round bindings")[0],
     "DROP TRIGGER review_response_binding_owner",
     AGENDA_SCHEMA.responseBindingOwner,
     `UPDATE notifications SET subject_kind = 'agenda_' || substr(subject_kind, length('overview_') + 1)

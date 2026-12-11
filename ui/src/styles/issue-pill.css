@@ -51,6 +51,11 @@
   text-decoration: none;
 }
 
+/* An agenda item reference in rendered Markdown is a row of its own. */
+agenda-item-reference {
+  display: block;
+}
+
 .issue-reference-row > .shell-status {
   margin-top: calc((var(--issue-reference-row-line) - 14px) / 2);
 }

@@ -979,6 +979,8 @@ export type AgendaItemMove = { item_id: string; from: AgendaPlace; to: AgendaPla
  */
 export type AgendaItem = {
   id: string;
+  /** The shortest unique prefix of the id, at least 8 characters; `agenda-item:<short_id>` names the item. */
+  short_id: string;
   agenda_id: string;
   ordinal: number;
   kind: AgendaItemKind;
@@ -1129,7 +1131,7 @@ export const AGENDA_ITEM_CLOSE_REQUEST = z.object({
 
 /**
  * `POST /api/agenda/take`: take an agenda, or move items into the caller's
- * agenda. Each target is an item ref (`item:<id>`), an agenda's name, or a
+ * agenda. Each target is an item ref (`agenda-item:<id>`), an agenda's name, or a
  * session ref, whose agenda is taken; `named` takes the agenda of that name,
  * creating it on first use.
  */
@@ -2116,7 +2118,7 @@ export interface IssueStateFacts {
 
 // --- unified ref resolver ---------------------------------------------------
 
-export type ResolverRefKind = 'issue' | 'comment' | 'request' | 'briefing' | 'artifact' | 'mandible' | 'repo' | 'submission' | 'unknown';
+export type ResolverRefKind = 'issue' | 'comment' | 'request' | 'briefing' | 'artifact' | 'agenda-item' | 'mandible' | 'repo' | 'submission' | 'unknown';
 
 /** One candidate of an ambiguous ref: its shortest unambiguous ref, which opens it at `/<kind>/<ref>`. */
 /**
@@ -2128,6 +2130,7 @@ export type ResolverMatch = { ref: string; title: string | null; updated_at: num
   | { kind: "request"; repo: string | null; type: string | null; status: string }
   | { kind: "artifact"; role: string | null }
   | { kind: "briefing" }
+  | { kind: "agenda-item"; item_kind: AgendaItemKind; status: AgendaItemState["status"] }
 );
 
 export const RESOLVER_MATCH_LIMIT = 50;

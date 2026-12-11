@@ -13,7 +13,7 @@ import type { RequestLike, ResponseLike, RouteRegistrar } from "../server.js";
 import { agendaSessionOf, agendaSessionRef, sessionAgendaId } from "../agenda/agendas.js";
 import { agendaItemSubmissions } from "../agenda/item-review.js";
 import {
-  addAgendaItem, agendaItemMoves, closeAgendaItem, editAgendaItem, pinAgendaItem, readableItem, reopenAgendaItem, toItem,
+  addAgendaItem, agendaItemMoves, closeAgendaItem, editAgendaItem, itemRowById, pinAgendaItem, readableItem, reopenAgendaItem, toItem,
   type ItemScope,
 } from "../agenda/items.js";
 import {
@@ -76,7 +76,7 @@ function sendTransfer(res: ResponseLike, result: Result<AgendaTransfer, AgendaIt
   sendJson(res, 200, response satisfies AgendaTransferResponse);
 }
 
-/** An item route's `:item`: a number in the caller's agenda, or an item ref. */
+/** An item route's `:item`: a number in the caller's agenda, or an `agenda-item:` ref. */
 const itemParam = (req: RequestLike) => decodeURIComponent(req.params.item ?? "");
 
 /** The caller's agenda, the items its agents author there, taking and handing agendas, and the user's review of items. */
@@ -240,8 +240,8 @@ function registerAgendaUserRoutes(server: RouteRegistrar, db: Db, wake: AgendaWa
     const result = submitAgendaReview(db, req.client_identity!.user_id, body.data.pending, Date.now());
     if (!result.ok) { refuse(res, result.error); return; }
     for (const itemId of new Set(result.value.response.submissions.map((submission) => submission.item_id))) {
-      const row = readableItem(db, { kind: "user" }, itemId);
-      if (row.ok) changed(row.value.agenda_id, itemId);
+      const row = itemRowById(db, itemId);
+      if (row) changed(row.agenda_id, itemId);
     }
     for (const holder of result.value.holders) void wake(holder);
     sendJson(res, 201, result.value.response);

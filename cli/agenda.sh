@@ -51,7 +51,7 @@ RULE_JQ='
 # One item as `show` prints it: its fields, a blank line, then its body.
 ITEM_JQ="$AGE_JQ"'
   "item \(.ordinal) [\(.kind), \(.state.status)] \(.title)",
-  "ref: item:\(.id)",
+  "ref: agenda-item:\(.short_id)",
   "position: \(.position | gsub("_"; " "))",
   "added by: \(if .author.kind == "agent" then .author.agent_ref else "the user" end), \(.created_at | age) ago",
   (if .kind == "rule" and .author.kind == "agent" then "quoted by an agent; not confirmed by the user" else empty end),

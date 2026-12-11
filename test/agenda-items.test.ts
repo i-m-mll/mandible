@@ -14,6 +14,7 @@ import { agendaHolder } from "../src/agenda/agendas.js";
 import { AgendaTurns } from "../src/agenda/turn-check.js";
 import { registerAgendaRoutes } from "../src/routes/agenda.js";
 import { registerSessionRoutes } from "../src/routes/sessions.js";
+import { registerSpacesRoutes } from "../src/routes/spaces.js";
 import { NoticeLog } from "../src/notices/log.js";
 import { DEFAULT_WAKE_ENVIRONMENT } from "../src/notices/wake/environment.js";
 import { WakeReconciler } from "../src/notices/wake/reconciler.js";
@@ -44,6 +45,7 @@ beforeEach(() => {
   setDb(db);
   router = new Router();
   registerSessionRoutes(router, new SessionRegistry(db));
+  registerSpacesRoutes(router);
   const turns = new AgendaTurns();
   registerAgendaRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, turns, async () => undefined);
   const noRoute = async () => ({ ok: false as const, error: { code: "no_route" as const } });
@@ -134,7 +136,7 @@ describe("agenda take and hand", () => {
     registerAgendaRoutes(asUser, db, inlineLedgerReader(() => db), ORIGIN, new AgendaTurns(), async () => undefined);
     const user = async (url: string, body: unknown) => (await asUser.invoke({ method: "POST", url, body })) as { status: number; body: any };
     const item = (await agendaOf(agent)).items.find((entry: any) => entry.ordinal === ordinal);
-    expect((await user(`/api/agenda/items/${item.id}/answers`, { round_id: item.round_id, key: "go",
+    expect((await user(`/api/agenda/items/agenda-item:${item.id}/answers`, { round_id: item.round_id, key: "go",
       mutation: { operation: "set", expected_response_event_id: null, value: { verdict: "keep" } } })).status).toBe(201);
     const pending = (await agendaOf(agent)).items.flatMap((entry: any) => entry.review.pending);
     expect((await user("/api/agenda/submit", { pending })).status).toBe(201);
@@ -201,7 +203,7 @@ describe("agenda take and hand", () => {
     expect((await add(main, "note", "Next")).body.item.ordinal).toBe(3);
 
     // Taking it back gives it the next number here, with the same id.
-    const back = await take(main, { targets: [`item:${item.id.slice(0, 8)}`] });
+    const back = await take(main, { targets: [`agenda-item:${item.id.slice(0, 8)}`] });
     expect(back.body.moved.map((entry: any) => [entry.item.id, entry.item.ordinal])).toEqual([[item.id, 4]]);
   });
 
@@ -228,6 +230,29 @@ describe("agenda take and hand", () => {
       expect((await call("POST", "/api/agenda/hand", main, { to, items: [] })).body.code).toBe("invalid_target");
     }
     expect((await take(main, { targets: ["no-such-agenda"] })).body.code).toBe("invalid_target");
+  });
+
+  it("names an item from any session by its agenda-item ref, which reads anywhere and resolves to its holder", async () => {
+    await add(main, "note", "Host restarts at noon");
+    const item = (await add(main, "ask", "Stop the idle host?")).body.item;
+    expect(item.id.startsWith(item.short_id)).toBe(true);
+    expect(item.short_id.length).toBeGreaterThanOrEqual(8);
+
+    const read = await call("GET", `/api/agenda/items/agenda-item:${item.short_id}`, other);
+    expect(read.body.item).toMatchObject({ id: item.id, ordinal: 2 });
+    const refused = await call("POST", `/api/agenda/items/agenda-item:${item.short_id}/close`, other, { outcome: "x" });
+    expect(refused.body.code).toBe("other_agenda");
+    expect(refused.body.error).toContain(`mandible agenda take agenda-item:${item.short_id}`);
+    expect((await call("POST", `/api/agenda/items/agenda-item:${item.short_id}/close`, main, { outcome: "done" })).body.item.id).toBe(item.id);
+    for (const form of [item.id, `item:${item.short_id}`, "agenda-item:0000"]) {
+      expect((await call("GET", `/api/agenda/items/${form}`, other)).body.code).toBe("item_not_found");
+    }
+
+    const resolved = (await call("GET", `/api/refs/resolve?ref=agenda-item:${item.short_id}`, null)).body.resolution;
+    expect(resolved).toMatchObject({ status: "resolved", kind: "agenda-item",
+      entity: { id: item.id, short_id: item.short_id, title: "Stop the idle host?", holder: { provider: "claude", provider_session_id: SESSION } } });
+    const route = (await call("GET", `/api/refs/resolve?kind=agenda-item&ref=${item.short_id}`, null)).body.resolution;
+    expect(route).toMatchObject({ status: "resolved", entity: { id: item.id } });
   });
 });
 
@@ -287,7 +312,7 @@ describe("agenda rules and pins", () => {
     expect(await order()).toEqual([3, 1, 2, 4]);
 
     const item = (await call("GET", "/api/agenda/items/1", main)).body.item;
-    expect((await call("POST", `/api/agenda/items/item:${item.id}/pin`, other)).body.code).toBe("other_agenda");
+    expect((await call("POST", `/api/agenda/items/agenda-item:${item.short_id}/pin`, other)).body.code).toBe("other_agenda");
   });
 });
 

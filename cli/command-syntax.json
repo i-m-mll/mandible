@@ -2807,7 +2807,7 @@
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "argument","hint": "a number in this session's agenda, or item:<id>","name": "item","value": {"type": "string"}},
+          {"kind": "argument","hint": "a number in this session's agenda, or agenda-item:<id>","name": "item","value": {"type": "string"}},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
         ]
       }
@@ -2817,7 +2817,7 @@
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "argument","hint": "a number in this session's agenda, or item:<id>","name": "item","value": {"type": "string"}},
+          {"kind": "argument","hint": "a number in this session's agenda, or agenda-item:<id>","name": "item","value": {"type": "string"}},
           {"kind": "optional","item": {"kind": "option","names": ["--kind"],"values": [{"kind": "argument","name": "kind","value": {"type": "enum","values": ["ask","wait","note"]}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--title"],"values": [{"kind": "argument","name": "title","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","hint": "the new body, as Markdown","names": ["-m","--message"],"values": [{"kind": "argument","name": "markdown","value": {"type": "string"}}]}},
@@ -2830,7 +2830,7 @@
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "argument","hint": "a number in this session's agenda, or item:<id>","name": "item","value": {"type": "string"}},
+          {"kind": "argument","hint": "a number in this session's agenda, or agenda-item:<id>","name": "item","value": {"type": "string"}},
           {"kind": "option","names": ["--outcome"],"values": [{"kind": "argument","name": "text","value": {"type": "string"}}]},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
         ]
@@ -2841,7 +2841,7 @@
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "argument","hint": "a number in this session's agenda, or item:<id>","name": "item","value": {"type": "string"}},
+          {"kind": "argument","hint": "a number in this session's agenda, or agenda-item:<id>","name": "item","value": {"type": "string"}},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
         ]
       }
@@ -2851,7 +2851,7 @@
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "argument","hint": "a number in this session's agenda, or item:<id>","name": "item","value": {"type": "string"}},
+          {"kind": "argument","hint": "a number in this session's agenda, or agenda-item:<id>","name": "item","value": {"type": "string"}},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
         ]
       }
@@ -2861,7 +2861,7 @@
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "argument","hint": "a number in this session's agenda, or item:<id>","name": "item","value": {"type": "string"}},
+          {"kind": "argument","hint": "a number in this session's agenda, or agenda-item:<id>","name": "item","value": {"type": "string"}},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
         ]
       }
@@ -2872,7 +2872,7 @@
         "kind": "sequence",
         "items": [
           {"kind": "choice","items": [
-            {"kind": "repeat","min": 1,"item": {"kind": "argument","hint": "a session ref, an agenda's name, or item:<id>","name": "target","value": {"type": "string"}}},
+            {"kind": "repeat","min": 1,"item": {"kind": "argument","hint": "a session ref, an agenda's name, or agenda-item:<id>","name": "target","value": {"type": "string"}}},
             {"kind": "option","hint": "take the agenda of this name, creating it on first use","names": ["--named"],"values": [{"kind": "argument","name": "name","value": {"type": "string"}}]}
           ]},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
@@ -2885,7 +2885,7 @@
         "kind": "sequence",
         "items": [
           {"kind": "option","hint": "the session that receives, by exact agent ref","names": ["--to"],"values": [{"kind": "argument","name": "agent-ref","value": {"type": "string"}}]},
-          {"kind": "repeat","min": 0,"item": {"kind": "argument","hint": "a number in this session's agenda, or item:<id>","name": "item","value": {"type": "string"}}},
+          {"kind": "repeat","min": 0,"item": {"kind": "argument","hint": "a number in this session's agenda, or agenda-item:<id>","name": "item","value": {"type": "string"}}},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
         ]
       }

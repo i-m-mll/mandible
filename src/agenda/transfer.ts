@@ -79,11 +79,11 @@ function done(db: Db, session: AgendaSession, agendaId: string, moves: Moves, no
     changed: moves.changed, notified } };
 }
 
-/** What a take target names: an item, by `item:` ref; an agenda, by its name; or a session, whose agenda it is. */
+/** What a take target names: an item, by `agenda-item:` ref; an agenda, by its name; or a session, whose agenda it is. */
 type TakeTarget = { kind: "item"; row: ItemRow } | { kind: "agenda"; agenda_id: string };
 
 function takeTarget(db: Db, target: string): Result<TakeTarget, AgendaItemError> {
-  if (target.startsWith("item:")) {
+  if (target.trim().toLowerCase().startsWith("agenda-item:")) {
     const row = readableItem(db, { kind: "user" }, target);
     return row.ok ? { ok: true, value: { kind: "item", row: row.value } } : row;
   }

@@ -2493,6 +2493,7 @@ function App(): JSX.Element {
           const tabRoute = routeForTab('overview', route, tabRouteSnapshots);
           return (
             <LazySessionOverviewView
+              itemRef={tabRoute.entity?.kind === 'agenda-item' ? tabRoute.entity.ref : null}
               initialSessionId={tabRoute.params.session ?? null}
               shownTab={tabRoute.params.show ?? null}
               agentBinding={agentPageBinding}

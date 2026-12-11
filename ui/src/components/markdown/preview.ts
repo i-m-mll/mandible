@@ -7,7 +7,8 @@ import { maskAuthoredReferenceColons } from '../../../../src/ledger/authored-ref
 import { leadingMarkdownFrontmatter, type MarkdownFrontmatter } from '../../../../src/markdown-frontmatter';
 import { mathToken } from '../../lib/markdownMath';
 import { markdownParts, type MarkdownNode } from '../../../../src/presentation/remark-directives.js';
-import { isResourceRef, resourceRefHref } from '../../resource-refs';
+import { AGENDA_ITEM_REFERENCE_TAG, isResourceRef, parseResourceRef, resourceRefHref } from '../../resource-refs';
+import { defineAgendaItemReferenceElement } from '../shared/AgendaItemReference';
 import { externalSourceUpdate, markdownEditorRange, markdownSourceRange, markdownValue, type MarkdownSelection } from './source';
 import { markdownTables, tableDecorations } from './tables';
 import { markdownCodeHighlighting } from './code-highlighting';
@@ -68,7 +69,10 @@ type PreviewContent =
   | { kind: 'task'; checked: boolean }
   | { kind: 'image'; url: string; alt: string }
   | { kind: 'math'; formula: string; display: boolean }
-  | { kind: 'frontmatter'; entries: MarkdownFrontmatter['entries'] };
+  | { kind: 'frontmatter'; entries: MarkdownFrontmatter['entries'] }
+  | { kind: 'agenda-item'; ref: string };
+
+defineAgendaItemReferenceElement();
 
 class PreviewWidget extends WidgetType {
   constructor(readonly content: PreviewContent) { super(); }
@@ -110,6 +114,11 @@ class PreviewWidget extends WidgetType {
           maxExpand: 1000, maxSize: 100,
         });
         return math;
+      }
+      case 'agenda-item': {
+        const row = document.createElement(AGENDA_ITEM_REFERENCE_TAG);
+        row.dataset.ref = content.ref;
+        return row;
       }
       case 'frontmatter': {
         const list = document.createElement('dl');
@@ -477,6 +486,11 @@ function previewDecorations(state: EditorState, focused: boolean, tree = syntaxT
           const delimiters = node.getChildren('LinkMark');
           const range = delimiters.length >= 2 ? { from: delimiters[0].to, to: delimiters[1].from } : node;
           const target = url ? text(url) : delimiters.length === 2 && isResourceRef(text(range)) ? text(range) : '';
+          const agendaItem = !url && name === 'Link' ? parseResourceRef(target) : null;
+          if (agendaItem?.kind === 'agenda-item') {
+            replace(node, { kind: 'agenda-item', ref: agendaItem.canonical.slice('agenda-item:'.length) });
+            return false;
+          }
           const href = safeUrl(target, name === 'Image');
           if (!href) return;
           if (name === 'Image' && policy?.images === 'omit') hide(node);

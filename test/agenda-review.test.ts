@@ -51,7 +51,7 @@ const item = async (ordinal: number) => (await items()).find((entry) => entry.or
 /** The user's write: `/items/<n>/...` names the item by its number in the session's agenda, and is sent to its id. */
 async function user(path: string, body: unknown) {
   const numbered = /^\/items\/(\d+)(\/.*)$/.exec(path);
-  return call("POST", numbered ? `/api/agenda/items/${(await item(Number(numbered[1]))).id}${numbered[2]}` : `/api/agenda${path}`, body);
+  return call("POST", numbered ? `/api/agenda/items/agenda-item:${(await item(Number(numbered[1]))).id}${numbered[2]}` : `/api/agenda${path}`, body);
 }
 
 async function comment(ordinal: number, quote: string, body: string) {
@@ -149,7 +149,7 @@ describe("agenda item review", () => {
 
   it("refuses the review routes to an agent", async () => {
     await add("note", "Deploy window", "Deploys pause Friday afternoon.");
-    const response = await call("POST", `/api/agenda/items/${(await item(1)).id}/annotations`, { round_id: "r", mutation: { operation: "retract", annotation_event_id: "e" } }, agent);
+    const response = await call("POST", `/api/agenda/items/agenda-item:${(await item(1)).id}/annotations`, { round_id: "r", mutation: { operation: "retract", annotation_event_id: "e" } }, agent);
     expect(response.status).toBe(403);
   });
 
@@ -181,11 +181,11 @@ describe("agenda item review", () => {
     await call("POST", "/api/agenda/items", { kind: "rule", title: "Ask before deploying", quote: "ask me before you deploy" }, agent);
     expect((await item(2)).author).toEqual({ kind: "agent", agent_ref: `agent:claude:${SESSION}:${SESSION}` });
 
-    const confirmed = await call("PATCH", `/api/agenda/items/${(await item(2)).id}`, { body: "ask me before you deploy" });
+    const confirmed = await call("PATCH", `/api/agenda/items/agenda-item:${(await item(2)).id}`, { body: "ask me before you deploy" });
     expect(confirmed.body.item).toMatchObject({ author: { kind: "user" }, body: "ask me before you deploy" });
-    await call("PATCH", `/api/agenda/items/${(await item(1)).id}`, { body: "Always, before a push." });
+    await call("PATCH", `/api/agenda/items/agenda-item:${(await item(1)).id}`, { body: "Always, before a push." });
     await user("/items/1/close", {});
-    expect((await call("PATCH", `/api/agenda/items/${(await item(1)).id}`, { body: "Never." })).body.code).toBe("item_state_conflict");
+    expect((await call("PATCH", `/api/agenda/items/agenda-item:${(await item(1)).id}`, { body: "Never." })).body.code).toBe("item_state_conflict");
 
     expect(notices().map((notice) => [notice.subject_kind, notice.text])).toEqual([
       ["agenda_rule", "Mandible: the user added this rule of the session's agenda:\nrule 1: Run the suite first\n  Always, before a commit."],
@@ -198,7 +198,7 @@ describe("agenda item review", () => {
 
   it("refuses the user's edit of anything but a rule's text, and a rule's add to an agent", async () => {
     await add("ask", "Stop the idle host?");
-    expect((await call("PATCH", `/api/agenda/items/${(await item(1)).id}`, { title: "Stop it?" })).body.code).toBe("user_required");
+    expect((await call("PATCH", `/api/agenda/items/agenda-item:${(await item(1)).id}`, { title: "Stop it?" })).body.code).toBe("user_required");
     expect((await call("POST", "/api/agenda/rules", { session: SESSION, title: "x", body: "" }, agent)).status).toBe(403);
   });
 });

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from './helpers/dom.js';
 import { render } from './helpers/notice-test-render';
 import { afterEach, expect, it, vi } from 'vitest';
-import { annotateAgendaItem, answerAgendaItem, ApiError, getSessionOverview, submitAgendaReview, type SessionOverview } from '../ui/src/api';
+import { annotateAgendaItem, answerAgendaItem, ApiError, getSessionOverview, resolveEntityRoute, submitAgendaReview, type SessionOverview } from '../ui/src/api';
 import { SessionOverviewView } from '../ui/src/views/session-overview';
 import { SessionAgentList } from '../ui/src/session/SessionAgentList';
 import { SessionOverviewList } from '../ui/src/session/SessionOverviewList';
@@ -14,6 +14,7 @@ import { stubBriefingEditorBounds } from './helpers/briefing-editor';
 vi.mock('../ui/src/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../ui/src/api')>(),
   getSessionOverview: vi.fn(),
+  resolveEntityRoute: vi.fn(),
   getSessions: vi.fn(async () => []),
   answerAgendaItem: vi.fn(async () => undefined),
   annotateAgendaItem: vi.fn(async () => 'comment-2'),
@@ -38,7 +39,7 @@ function overview(id: string): SessionOverview {
 
 function item(ordinal: number, kind: AgendaItem['kind'], body = '', closed = false): AgendaItem {
   return {
-    id: `item-${ordinal}`, agenda_id: 'agenda', ordinal, kind, title: `Item ${ordinal}`, body, directives: [], author: { kind: 'agent', agent_ref: 'agent:claude:s' },
+    id: `item-${ordinal}`, short_id: `item-${ordinal}`, agenda_id: 'agenda', ordinal, kind, title: `Item ${ordinal}`, body, directives: [], author: { kind: 'agent', agent_ref: 'agent:claude:s' },
     created_at: 1, updated_at: 1, pinned_at: null, round_id: 'r', latest_submission: null,
     review: { binding_id: 'r:0', annotations: [], answers: [], pending: [] },
     state: closed ? { status: 'closed', outcome: 'Settled', closed_at: 1, closed_by: { kind: 'user' } } : { status: 'open' },
@@ -108,6 +109,24 @@ it('shows ambiguity for the current explicit target and preserves context on a d
   expect(params.get('sidebar')).toBe('hidden');
   expect(params.get('agent_session')).toBe('bound');
   expect(params.get('sentinel')).toBe('a&b+c');
+});
+
+it('opens an agenda item page as its holder\'s overview with the item unfolded', async () => {
+  const items = [item(1, 'note', 'First body'), item(3, 'ask', 'Third body')];
+  vi.mocked(resolveEntityRoute).mockImplementation(async (kind, ref) => ({
+    ref, kind: 'agenda-item', status: 'resolved',
+    entity: { ...items[1], holder: { provider: 'codex', provider_session_id: 'holder' } },
+  }));
+  vi.mocked(getSessionOverview).mockImplementation(async (ref) => ({ ...overview(ref), items }));
+  const scrolled = vi.fn(function (this: Element) { return this; });
+  Element.prototype.scrollIntoView = scrolled;
+  render(<SessionOverviewView itemRef="item-3" initialSessionId={null} agentBinding="bound" />);
+  await screen.findByText('Session holder');
+  expect(resolveEntityRoute).toHaveBeenCalledWith('agenda-item', 'item-3', expect.anything());
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Item 3' }).getAttribute('aria-expanded')).toBe('true'));
+  expect(screen.getByRole('button', { name: 'Item 1' }).getAttribute('aria-expanded')).toBe('false');
+  await waitFor(() => expect(scrolled.mock.contexts.map((row) => (row as Element).getAttribute('data-overview-item'))).toEqual(['3']));
+  delete (Element.prototype as Partial<Element>).scrollIntoView;
 });
 
 it('lists each descendant directly under its parent, indented one level per generation', () => {

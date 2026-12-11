@@ -748,6 +748,8 @@ describe("v294 agendas", () => {
       item.run("item-a3", "claude", "session-a", 3, "note", "Third", 30, 31, 32, "done", "user");
       item.run("item-b1", "codex", "session-b", 1, "wait", "Theirs", 20, 20, null, null, null);
       db.prepare("INSERT INTO review_rounds (id, owner_kind, overview_item_id) VALUES ('round-a1', 'overview_item', 'item-a1')").run();
+      db.prepare(`INSERT INTO review_document_bindings (id, round_id, position, document_key, source_json)
+        VALUES ('round-a1:0', 'round-a1', 0, 'item', '{"kind":"overview_item_text","text":"# First"}')`).run();
       db.prepare(`INSERT INTO notifications (id, subject_kind, subject_id, recipient_kind, recipient_provider, recipient_id,
         responsible_agent_ref, raised_at, text) VALUES ('notice-1', 'overview_close', 'item-a3', 'session', 'claude', 'session-a',
         'agent:claude:session-a:session-a', 1, 'closed')`).run();
@@ -767,6 +769,9 @@ describe("v294 agendas", () => {
       ]);
       expect(db.prepare("SELECT id, owner_kind, agenda_item_id FROM review_rounds").all())
         .toEqual([{ id: "round-a1", owner_kind: "agenda_item", agenda_item_id: "item-a1" }]);
+      expect(db.prepare("SELECT source_json FROM review_document_bindings WHERE round_id = 'round-a1'").all())
+        .toEqual([{ source_json: '{"kind":"agenda_item_text","text":"# First"}' }]);
+      expect(() => db.prepare("UPDATE review_document_bindings SET position = 0").run()).toThrow(/immutable/);
       expect(db.prepare("SELECT subject_kind FROM notifications").all()).toEqual([{ subject_kind: "agenda_close" }]);
       expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'session_overview_items'").all()).toEqual([]);
       expect(db.pragma("foreign_key_check")).toEqual([]);
