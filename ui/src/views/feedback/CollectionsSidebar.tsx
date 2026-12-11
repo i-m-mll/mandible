@@ -74,6 +74,7 @@ const TOP_LEVEL_DECLARATION: EntityDeclaration<TopLevelEntry> = {
     : top.kind === 'bundle'
       ? [...new Set(top.entry.members.flatMap((member) => BRIEFING_DECLARATION.projects(member.briefing)))]
       : BRIEFING_DECLARATION.projects(top.entry),
+  reference: (top) => (top.kind === 'briefing' ? BRIEFING_DECLARATION.reference!(top.entry) : null),
   naturalOrder: BRIEFING_DECLARATION.naturalOrder,
   defaultSort: BRIEFING_DECLARATION.defaultSort,
 };

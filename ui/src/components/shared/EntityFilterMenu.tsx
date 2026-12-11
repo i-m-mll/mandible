@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { getTagVocabulary } from '../../api';
 
@@ -10,13 +10,16 @@ import {
   entityQueryModel,
   fieldDomains,
   parseEntityFilter,
+  parseTimeBound,
   selectedValues,
   toggleFieldValue,
   withAliasesResolved,
   withFieldValues,
   type EntityQueryModel,
   type QueryField,
+  type TimeQueryField,
 } from '../../query/entity-filter';
+import { appTip } from './AppHoverTips';
 import { queryClient } from '../../query/client';
 import { tagKeys } from '../../query/tags';
 import { TAG_FIELD_KEY, type EntityDeclaration } from '../../types/entity-metadata';
@@ -67,6 +70,63 @@ function optionClass(active: boolean): string {
   return `sidebar-search-filter__option${active ? ' sidebar-search-filter__option--active' : ''}`;
 }
 
+const BOUND_SIDES = [{ side: '<', label: 'Before' }, { side: '>', label: 'After' }] as const;
+
+/** One side of a time field's bounds: what is typed stays while it is not yet a bound, and a bound is applied as typed. */
+function TimeBoundInput({ label, placeholder, value, onChange }: {
+  label: string;
+  placeholder: string;
+  value: string;
+  onChange(value: string): void;
+}): JSX.Element {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft((current) => (current.trim().toLowerCase() === value ? current : value)), [value]);
+  const invalid = draft.trim() !== '' && parseTimeBound(`<${draft}`) === null;
+  return (
+    <input
+      className="sidebar-search-filter__field-input sidebar-search-filter__time-input"
+      aria-label={label}
+      aria-invalid={invalid || undefined}
+      placeholder={placeholder}
+      value={draft}
+      {...appTip('7d, 2w, 12h, or 2026-12-01')}
+      onChange={(event) => {
+        const next = event.currentTarget.value;
+        setDraft(next);
+        if (next.trim() === '' || parseTimeBound(`<${next}`) !== null) onChange(next.trim().toLowerCase());
+      }}
+    />
+  );
+}
+
+/** A timestamp field's bounds: before and after an instant, each a duration ago or a day. */
+function TimeFieldSection<Row>({ field, current, set }: {
+  field: TimeQueryField<Row>;
+  current: readonly string[];
+  set(values: readonly string[]): void;
+}): JSX.Element {
+  const bound = (side: string) => [...current].reverse().find((value) => value.startsWith(side))?.slice(1) ?? '';
+  return (
+    <div className="sidebar-search-filter__section">
+      <span className="sidebar-search-filter__label">{field.label}</span>
+      <div className="sidebar-search-filter__options" role="group" aria-label={field.label}>
+        {BOUND_SIDES.map(({ side, label }) => (
+          <TimeBoundInput
+            key={side}
+            label={`${field.label} ${label.toLocaleLowerCase()}`}
+            placeholder={label}
+            value={bound(side)}
+            onChange={(value) => set(BOUND_SIDES.flatMap((entry) => {
+              const text = entry.side === side ? value : bound(entry.side);
+              return text ? [`${entry.side}${text}`] : [];
+            }))}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function FieldSection<Row>({ model, field, query, onChange, domain }: {
   model: EntityQueryModel<Row>;
   field: QueryField<Row>;
@@ -77,6 +137,7 @@ function FieldSection<Row>({ model, field, query, onChange, domain }: {
   const filter = parseEntityFilter(model, query);
   const current = selectedValues(field, filter);
   const set = (values: readonly string[]) => onChange(withFieldValues(model, query, field.key, values));
+  if (field.domain === 'time') return <TimeFieldSection field={field} current={current} set={set} />;
   let body: ReactNode;
   if (field.contains) {
     body = (
