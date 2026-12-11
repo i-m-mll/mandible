@@ -213,8 +213,8 @@ it('edits a draft comment and leaves a sent one uneditable', async () => {
   const note = { ...item(1, 'note', 'Deploys pause Friday afternoon.'), round_id: 'round-2' };
   const comment = (id: string, sent: boolean, quote: string) => {
     const start = `# Item 1\n\n${note.body}`.indexOf(quote);
-    return { annotation_event_id: id, round_id: 'round-1', kind: 'comment' as const, quote, body: `On ${quote}`, replacement_text: null,
-      created_at: 1, sent, anchor: { status: 'preserved' as const, start_offset: start, end_offset: start + quote.length, quote } };
+    return { annotation_event_id: id, kind: 'comment' as const, quote, body: `On ${quote}`, replacement_text: null,
+      created_at: 1, sent, start_offset: start, end_offset: start + quote.length };
   };
   note.review = { ...note.review, annotations: [comment('comment-1', false, 'Friday'), comment('sent-1', true, 'afternoon')] };
   render(<SessionOverviewList overview={{ ...overview('root'), items: [note] }} />);
@@ -226,5 +226,5 @@ it('edits a draft comment and leaves a sent one uneditable', async () => {
   fireEvent.input(composer, { target: { value: 'Thursday too?' } });
   fireEvent.keyDown(composer, { key: 'Enter' });
   await waitFor(() => expect(annotateOverviewItem).toHaveBeenCalledWith('root', 1,
-    { round_id: 'round-1', mutation: { operation: 'edit', annotation_event_id: 'comment-1', body: 'Thursday too?' } }));
+    { round_id: 'round-2', mutation: { operation: 'edit', annotation_event_id: 'comment-1', body: 'Thursday too?' } }));
 });
