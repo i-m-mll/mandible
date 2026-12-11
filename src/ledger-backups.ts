@@ -54,12 +54,22 @@ export function takeLedgerBackup(db: SqliteDatabase, label: string, at = new Dat
   const directory = ledgerBackupDirectory(db.name);
   const file = ledgerBackupFile(directory, label, at);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  db.durableCompressedBackup(file, ZSTD_LEVEL);
+  db.durableBackup(file, { zstdLevel: ZSTD_LEVEL });
   return {
     file,
     taken_at: at.toISOString(),
     removed_after: new Date(at.getTime() + LEDGER_BACKUP_RETENTION_MS).toISOString(),
   };
+}
+
+/**
+ * Write a consistent, uncompressed online copy of `db`, including its WAL, to
+ * `file`, replacing any file there. The copy is not retained: the caller owns it.
+ */
+export function writeLedgerCopy(db: SqliteDatabase, file: string, at = new Date()): { file: string; taken_at: string } {
+  const destination = path.resolve(file);
+  db.durableBackup(destination);
+  return { file: destination, taken_at: at.toISOString() };
 }
 
 /** Decompress the backup `file` into a new database file at `destination`, which must not exist. */

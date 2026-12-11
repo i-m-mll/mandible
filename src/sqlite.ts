@@ -334,16 +334,18 @@ export default class SqliteDatabase {
 
   /**
    * Snapshot the committed database, WAL included, from a read-only process,
-   * stream it through zstd at `zstdLevel`, and publish the compressed file at
-   * `destination` only once it is complete and synced. A caller that holds the
-   * writer keeps the snapshot equal to what it is about to change.
+   * optionally stream it through zstd at `zstdLevel`, and publish the file at
+   * `destination`, replacing any file there, only once it is complete and
+   * synced. A caller that holds the writer keeps the snapshot equal to what it
+   * is about to change.
    */
-  durableCompressedBackup(destination: string, zstdLevel: number, budgetMs = backupBudgetMs(this.name)): void {
+  durableBackup(destination: string, options: { zstdLevel?: number; budgetMs?: number } = {}): void {
     const directory = this.#backupDirectory(destination);
     const staging = path.join(directory, "snapshot.db");
-    const compressed = path.join(directory, "snapshot.db.zst");
+    const compression = options.zstdLevel === undefined ? undefined : { file: path.join(directory, "snapshot.db.zst"), zstdLevel: options.zstdLevel };
+    const budgetMs = options.budgetMs ?? backupBudgetMs(this.name);
     try {
-      const child = spawnSync(process.execPath, this.#backupCommand(staging, { file: compressed, zstdLevel }), {
+      const child = spawnSync(process.execPath, this.#backupCommand(staging, compression), {
         encoding: "utf8", timeout: budgetMs, killSignal: "SIGKILL", stdio: ["ignore", "ignore", "pipe"],
       });
       if ((child.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") throw this.#backupFailure(child.stderr ?? "", { timedOut: true, budgetMs });
@@ -353,8 +355,9 @@ export default class SqliteDatabase {
         const fd = fs.openSync(file, "r");
         try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       };
-      sync(compressed);
-      fs.linkSync(compressed, destination);
+      const published = compression?.file ?? staging;
+      sync(published);
+      fs.renameSync(published, destination);
       sync(path.dirname(destination));
       sync(path.dirname(path.dirname(destination)));
     } finally {
