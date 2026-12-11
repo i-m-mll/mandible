@@ -14,7 +14,7 @@ import { WakeReconciler, WAKE_HOLD_MS } from "../src/notices/wake/reconciler.js"
 import { WakeRouteStore } from "../src/notices/wake/routes.js";
 import type { RegisteredRoute, Result, WakeExecutor, WakeFailure, WakeProvider, WakeTarget } from "../src/notices/wake/types.js";
 import { registerNoticeRoutes } from "../src/routes/notices.js";
-import { OverviewTurns } from "../src/session-overview/turn-check.js";
+import { AgendaTurns } from "../src/agenda/turn-check.js";
 import { PRODUCTION_EFFECTS } from "../src/security/effect-policy.js";
 import { applyExecutionEnvelope, SessionExecutionStore } from "../src/session-execution.js";
 import { Router } from "../src/server.js";
@@ -53,7 +53,7 @@ function setup(sendWaitMs?: number): void {
       credential_id: null, effect_ceiling: PRODUCTION_EFFECTS }), mode: () => "strict", recordUnattributedWrite: () => undefined },
     registerWakeRoute: (identity, route) => reconciler.registerFromCommand(identity, route),
   });
-  registerNoticeRoutes(router, queue.notices!, db, { reconciler, ...(sendWaitMs === undefined ? {} : { send_wait_ms: sendWaitMs }) }, new OverviewTurns());
+  registerNoticeRoutes(router, queue.notices!, db, { reconciler, ...(sendWaitMs === undefined ? {} : { send_wait_ms: sendWaitMs }) }, new AgendaTurns());
 }
 
 beforeEach(() => { calls = []; answer = { ok: true, value: undefined }; clock = 1_000_000; logs = []; });

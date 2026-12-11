@@ -2,7 +2,7 @@ import { BASE_AUDIT_SHAPE_MIGRATIONS } from "./db-migrations-base-audit-shape.js
 import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline, REQUEST_NARRATIVE_REVISIONS_TABLE } from "./db-baseline.js";
 import { ISSUE_TAG_MIGRATIONS } from "./db-migrations-issue-tags.js";
 import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
-import { OVERVIEW_ITEM_MIGRATIONS } from "./db-migrations-overview-items.js";
+import { AGENDAS_MIGRATION, SESSION_OVERVIEW_ITEMS_MIGRATION } from "./db-migrations-agendas.js";
 import { PROTECTION_ANCHOR_MIGRATIONS } from "./db-migrations-protection-anchors.js";
 import type { Db } from "./db.js";
 import { takeLedgerBackup } from "./ledger-backups.js";
@@ -171,7 +171,7 @@ export const MIGRATIONS: readonly Migration[] = [
       "ALTER TABLE briefing_group_review_dispositions DROP COLUMN tracked_snapshot_json",
     ],
   },
-  ...OVERVIEW_ITEM_MIGRATIONS,
+  SESSION_OVERVIEW_ITEMS_MIGRATION,
   {
     version: 288,
     name: "drop_briefing_request_group_snapshots",
@@ -196,6 +196,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   { version: 292, name: "work_unit_holder_indexes", statements: [...WORK_UNIT_HOLDER_INDEXES] },
   ...BASE_AUDIT_SHAPE_MIGRATIONS,
+  AGENDAS_MIGRATION,
 ];
 
 /**

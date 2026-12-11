@@ -2,22 +2,22 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from './helpers/dom.js';
 import { render } from './helpers/notice-test-render';
 import { afterEach, expect, it, vi } from 'vitest';
-import { annotateOverviewItem, answerOverviewItem, ApiError, getSessionOverview, submitOverviewReview, type SessionOverview } from '../ui/src/api';
+import { annotateAgendaItem, answerAgendaItem, ApiError, getSessionOverview, submitAgendaReview, type SessionOverview } from '../ui/src/api';
 import { SessionOverviewView } from '../ui/src/views/session-overview';
 import { SessionAgentList } from '../ui/src/session/SessionAgentList';
 import { SessionOverviewList } from '../ui/src/session/SessionOverviewList';
 import { isOwnOverviewLink } from '../ui/src/session/session-overview-tabs';
-import type { OverviewItem } from '../src/contracts';
-import { overviewItemDirectives } from '../src/session-overview/review';
+import type { AgendaItem } from '../src/contracts';
+import { agendaItemDirectives } from '../src/agenda/review';
 import { stubBriefingEditorBounds } from './helpers/briefing-editor';
 
 vi.mock('../ui/src/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../ui/src/api')>(),
   getSessionOverview: vi.fn(),
   getSessions: vi.fn(async () => []),
-  answerOverviewItem: vi.fn(async () => undefined),
-  annotateOverviewItem: vi.fn(async () => 'comment-2'),
-  submitOverviewReview: vi.fn(async () => undefined),
+  answerAgendaItem: vi.fn(async () => undefined),
+  annotateAgendaItem: vi.fn(async () => 'comment-2'),
+  submitAgendaReview: vi.fn(async () => undefined),
 }));
 
 function overview(id: string): SessionOverview {
@@ -29,16 +29,16 @@ function overview(id: string): SessionOverview {
       started_at: null, ended_at: null, last_activity: null, process: null,
     },
     url: `http://localhost/overview?session=${id.slice(0, 8)}`,
-    items: [], approvals: [], reminders: [],
+    agenda: null, items: [], approvals: [], reminders: [],
     children: { items: [], truncated: false, depth_limit: 4, count_limit: 100 },
     issues: { items: [] },
     forks: { items: [] },
   };
 }
 
-function item(ordinal: number, kind: OverviewItem['kind'], body = '', closed = false): OverviewItem {
+function item(ordinal: number, kind: AgendaItem['kind'], body = '', closed = false): AgendaItem {
   return {
-    id: `item-${ordinal}`, ordinal, kind, title: `Item ${ordinal}`, body, directives: [], author_agent_ref: 'agent:claude:s',
+    id: `item-${ordinal}`, agenda_id: 'agenda', ordinal, kind, title: `Item ${ordinal}`, body, directives: [], author_agent_ref: 'agent:claude:s',
     created_at: 1, updated_at: 1, round_id: 'r', latest_submission: null,
     review: { binding_id: 'r:0', annotations: [], answers: [], pending: [] },
     state: closed ? { status: 'closed', outcome: 'Settled', closed_at: 1, closed_by: { kind: 'user' } } : { status: 'open' },
@@ -170,8 +170,8 @@ it('recognizes a link to the session\'s own overview, in its short or full form,
 
 it('answers an open ask item\'s field against its current round, and sends what is pending across items', async () => {
   const body = 'Which way?\n\n:::spec-item{key="way" type="single_choice" required="true"}\nPick one.\n::option[Left]{key="left"}\n::option[Right]{key="right"}\n:::\n';
-  const ask = { ...item(1, 'ask', body), round_id: 'round-1', directives: [] as OverviewItem['directives'] };
-  ask.directives = overviewItemDirectives(ask);
+  const ask = { ...item(1, 'ask', body), round_id: 'round-1', directives: [] as AgendaItem['directives'] };
+  ask.directives = agendaItemDirectives(ask);
   const noted = { ...item(2, 'note', 'Keep in mind') };
   noted.review = { ...noted.review, pending: [{ round_id: 'round-2', members: ['comment-1'] }] };
   render(<SessionOverviewList overview={{ ...overview('root'), items: [ask, noted] }} />);
@@ -179,29 +179,29 @@ it('answers an open ask item\'s field against its current round, and sends what 
   const choices = await screen.findAllByRole('radio');
   expect(choices.map((choice) => (choice as HTMLInputElement).value)).toEqual(['left', 'right']);
   fireEvent.click(choices[1]);
-  await waitFor(() => expect(answerOverviewItem).toHaveBeenCalledWith('root', 1, { round_id: 'round-1', key: 'way',
+  await waitFor(() => expect(answerAgendaItem).toHaveBeenCalledWith('item-1', { round_id: 'round-1', key: 'way',
     mutation: { operation: 'set', expected_response_event_id: null, value: { option_key: 'right' } } }));
   fireEvent.click(screen.getByRole('button', { name: 'Send (1)' }));
-  await waitFor(() => expect(submitOverviewReview).toHaveBeenCalledWith('root', [{ round_id: 'round-2', members: ['comment-1'] }]));
+  await waitFor(() => expect(submitAgendaReview).toHaveBeenCalledWith([{ round_id: 'round-2', members: ['comment-1'] }]));
 });
 
 it('retracts a field\'s answer when its selected choice is clicked again', async () => {
   const body = ':::spec-item{key="way" type="single_choice" required="true"}\nPick one.\n::option[Left]{key="left"}\n::option[Right]{key="right"}\n:::\n';
-  const ask = { ...item(1, 'ask', body), round_id: 'round-1', directives: [] as OverviewItem['directives'] };
-  ask.directives = overviewItemDirectives(ask);
+  const ask = { ...item(1, 'ask', body), round_id: 'round-1', directives: [] as AgendaItem['directives'] };
+  ask.directives = agendaItemDirectives(ask);
   ask.review = { ...ask.review, answers: [{ key: 'way', response_event_id: 'answer-1', value: { option_key: 'right' }, sent: false }] };
   render(<SessionOverviewList overview={{ ...overview('root'), items: [ask] }} />);
   fireEvent.click(screen.getByRole('button', { name: /Item 1/ }));
   const choices = await screen.findAllByRole('radio');
   fireEvent.click(choices[1]);
-  await waitFor(() => expect(answerOverviewItem).toHaveBeenCalledWith('root', 1, { round_id: 'round-1', key: 'way',
+  await waitFor(() => expect(answerAgendaItem).toHaveBeenCalledWith('item-1', { round_id: 'round-1', key: 'way',
     mutation: { operation: 'retract', expected_response_event_id: 'answer-1' } }));
 });
 
 it('draws a closed item\'s answer fields read-only', async () => {
   const body = ':::spec-item{key="go" type="verdict" required="true"}\nGo?\n:::\n';
-  const ask = { ...item(1, 'ask', body, true), directives: [] as OverviewItem['directives'] };
-  ask.directives = overviewItemDirectives(ask);
+  const ask = { ...item(1, 'ask', body, true), directives: [] as AgendaItem['directives'] };
+  ask.directives = agendaItemDirectives(ask);
   render(<SessionOverviewList overview={{ ...overview('root'), items: [ask] }} />);
   fireEvent.click(screen.getByRole('button', { name: /Closed/ }));
   fireEvent.click(screen.getByRole('button', { name: /Item 1/ }));
@@ -225,6 +225,6 @@ it('edits a draft comment and leaves a sent one uneditable', async () => {
   const composer = await screen.findByRole('textbox', { name: 'Add a comment…' });
   fireEvent.input(composer, { target: { value: 'Thursday too?' } });
   fireEvent.keyDown(composer, { key: 'Enter' });
-  await waitFor(() => expect(annotateOverviewItem).toHaveBeenCalledWith('root', 1,
+  await waitFor(() => expect(annotateAgendaItem).toHaveBeenCalledWith('item-1',
     { round_id: 'round-1', mutation: { operation: 'edit', annotation_event_id: 'comment-1', body: 'Thursday too?' } }));
 });

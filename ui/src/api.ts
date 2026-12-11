@@ -24,7 +24,7 @@ import { TAG_UPDATED_SSE, TAGGED_KIND_READS, tagEventKinds, tagKeys } from './qu
 import { LIST_ENVELOPE_KEYS } from '../../src/contracts';
 import { INTERFACE_NOTE_CHANGED_EVENT } from "../../src/interface-notes/contract";
 import type {
-  OverviewItemAnnotationRequest, OverviewItemAnswerRequest, OverviewReviewPending, ResolveRefResponse, SessionOverview, SessionOverviewAmbiguous,
+  AgendaItemAnnotationRequest, AgendaItemAnswerRequest, AgendaReviewPending, ResolveRefResponse, SessionOverview, SessionOverviewAmbiguous,
 } from '../../src/contracts';
 import type { DiffFilePair, GitChangeFile } from '../../src/contracts';
 import type { RequestReviewDraft, ReviewDraftMutation, ReviewDraftStamp } from "../../src/feedback/request-draft-types";
@@ -864,37 +864,34 @@ export async function getSessionOverview(
   );
 }
 
-const overviewPath = (sessionRef: string) => `/api/sessions/${encodeURIComponent(sessionRef)}/overview`;
+const agendaItemPath = (itemId: string) => `/api/agenda/items/${encodeURIComponent(itemId)}`;
 
-/** The user's comment on a version of an overview item, or its edit or withdrawal; the result is the new event's id. */
-export async function annotateOverviewItem(sessionRef: string, ordinal: number,
-  body: OverviewItemAnnotationRequest): Promise<string> {
-  const response = await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/annotations`, body);
+/** The user's comment on a version of an agenda item, or its edit or withdrawal; the result is the new event's id. */
+export async function annotateAgendaItem(itemId: string, body: AgendaItemAnnotationRequest): Promise<string> {
+  const response = await apiPost(`${agendaItemPath(itemId)}/annotations`, body);
   const root = await parseMaybeJson(response) as { event_id?: unknown } | null;
   if (typeof root?.event_id !== 'string') throw new Error('The annotation response is invalid.');
   return root.event_id;
 }
 
-/** The user's answer to, or retraction from, a field of an overview item's current version. */
-export async function answerOverviewItem(sessionRef: string, ordinal: number,
-  body: OverviewItemAnswerRequest): Promise<void> {
-  await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/answers`, body);
+/** The user's answer to, or retraction from, a field of an agenda item's current version. */
+export async function answerAgendaItem(itemId: string, body: AgendaItemAnswerRequest): Promise<void> {
+  await apiPost(`${agendaItemPath(itemId)}/answers`, body);
 }
 
-/** Sends everything unsent across the session's items, as the overview showed it. */
-export async function submitOverviewReview(sessionRef: string,
-  pending: readonly OverviewReviewPending[]): Promise<void> {
-  await apiPost(`${overviewPath(sessionRef)}/submit`, { pending });
+/** Sends everything unsent on the items whose rounds `pending` names, as the view showed it. */
+export async function submitAgendaReview(pending: readonly AgendaReviewPending[]): Promise<void> {
+  await apiPost('/api/agenda/submit', { pending });
 }
 
-/** The user closes an overview item. */
-export async function closeOverviewItem(sessionRef: string, ordinal: number): Promise<void> {
-  await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/close`, {});
+/** The user closes an agenda item. */
+export async function closeAgendaItem(itemId: string): Promise<void> {
+  await apiPost(`${agendaItemPath(itemId)}/close`, {});
 }
 
-/** The user reopens a closed overview item. */
-export async function reopenOverviewItem(sessionRef: string, ordinal: number): Promise<void> {
-  await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/reopen`, {});
+/** The user reopens a closed agenda item. */
+export async function reopenAgendaItem(itemId: string): Promise<void> {
+  await apiPost(`${agendaItemPath(itemId)}/reopen`, {});
 }
 
 /** The last overview of the session read in this page load, however old, without a request. */

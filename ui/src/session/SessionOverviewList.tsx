@@ -3,11 +3,11 @@ import { createPortal } from 'react-dom';
 import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
 import { entityHref } from '../../../src/app-routes';
 import type { BriefingDirective } from '../../../src/feedback/briefing-directives';
-import { overviewItemReviewText } from '../../../src/session-overview/review-text';
+import { agendaItemReviewText } from '../../../src/agenda/review-text';
 import {
-  annotateOverviewItem, answerOverviewItem, closeOverviewItem, reopenOverviewItem, submitOverviewReview, type BriefingResponseValue, type SessionOverview,
+  annotateAgendaItem, answerAgendaItem, closeAgendaItem, reopenAgendaItem, submitAgendaReview, type BriefingResponseValue, type SessionOverview,
 } from '../api';
-import type { ManagedReminder, OverviewItem, OverviewItemAnnotationRequest, OverviewReviewPending, RequestType, SessionOverviewApproval } from '../../../src/contracts';
+import type { AgendaItem, AgendaItemAnnotationRequest, AgendaReviewPending, ManagedReminder, RequestType, SessionOverviewApproval } from '../../../src/contracts';
 import {
   MarkdownDocument, PlainTextDocument, type MarkdownDirective, type MarkdownDirectiveRenderer, type MarkdownDocumentHandle, type MarkdownRangeDecoration,
   type MarkdownSelection,
@@ -36,9 +36,9 @@ import './session-lists.css';
 type OverviewGroupKey = 'move' | 'waiting' | 'notes' | 'closed';
 
 const GROUP_TITLES: Record<OverviewGroupKey, string> = { move: 'Your move', waiting: 'Waiting', notes: 'Notes', closed: 'Closed' };
-const ITEM_GROUP: Record<OverviewItem['kind'], OverviewGroupKey> = { ask: 'move', wait: 'waiting', note: 'notes' };
+const ITEM_GROUP: Record<AgendaItem['kind'], OverviewGroupKey> = { ask: 'move', wait: 'waiting', note: 'notes' };
 
-function itemGroup(item: OverviewItem): OverviewGroupKey {
+function itemGroup(item: AgendaItem): OverviewGroupKey {
   return item.state.status === 'closed' ? 'closed' : ITEM_GROUP[item.kind];
 }
 
@@ -60,7 +60,7 @@ type OverviewReview = {
   act<T>(work: () => Promise<T>): Promise<T | undefined>;
 };
 
-function useOverviewReview(overview: SessionOverview): OverviewReview & { error: string | null; pending: OverviewReviewPending[] } {
+function useOverviewReview(overview: SessionOverview): OverviewReview & { error: string | null; pending: AgendaReviewPending[] } {
   const sessionRef = overview.session.provider_session_id ?? overview.session.id;
   const comments = useDocumentComments(`session-overview:${sessionRef}`);
   const [busy, setBusy] = useState(false);
@@ -83,11 +83,11 @@ function useOverviewReview(overview: SessionOverview): OverviewReview & { error:
   return { sessionRef, comments, busy, act, error, pending };
 }
 
-function annotationThreads(item: OverviewItem, review: OverviewReview, open: boolean): DocumentCommentThread[] {
+function annotationThreads(item: AgendaItem, review: OverviewReview, open: boolean): DocumentCommentThread[] {
   return item.review.annotations.map((note): DocumentCommentThread => {
     const editable = !note.sent && open;
-    const mutate = (mutation: OverviewItemAnnotationRequest['mutation']) =>
-      annotateOverviewItem(review.sessionRef, item.ordinal, { round_id: note.round_id, mutation });
+    const mutate = (mutation: AgendaItemAnnotationRequest['mutation']) =>
+      annotateAgendaItem(item.id, { round_id: note.round_id, mutation });
     return {
       id: note.annotation_event_id,
       quote: note.quote,
@@ -111,12 +111,12 @@ const marks = (threads: readonly DocumentCommentThread[]): MarkdownRangeDecorati
   ? [{ ...thread.range, id: thread.id, className: 'review-range' }] : []);
 
 /** A selection the user can comment on: a quote of the reviewed text, while the item is open. */
-function commentSelection(item: OverviewItem, review: OverviewReview, text: string, selected: MarkdownSelection | null,
+function commentSelection(item: AgendaItem, review: OverviewReview, text: string, selected: MarkdownSelection | null,
   clear: () => void): DocumentCommentSelection | null {
   if (!selected?.quote || text.slice(selected.start, selected.end) !== selected.quote) return null;
   return {
     range: { start: selected.start, end: selected.end },
-    onComment: item.state.status === 'open' ? body => review.act(() => annotateOverviewItem(review.sessionRef, item.ordinal, {
+    onComment: item.state.status === 'open' ? body => review.act(() => annotateAgendaItem(item.id, {
       round_id: item.round_id,
       mutation: { operation: 'set', kind: 'comment', start_offset: selected.start, end_offset: selected.end, quote: selected.quote, body },
     })).then(clear) : undefined,
@@ -125,7 +125,7 @@ function commentSelection(item: OverviewItem, review: OverviewReview, text: stri
 
 /** An answer field of an item, drawn by the briefing directive controls; its text is part of the item's comment surface. */
 function OverviewItemField({ item, directive, text, threads, review, documentRef, onSelect }: {
-  item: OverviewItem; directive: BriefingDirective; text: string; threads: readonly DocumentCommentThread[]; review: OverviewReview;
+  item: AgendaItem; directive: BriefingDirective; text: string; threads: readonly DocumentCommentThread[]; review: OverviewReview;
   documentRef: Ref<MarkdownDocumentHandle>; onSelect(selection: MarkdownSelection): void;
 }): JSX.Element {
   const answer = item.review.answers.find(entry => entry.key === directive.key) ?? null;
@@ -133,7 +133,7 @@ function OverviewItemField({ item, directive, text, threads, review, documentRef
   const write = (value: BriefingResponseValue | null) => {
     const expected = answer?.response_event_id ?? null;
     if (JSON.stringify(answer?.value ?? null) === JSON.stringify(value) || (value === null && expected === null)) return;
-    void review.act(() => answerOverviewItem(review.sessionRef, item.ordinal, { round_id: item.round_id, key: directive.key,
+    void review.act(() => answerAgendaItem(item.id, { round_id: item.round_id, key: directive.key,
       mutation: value === null ? { operation: 'retract', expected_response_event_id: expected! }
         : { operation: 'set', expected_response_event_id: expected, value } })).catch(() => undefined);
   };
@@ -151,7 +151,7 @@ function OverviewItemField({ item, directive, text, threads, review, documentRef
 }
 
 /** Where an item's title and body sit in its reviewed text, `# <title>\n\n<body>`. */
-function reviewSlices(item: OverviewItem): { title: SourceSlice; body: SourceSlice | null } {
+function reviewSlices(item: AgendaItem): { title: SourceSlice; body: SourceSlice | null } {
   const title = { start: 2, end: 2 + item.title.length };
   return { title, body: item.body === '' ? null : { start: title.end + 2, end: title.end + 2 + item.body.length } };
 }
@@ -162,9 +162,9 @@ function reviewSlices(item: OverviewItem): { title: SourceSlice; body: SourceSli
  * directive controls. Each view shows a slice of the text, so offsets are the text's throughout.
  */
 function OverviewItemReview({ item, review, children }: {
-  item: OverviewItem; review: OverviewReview; children(title: ReactNode, body: ReactNode): ReactNode;
+  item: AgendaItem; review: OverviewReview; children(title: ReactNode, body: ReactNode): ReactNode;
 }): JSX.Element {
-  const text = overviewItemReviewText(item);
+  const text = agendaItemReviewText(item);
   const slices = reviewSlices(item);
   const bodyStart = slices.body?.start ?? 0;
   const directives = useMemo(() => new Map(item.directives.map(directive => [directive.start_offset, directive])), [item.directives]);
@@ -244,7 +244,7 @@ function OverviewItemReview({ item, review, children }: {
   );
 }
 
-function itemAge(item: OverviewItem): string {
+function itemAge(item: AgendaItem): string {
   return formatRelativeTime(item.state.status === 'closed' ? item.state.closed_at : item.updated_at);
 }
 
@@ -270,7 +270,7 @@ function foldsItem(event: MouseEvent<HTMLElement>): boolean {
  * title wraps in place and is commentable text, and its body follows. Closed, it can be reopened.
  */
 function ItemRow({ item, expanded, onToggle, review }: {
-  item: OverviewItem; expanded: boolean; onToggle(): void; review: OverviewReview;
+  item: AgendaItem; expanded: boolean; onToggle(): void; review: OverviewReview;
 }): JSX.Element {
   const closed = item.state.status === 'closed' ? item.state : null;
   const row = (title: ReactNode, body: ReactNode) => (
@@ -288,12 +288,12 @@ function ItemRow({ item, expanded, onToggle, review }: {
       )}
       actions={closed ? (
         <ContextualAction aria-label="Reopen item" {...appTip('Reopen item')} disabled={review.busy}
-          onClick={() => void review.act(() => reopenOverviewItem(review.sessionRef, item.ordinal)).catch(() => undefined)}>
+          onClick={() => void review.act(() => reopenAgendaItem(item.id)).catch(() => undefined)}>
           <Icon name="restore" size={14} />
         </ContextualAction>
       ) : (
         <ContextualAction aria-label="Close item" {...appTip('Close item')} disabled={review.busy}
-          onClick={() => void review.act(() => closeOverviewItem(review.sessionRef, item.ordinal)).catch(() => undefined)}>
+          onClick={() => void review.act(() => closeAgendaItem(item.id)).catch(() => undefined)}>
           <Icon name="stateDone" size={14} />
         </ContextualAction>
       )}
@@ -361,7 +361,7 @@ export function SessionOverviewList({ overview }: { overview: SessionOverview })
   const send = review.pending.length > 0 ? (
     <DetailPaneIconAction className="briefing-send" label={unsent > 0 ? `Send (${unsent})` : 'Send'} aria-busy={review.busy}
       aria-disabled={review.busy} onClick={() => {
-        if (!review.busy) void review.act(() => submitOverviewReview(review.sessionRef, review.pending)).catch(() => undefined);
+        if (!review.busy) void review.act(() => submitAgendaReview(review.pending)).catch(() => undefined);
       }}>
       <Icon name="chatSubmit" />
       {unsent > 0 && <span className="sidebar-search-filter__badge" aria-hidden="true">{unsent}</span>}

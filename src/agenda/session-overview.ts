@@ -14,7 +14,9 @@ import {
   summarizeResolvedSession,
 } from "../session-summary.js";
 import { workUnitsHeldBySql } from "../work-unit-holders.js";
-import { OVERVIEW_PROVIDERS, overviewItems, type OverviewSession } from "./items.js";
+import { AGENDA_PROVIDERS, type AgendaSession } from "../contracts.js";
+import { agendaView, sessionAgendaId } from "./agendas.js";
+import { agendaItems } from "./items.js";
 
 /**
  * The family's ids and the prefixes of its Claude sessions' exact refs. A Claude subagent's ref extends its session's
@@ -95,9 +97,9 @@ function sessionOverviewApprovals(db: Db, family: Family): SessionOverviewApprov
   return rows.map(({ holder, ...row }, index) => ({ ...row, short_id: shorts[index], responsibility_session_id: holder }));
 }
 
-/** The session whose items an overview shows, when the resolved session is one items can be keyed on. */
-export function overviewSessionOfResolution(resolution: SessionAliasResolution): OverviewSession | null {
-  const provider = OVERVIEW_PROVIDERS.find((known) => known === resolution.provider);
+/** The agenda session of a resolved session, when it is of a provider agendas are kept for. */
+export function agendaSessionOfResolution(resolution: SessionAliasResolution): AgendaSession | null {
+  const provider = AGENDA_PROVIDERS.find((known) => known === resolution.provider);
   return provider && resolution.provider_session_id ? { provider, provider_session_id: resolution.provider_session_id } : null;
 }
 
@@ -114,14 +116,16 @@ export function sessionOverview(db: Db, resolution: SessionAliasResolution, publ
   const session = summarizeResolvedSession(db, resolution);
   const children = sessionDescendants(db, session);
   const family = overviewFamily(sessionFamilyAliasIds(resolution, children.items));
-  const itemSession = overviewSessionOfResolution(resolution);
+  const agendaSession = agendaSessionOfResolution(resolution);
+  const agendaId = agendaSession && sessionAgendaId(db, agendaSession);
 
   return {
     as_of: Date.now(),
     status: "resolved",
     session,
     url: sessionOverviewUrl(db, publicOrigin, resolution, resolution.provider_session_id ?? session.id),
-    items: itemSession ? overviewItems(db, itemSession) : [],
+    agenda: agendaId ? agendaView(db, agendaId) : null,
+    items: agendaId ? agendaItems(db, agendaId) : [],
     approvals: sessionOverviewApprovals(db, family),
     reminders: armedRemindersCreatedBy(db, (origin) => {
       const ref = exactAgentRef(origin);

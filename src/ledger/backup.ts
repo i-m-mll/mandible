@@ -171,8 +171,11 @@ export const METADATA_BACKUP_TABLES = [
   "briefings",
   "briefing_members",
   "briefing_rounds",
-  // Session overview items precede the review rounds that review their versions.
-  "session_overview_items",
+  // Agendas precede their attachments and items, items their moves and the review rounds that review their versions.
+  "agendas",
+  "agenda_attachments",
+  "agenda_items",
+  "agenda_item_moves",
   "review_rounds",
   "review_document_bindings",
   "briefing_directive_definitions",

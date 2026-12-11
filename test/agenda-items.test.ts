@@ -1,6 +1,6 @@
-// Overview items: authored by a session's agents, keyed on the provider
-// session, with answer fields only in an `ask`; and the overview payload's
-// derived rows for the session and its descendants.
+// Agenda items: authored by a session's agents in the session's agenda, with
+// answer fields only in an `ask`; taking and handing agendas and items; and the
+// overview payload's derived rows for the session and its descendants.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 
@@ -10,9 +10,10 @@ import { createManagedReminder } from "../src/managed-reminders.js";
 import { resolveProjectForCheckout } from "../src/ledger/projects.js";
 import { withRequestOrigin } from "../src/request-origin.js";
 import { SessionRegistry } from "../src/registry.js";
-import { registerOverviewRoutes } from "../src/routes/overview.js";
+import { agendaHolder } from "../src/agenda/agendas.js";
+import { AgendaTurns } from "../src/agenda/turn-check.js";
+import { registerAgendaRoutes } from "../src/routes/agenda.js";
 import { registerSessionRoutes } from "../src/routes/sessions.js";
-import { OverviewTurns } from "../src/session-overview/turn-check.js";
 import { NoticeLog } from "../src/notices/log.js";
 import { DEFAULT_WAKE_ENVIRONMENT } from "../src/notices/wake/environment.js";
 import { WakeReconciler } from "../src/notices/wake/reconciler.js";
@@ -20,7 +21,8 @@ import { WakeRouteStore } from "../src/notices/wake/routes.js";
 import { registerNoticeRoutes } from "../src/routes/notices.js";
 import { Router } from "../src/server.js";
 import { SseManager, setSseManager } from "../src/sse.js";
-import { createUser } from "../src/users/store.js";
+import { createUser, setupOperator } from "../src/users/store.js";
+import { authenticatedTestRouter } from "./helpers/authenticated-router.js";
 import { insertRawLedgerIssue, insertRawLedgerProject, migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 
 const ORIGIN = "https://preview-test.mandible.localhost:19421";
@@ -42,8 +44,8 @@ beforeEach(() => {
   setDb(db);
   router = new Router();
   registerSessionRoutes(router, new SessionRegistry(db));
-  const turns = new OverviewTurns();
-  registerOverviewRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, turns, async () => undefined);
+  const turns = new AgendaTurns();
+  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, turns, async () => undefined);
   const noRoute = async () => ({ ok: false as const, error: { code: "no_route" as const } });
   registerNoticeRoutes(router, new NoticeLog(db, () => null, () => null), db, { reconciler: new WakeReconciler({ db,
     routes: new WakeRouteStore(), executors: { claude: noRoute, codex: noRoute, antigravity: noRoute },
@@ -66,10 +68,10 @@ async function call(method: string, url: string, agent: AmbientProviderIdentity 
 }
 
 const add = (agent: AmbientProviderIdentity, kind: string, title: string, body = "") =>
-  call("POST", "/api/overview/items", agent, { kind, title, body });
+  call("POST", "/api/agenda/items", agent, { kind, title, body });
 
-describe("overview items", () => {
-  it("numbers items per provider session, and a subagent writes to its main thread's overview as itself", async () => {
+describe("agenda items", () => {
+  it("numbers items per agenda, and a subagent writes to its main thread's agenda as itself", async () => {
     expect((await add(main, "note", "Host restarts at noon")).body.item.ordinal).toBe(1);
     const fromSubagent = await add(subagent, "wait", "Waiting on the nightly run");
     expect(fromSubagent.status).toBe(201);
@@ -81,13 +83,13 @@ describe("overview items", () => {
     expect(overview.body.items.map((item: any) => [item.ordinal, item.title]))
       .toEqual([[1, "Host restarts at noon"], [2, "Waiting on the nightly run"]]);
     expect(overview.body.url).toBe(`${ORIGIN}/overview?session=${SESSION.slice(0, 8)}`);
-    expect((await call("GET", "/api/overview", subagent)).body.items).toHaveLength(2);
-    expect((await call("GET", "/api/overview/items/1", other)).body.item.title).toBe("Unrelated");
+    expect((await call("GET", "/api/agenda", subagent)).body.items).toHaveLength(2);
+    expect((await call("GET", "/api/agenda/items/1", other)).body.item.title).toBe("Unrelated");
   });
 
   it("refuses a write from a caller that is not one exact agent", async () => {
-    expect((await call("POST", "/api/overview/items", null, { kind: "note", title: "x", body: "" })).body.code).toBe("agent_identity_required");
-    expect((await call("GET", "/api/overview", { provider: "claude", agent_id: null, session_id: SESSION })).status).toBe(409);
+    expect((await call("POST", "/api/agenda/items", null, { kind: "note", title: "x", body: "" })).body.code).toBe("agent_identity_required");
+    expect((await call("GET", "/api/agenda", { provider: "claude", agent_id: null, session_id: SESSION })).status).toBe(409);
   });
 
   it("keeps answer fields to well-formed directives in an ask", async () => {
@@ -95,15 +97,15 @@ describe("overview items", () => {
     expect((await add(main, "note", "Stop the host?", ANSWER)).body.code).toBe("invalid_directives");
     expect((await add(main, "ask", "Broken", ':::spec-item{key="go" type="essay" required="true"}\nWhy?\n:::\n')).body.code)
       .toBe("invalid_directives");
-    expect((await call("PATCH", "/api/overview/items/1", main, { kind: "wait" })).body.code).toBe("invalid_directives");
-    expect((await call("GET", "/api/overview/items/1", main)).body.item).toMatchObject({ kind: "ask", body: ANSWER });
+    expect((await call("PATCH", "/api/agenda/items/1", main, { kind: "wait" })).body.code).toBe("invalid_directives");
+    expect((await call("GET", "/api/agenda/items/1", main)).body.item).toMatchObject({ kind: "ask", body: ANSWER });
     expect((await add(main, "note", "A time, 10:30, and a ref [issue:abc1234]")).status).toBe(201);
   });
 
   it("gives each version of an item its own review round", async () => {
     const added = (await add(main, "ask", "Stop the host?", ANSWER)).body.item;
-    const retitled = (await call("PATCH", "/api/overview/items/1", main, { title: "Stop the idle host?" })).body.item;
-    const reverted = (await call("PATCH", "/api/overview/items/1", main, { title: "Stop the host?" })).body.item;
+    const retitled = (await call("PATCH", "/api/agenda/items/1", main, { title: "Stop the idle host?" })).body.item;
+    const reverted = (await call("PATCH", "/api/agenda/items/1", main, { title: "Stop the host?" })).body.item;
     expect(retitled.round_id).not.toBe(added.round_id);
     expect(reverted.round_id).toBe(added.round_id);
     expect((await add(main, "ask", "Stop the host?", ANSWER)).body.item.round_id).not.toBe(added.round_id);
@@ -111,58 +113,121 @@ describe("overview items", () => {
 
   it("closes with an outcome and its closer, and reopens", async () => {
     await add(main, "ask", "Stop the host?");
-    expect((await call("POST", "/api/overview/items/1/close", main, {})).status).toBe(400);
-    const closed = await call("POST", "/api/overview/items/1/close", subagent, { outcome: "Stopped; see [issue:abc1234]" });
+    expect((await call("POST", "/api/agenda/items/1/close", main, {})).status).toBe(400);
+    const closed = await call("POST", "/api/agenda/items/1/close", subagent, { outcome: "Stopped; see [issue:abc1234]" });
     expect(closed.body.item.state).toMatchObject({ status: "closed", outcome: "Stopped; see [issue:abc1234]",
       closed_by: { kind: "agent", agent_ref: ref(subagent) } });
-    expect((await call("POST", "/api/overview/items/1/close", main, { outcome: "again" })).status).toBe(409);
-    expect((await call("POST", "/api/overview/items/1/reopen", main)).body.item.state).toEqual({ status: "open" });
-    expect((await call("POST", "/api/overview/items/1/reopen", main)).status).toBe(409);
-    expect((await call("POST", "/api/overview/items/9/close", main, { outcome: "x" })).status).toBe(404);
+    expect((await call("POST", "/api/agenda/items/1/close", main, { outcome: "again" })).status).toBe(409);
+    expect((await call("POST", "/api/agenda/items/1/reopen", main)).body.item.state).toEqual({ status: "open" });
+    expect((await call("POST", "/api/agenda/items/1/reopen", main)).status).toBe(409);
+    expect((await call("POST", "/api/agenda/items/9/close", main, { outcome: "x" })).status).toBe(404);
   });
 });
 
-describe("overview move", () => {
-  it("carries open items to the successor after its own, closes them here, and leaves their rounds behind", async () => {
+describe("agenda take and hand", () => {
+  const take = (agent: AmbientProviderIdentity, body: unknown) => call("POST", "/api/agenda/take", agent, body);
+  const agendaOf = async (agent: AmbientProviderIdentity) => (await call("GET", "/api/agenda", agent)).body;
+
+  /** The user answers item `ordinal` of `agent`'s agenda and sends it, as the agenda view does. */
+  async function answerAndSend(agent: AmbientProviderIdentity, ordinal: number) {
+    const asUser = authenticatedTestRouter(setupOperator(db, { display_name: "Operator", email: "op@example.test" }));
+    registerAgendaRoutes(asUser, db, inlineLedgerReader(() => db), ORIGIN, new AgendaTurns(), async () => undefined);
+    const user = async (url: string, body: unknown) => (await asUser.invoke({ method: "POST", url, body })) as { status: number; body: any };
+    const item = (await agendaOf(agent)).items.find((entry: any) => entry.ordinal === ordinal);
+    expect((await user(`/api/agenda/items/${item.id}/answers`, { round_id: item.round_id, key: "go",
+      mutation: { operation: "set", expected_response_event_id: null, value: { verdict: "keep" } } })).status).toBe(201);
+    const pending = (await agendaOf(agent)).items.flatMap((entry: any) => entry.review.pending);
+    expect((await user("/api/agenda/submit", { pending })).status).toBe(201);
+  }
+
+  it("gives a successor its predecessor's agenda with the same numbers, item ids and submissions, and brings the successor's own open items", async () => {
     await add(main, "ask", "Stop the host?", ANSWER);
-    await add(subagent, "wait", "Waiting on the nightly run");
-    await add(main, "note", "Already settled");
-    await call("POST", "/api/overview/items/3/close", main, { outcome: "done" });
-    await add(main, "note", "Host restarts at noon");
+    await add(main, "wait", "Waiting on the nightly run");
+    await add(main, "note", "Settled");
+    await call("POST", "/api/agenda/items/3/close", main, { outcome: "done" });
+    await answerAndSend(main, 1);
     await add(other, "note", "The successor's own");
-    const before = (await call("GET", "/api/overview/items/1", main)).body.item;
+    await add(other, "note", "The successor's settled note");
+    await call("POST", "/api/agenda/items/2/close", other, { outcome: "done" });
+    const before = await agendaOf(main);
+    const shown = await call("GET", "/api/agenda/items/1", main);
 
-    const sse = new SseManager();
-    setSseManager(sse);
-    const emitted = vi.spyOn(sse, "broadcast");
-    const moved = await call("POST", "/api/overview/move", subagent, { to: ref(other) });
-    setSseManager(null);
-    const changes = emitted.mock.calls.map(([event]: any) => [event.data.provider_session_id, event.data.ordinal]);
-    expect(changes.toSorted()).toEqual([[SESSION, 1], [SESSION, 2], [SESSION, 4], [OTHER_SESSION, 2], [OTHER_SESSION, 3], [OTHER_SESSION, 4]]);
-    expect(moved.status).toBe(200);
-    expect(moved.body.to).toBe(ref(other));
-    expect(moved.body.moved.map((entry: any) => [entry.from_ordinal, entry.item.ordinal, entry.item.title]))
-      .toEqual([[1, 2, "Stop the host?"], [2, 3, "Waiting on the nightly run"], [4, 4, "Host restarts at noon"]]);
-    expect(moved.body.moved[1].item).toMatchObject({ kind: "wait", author_agent_ref: ref(subagent), state: { status: "open" } });
-    expect(moved.body.moved[0].item).toMatchObject({ body: ANSWER, created_at: before.created_at });
-    expect(moved.body.moved[0].item.id).not.toBe(before.id);
-    expect(moved.body.moved[0].item.round_id).not.toBe(before.round_id);
+    const taken = await take(other, { targets: [ref(main)] });
+    expect(taken.status).toBe(200);
+    expect(taken.body.agenda).toMatchObject({ id: before.agenda.id, holder: { provider: "claude", provider_session_id: OTHER_SESSION } });
+    expect(taken.body.moved.map((entry: any) => [entry.from.ordinal, entry.item.ordinal, entry.item.title])).toEqual([[1, 4, "The successor's own"]]);
 
-    const source = (await call("GET", "/api/overview", main)).body.items;
-    expect(source.every((item: any) => item.state.status === "closed")).toBe(true);
-    expect(source.find((item: any) => item.ordinal === 1)).toMatchObject({ id: before.id, round_id: before.round_id,
-      state: { outcome: `handed to ${ref(other)}`, closed_by: { kind: "agent", agent_ref: ref(subagent) } } });
-    expect(source.find((item: any) => item.ordinal === 3).state.outcome).toBe("done");
+    const after = await agendaOf(other);
+    expect(after.agenda.id).toBe(before.agenda.id);
+    const keyed = (items: any[]) => items.map((item) => [item.ordinal, item.id, item.title, item.latest_submission?.submission_id ?? null]);
+    expect(keyed(after.items).filter(([ordinal]) => ordinal !== 4)).toEqual(keyed(before.items));
+    expect((await call("GET", "/api/agenda/items/1", other)).body.submissions).toEqual(shown.body.submissions);
+    expect(shown.body.submissions).toHaveLength(1);
 
-    expect((await call("POST", "/api/overview/move", main, { to: ref(other) })).body.moved).toEqual([]);
+    // A session never holds two agendas: the successor's own agenda lost its holder, and the predecessor holds nothing.
+    const holders = db.prepare("SELECT id FROM agendas").all() as Array<{ id: string }>;
+    const held = holders.map(({ id }) => agendaHolder(db, id)).filter((holder) => holder !== null);
+    expect(held).toEqual([{ provider: "claude", provider_session_id: OTHER_SESSION }]);
+    // The predecessor still writes to the agenda it handed on.
+    expect((await add(main, "note", "Late note")).body.item).toMatchObject({ agenda_id: before.agenda.id, ordinal: 5 });
   });
 
-  it("refuses a target that is not an exact agent ref of another session", async () => {
-    await add(main, "note", "Stays here");
+  it("moves an item to another session's agenda with its id, rounds and submissions, and resolves its old number", async () => {
+    await add(main, "note", "Stays");
+    await add(main, "ask", "Stop the host?", ANSWER);
+    await call("PATCH", "/api/agenda/items/2", main, { title: "Stop the idle host?" });
+    await add(other, "note", "Theirs");
+    await answerAndSend(main, 2);
+    const item = (await agendaOf(main)).items.find((entry: any) => entry.ordinal === 2);
+    const rounds = () => db.prepare("SELECT id FROM review_rounds WHERE agenda_item_id = ? ORDER BY id").all(item.id);
+    const roundsBefore = rounds();
+
+    const handed = await call("POST", "/api/agenda/hand", main, { to: ref(other), items: ["2"] });
+    expect(handed.status).toBe(200);
+    expect(handed.body.moved).toEqual([expect.objectContaining({ from: { agenda_id: item.agenda_id, ordinal: 2 } })]);
+    const moved = handed.body.moved[0].item;
+    expect(moved).toMatchObject({ id: item.id, ordinal: 2, title: "Stop the idle host?", round_id: item.round_id,
+      author_agent_ref: ref(main), latest_submission: item.latest_submission });
+    expect(item.latest_submission).not.toBeNull();
+    expect(moved.agenda_id).toBe((await agendaOf(other)).agenda.id);
+    expect(rounds()).toEqual(roundsBefore);
+    expect(moved.review.answers).toMatchObject([{ key: "go", sent: true }]);
+
+    // The old number still reads the item, but only its new agenda writes it.
+    const old = await call("GET", "/api/agenda/items/2", main);
+    expect(old.body.item.id).toBe(item.id);
+    expect(old.body.moves).toMatchObject([{ from: { ordinal: 2 }, to: { ordinal: 2 }, moved_by: { kind: "agent", agent_ref: ref(main) } }]);
+    expect((await call("POST", "/api/agenda/items/2/close", main, { outcome: "x" })).body.code).toBe("other_agenda");
+    expect((await add(main, "note", "Next")).body.item.ordinal).toBe(3);
+
+    // Taking it back gives it the next number here, with the same id.
+    const back = await take(main, { targets: [`item:${item.id.slice(0, 8)}`] });
+    expect(back.body.moved.map((entry: any) => [entry.item.id, entry.item.ordinal])).toEqual([[item.id, 4]]);
+  });
+
+  it("gives each run that takes a named agenda the items of the runs before it", async () => {
+    expect((await take(main, { targets: ["harness-review"] })).body.code).toBe("invalid_target");
+    const first = await take(main, { named: "harness-review" });
+    expect(first.body.agenda).toMatchObject({ name: "harness-review" });
+    await add(main, "ask", "Apply rule 4?");
+    await add(main, "wait", "Waiting on issue abc1234");
+
+    const second = await take(other, { targets: ["harness-review"] });
+    expect(second.body.agenda.id).toBe(first.body.agenda.id);
+    expect((await agendaOf(other)).items.map((item: any) => [item.ordinal, item.title]))
+      .toEqual([[1, "Apply rule 4?"], [2, "Waiting on issue abc1234"]]);
+    expect((await take(other, { named: "harness-review" })).body.moved).toEqual([]);
+  });
+
+  it("hands the whole agenda to another session, and refuses targets that name nothing or the caller", async () => {
+    await add(main, "note", "Host restarts at noon");
+    const handed = await call("POST", "/api/agenda/hand", main, { to: ref(other), items: [] });
+    expect(handed.body.agenda.holder).toEqual({ provider: "claude", provider_session_id: OTHER_SESSION });
+    expect((await agendaOf(other)).items.map((item: any) => item.title)).toEqual(["Host restarts at noon"]);
     for (const to of ["not-a-ref", ref(subagent), ref(main)]) {
-      expect((await call("POST", "/api/overview/move", main, { to })).body.code).toBe("invalid_target");
+      expect((await call("POST", "/api/agenda/hand", main, { to, items: [] })).body.code).toBe("invalid_target");
     }
-    expect((await call("GET", "/api/overview/items/1", main)).body.item.state).toEqual({ status: "open" });
+    expect((await take(main, { targets: ["no-such-agenda"] })).body.code).toBe("invalid_target");
   });
 });
 
@@ -188,7 +253,7 @@ describe("overview derived rows", () => {
     arm(subagent, "check the run");
     arm(other, "not ours");
 
-    const overview = (await call("GET", "/api/overview", main)).body;
+    const overview = (await call("GET", "/api/agenda", main)).body;
     expect(overview.approvals.map((row: any) => [row.request_id, row.responsibility_session_id])).toEqual([["req-sub", ref(subagent)]]);
     expect(overview.reminders.map((reminder: any) => reminder.revision.payload.message)).toEqual(["check the run"]);
   });
@@ -216,16 +281,16 @@ describe("overview rows held by a subagent not yet indexed", () => {
   });
 });
 
-describe("overview turn-end check", () => {
+describe("agenda turn-end check", () => {
   const hook = async (event: string, agentId?: string) => (await call("POST", "/api/notices/collect", null,
     { provider: "claude", session_id: SESSION, event, ...(agentId ? { agent_id: agentId } : {}) })).body.notices as Array<{ text: string }>;
-  const review = (agent: AmbientProviderIdentity) => call("POST", "/api/overview/review", agent);
+  const review = (agent: AmbientProviderIdentity) => call("POST", "/api/agenda/review", agent);
 
   it("refuses the main agent's turn end once per unreviewed turn with open items, and never a subagent's", async () => {
     await add(main, "wait", "Child agent building the tab");
     await add(main, "note", "Preview on port 4100");
     await add(main, "note", "Settled already");
-    await call("POST", "/api/overview/items/3/close", main, { outcome: "done" });
+    await call("POST", "/api/agenda/items/3/close", main, { outcome: "done" });
 
     // A turn whose start the daemon did not see is not refused.
     expect(await hook("turn_end")).toEqual([]);
@@ -245,8 +310,8 @@ describe("overview turn-end check", () => {
     expect(await hook("turn_end")).toHaveLength(1);
 
     // With every item closed there is nothing to review.
-    await call("POST", "/api/overview/items/1/close", main, { outcome: "merged" });
-    await call("POST", "/api/overview/items/2/close", main, { outcome: "stopped" });
+    await call("POST", "/api/agenda/items/1/close", main, { outcome: "merged" });
+    await call("POST", "/api/agenda/items/2/close", main, { outcome: "stopped" });
     expect(await hook("turn_end")).toEqual([]);
   });
 
