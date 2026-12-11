@@ -955,7 +955,7 @@ export type AgendaItemSubmission = { submission_id: string; round_id: string; or
  * Where an item stands. An open item takes the first that applies: `rules`, a
  * rule; `orphaned`, its agenda has no name and no holder, or a holder that has
  * ended or is archived; `not_received`, a submission on it that no session has
- * received; `your_move`, an ask whose current text has no submission;
+ * received, or a hand-over to its holder that the holder has not received; `your_move`, an ask whose current text has no submission;
  * `waiting`, a wait, or an ask whose answer was received; `notes`, a note. A
  * closed item is `closed`.
  */
@@ -1033,6 +1033,21 @@ export type AgendaItemReview = {
   annotations: AgendaItemAnnotation[];
   answers: AgendaItemAnswer[];
   pending: AgendaReviewPending[];
+  /** Annotations in effect on earlier versions of the item, which the current text does not show. */
+  earlier_annotations: number;
+};
+
+/** One reviewed version of an item: a stored round's text, with the user's review of it. */
+export type AgendaItemVersion = {
+  round_id: string;
+  /** The reviewed text, `# <title>\n\n<body>`. */
+  text: string;
+  /** Whether it is the item's current text. */
+  current: boolean;
+  annotations: AgendaItemAnnotation[];
+  answers: AgendaItemAnswer[];
+  /** When its latest submission was sent; null when none was. */
+  submitted_at: number | null;
 };
 
 /** One frozen submission on an item, with what it held. */
@@ -1144,7 +1159,8 @@ export type AgendaTakeRequest = z.infer<typeof AGENDA_TAKE_REQUEST>;
 /**
  * `POST /api/agenda/hand`: with items (numbers in the caller's agenda, or item
  * refs), move them to the agenda of the session `to`; without, make that
- * session the holder of the caller's agenda.
+ * session the holder of the caller's agenda. The user hands items of any
+ * agenda, by ref, and the session is woken with them.
  */
 export const AGENDA_HAND_REQUEST = z.object({
   to: z.string().trim().min(1),
@@ -1181,8 +1197,13 @@ export type AgendaItemError =
   | { code: "invalid_answer"; error: string }
   | { code: "review_conflict"; error: string };
 
-/** `{ item }` for every item route; `GET` of one item adds its submissions and its moves, oldest first. */
-export type AgendaItemResponse = { item: AgendaItem; submissions?: AgendaItemSubmissionDetail[]; moves?: AgendaItemMove[] };
+/**
+ * `{ item }` for every item route; `GET` of one item adds its submissions and its moves, oldest first, and its reviewed
+ * versions in the order they were first reviewed.
+ */
+export type AgendaItemResponse = {
+  item: AgendaItem; submissions?: AgendaItemSubmissionDetail[]; moves?: AgendaItemMove[]; versions?: AgendaItemVersion[];
+};
 
 /** The session holding an item's agenda; `gone` when it has ended or its conversation is archived. */
 export type AgendaHolderPresence = { session: AgendaSession; agent_ref: string; gone: boolean };

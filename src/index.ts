@@ -294,7 +294,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     sessionAuthorityDir: process.env.MANDIBLE_LOCAL_SESSION_AUTHORITY_DIR?.trim() || undefined,
   });
   const wakeReconciler = new WakeReconciler({
-    db, routes: new WakeRouteStore(), executors: WAKE_EXECUTORS, environment: DEFAULT_WAKE_ENVIRONMENT, kinds: ["message", AGENDA_NOTICE_KINDS.submission], logger,
+    db, routes: new WakeRouteStore(), executors: WAKE_EXECUTORS, environment: DEFAULT_WAKE_ENVIRONMENT, kinds: ["message", AGENDA_NOTICE_KINDS.submission, AGENDA_NOTICE_KINDS.hand], logger,
   });
   const stopWakeWatch = wakeReconciler.watchExecution();
   // Create router and register all partition routes

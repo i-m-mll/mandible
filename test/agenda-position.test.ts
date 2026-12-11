@@ -180,9 +180,26 @@ describe("agenda transfers", () => {
     await add(B, "note", "B's own");
     await answerAndSend(A, 1);
     await call("POST", "/api/agenda/hand", { to: `agent:claude:${B}:${B}`, items: ["1"] }, A);
-    const owed = db.prepare(`SELECT text FROM notifications WHERE subject_kind = 'agenda_submission' AND recipient_id = ?`).all(B) as any[];
-    expect(owed).toEqual([{ text: expect.stringContaining("Item 2, \"Stop the idle host?\"") }]);
+    const owed = db.prepare(`SELECT subject_kind, text FROM notifications WHERE recipient_id = ? AND delivered_at IS NULL`).all(B) as any[];
+    expect(owed).toEqual([{ subject_kind: "agenda_hand", text: expect.stringMatching(
+      new RegExp(`^Mandible: agent:claude:${A}:${A} handed agenda item 2[^]*Item 2, "Stop the idle host\\?"[^]*answered go: keep`)) }]);
     expect(woken).toContain(B);
+    await deliver(B);
+    expect((await item(B, 2)).position).toBe("waiting");
+  });
+
+  it("shows an item the user handed to a session as not received until that session takes the notice", async () => {
+    await add(A, "wait", "Waiting on the nightly run");
+    await add(B, "note", "B's own");
+    const handed = await item(A, 1);
+    expect((await call("POST", "/api/agenda/hand", { to: `agent:claude:${B}:${B}`, items: [] })).status).toBe(400);
+    expect((await call("POST", "/api/agenda/hand", { to: `agent:claude:${B}:${B}`, items: [`agenda-item:${handed.short_id}`] })).status).toBe(200);
+    expect(woken).toContain(B);
+    expect(await positions(B)).toEqual(expect.arrayContaining([["Waiting on the nightly run", "not_received"], ["B's own", "notes"]]));
+    expect(db.prepare(`SELECT subject_id, text FROM notifications WHERE subject_kind = 'agenda_hand' AND recipient_id = ?`).all(B))
+      .toEqual([{ subject_id: handed.id, text: expect.stringContaining("Mandible: the user handed agenda item 2") }]);
+    await deliver(B);
+    expect(await positions(B)).toEqual(expect.arrayContaining([["Waiting on the nightly run", "waiting"]]));
   });
 });
 

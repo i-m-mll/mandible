@@ -123,6 +123,26 @@ describe("agenda item review", () => {
       .get(original.round_id)).toEqual({ text: "# Deploy window\n\nDeploys pause Friday afternoon." });
   });
 
+  it("lists an item's reviewed versions with the annotations made on each, and counts those not on the current text", async () => {
+    await add("note", "Deploy window", "Deploys pause Friday afternoon.");
+    await comment(1, "Friday afternoon", "Thursday too?");
+    const original = await item(1);
+    await call("PATCH", "/api/agenda/items/1", { body: "Deploys pause Thursday evening." }, agent);
+    await comment(1, "Thursday evening", "Good.");
+    const edited = await item(1);
+    expect(edited.review.earlier_annotations).toBe(1);
+
+    const { versions } = (await call("GET", `/api/agenda/items/agenda-item:${edited.id}`)).body;
+    expect(versions).toMatchObject([
+      { round_id: original.round_id, current: false, text: "# Deploy window\n\nDeploys pause Friday afternoon.",
+        annotations: [{ quote: "Friday afternoon", body: "Thursday too?", sent: false }], submitted_at: null },
+      { round_id: edited.round_id, current: true, annotations: [{ quote: "Thursday evening" }], submitted_at: null },
+    ]);
+    await user("/submit", { pending: await pending() });
+    const sent = (await call("GET", `/api/agenda/items/agenda-item:${edited.id}`)).body.versions;
+    expect(sent.map((version: any) => [version.annotations[0].sent, typeof version.submitted_at])).toEqual([[true, "number"], [true, "number"]]);
+  });
+
   it("edits a draft carried across an agent's edit in place, on the round it was made on", async () => {
     await add("note", "Deploy window", "Deploys pause Friday afternoon.");
     await comment(1, "Friday afternoon", "Thursday too?");

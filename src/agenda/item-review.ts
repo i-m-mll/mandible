@@ -1,4 +1,6 @@
-import type { FeedbackResponseValue, AgendaItemAnnotation, AgendaItemReview, AgendaItemSubmissionDetail, AgendaReviewPending } from "../contracts.js";
+import type {
+  FeedbackResponseValue, AgendaItemAnnotation, AgendaItemAnswer, AgendaItemReview, AgendaItemSubmissionDetail, AgendaItemVersion, AgendaReviewPending,
+} from "../contracts.js";
 import type { Db } from "../db.js";
 import { agendaItemReviewRound } from "./review.js";
 
@@ -62,22 +64,42 @@ export function pendingMembers(state: ItemRoundState): string[] | null {
   return members.length === sent.size && members.every((id) => sent.has(id)) ? null : members;
 }
 
+/** A round's annotations and answers as the reviewer holds them, each marked sent when its latest submission holds it. */
+function reviewedState(state: ItemRoundState | undefined): { annotations: AgendaItemAnnotation[]; answers: AgendaItemAnswer[] } {
+  const sent = (id: string) => state?.latest?.members.has(id) ?? false;
+  return {
+    annotations: (state?.annotations ?? []).map((note): AgendaItemAnnotation => ({ ...note, sent: sent(note.annotation_event_id) })),
+    answers: (state?.answers ?? []).map(({ key, response_event_id, value }) => ({ key, response_event_id, value, sent: sent(response_event_id) })),
+  };
+}
+
 /** The reviewer's review of an item: the current version's annotations and answers, and what a submit would send on any version. */
 export function agendaItemReview(db: Db, item: ItemVersion, reviewer: string | null): AgendaItemReview {
   const current = agendaItemReviewRound(item);
   const states = itemRoundStates(db, item.id, reviewer);
-  const currentState = states.find(({ round }) => round.id === current.id);
-  const sent = (id: string) => currentState?.latest?.members.has(id) ?? false;
   const pending = states.flatMap(({ round, ...state }): AgendaReviewPending[] => {
     const members = pendingMembers({ round, ...state });
     return members ? [{ round_id: round.id, members }] : [];
   });
   return {
     binding_id: current.binding.id,
-    annotations: (currentState?.annotations ?? []).map((note): AgendaItemAnnotation => ({ ...note, sent: sent(note.annotation_event_id) })),
-    answers: (currentState?.answers ?? []).map(({ key, response_event_id, value }) => ({ key, response_event_id, value, sent: sent(response_event_id) })),
+    ...reviewedState(states.find(({ round }) => round.id === current.id)),
     pending,
+    earlier_annotations: states.reduce((count, { round, annotations }) => count + (round.id === current.id ? 0 : annotations.length), 0),
   };
+}
+
+/** The item's reviewed versions, in the order they were first reviewed, each with the reviewer's review of it. */
+export function agendaItemVersions(db: Db, item: ItemVersion, reviewer: string | null): AgendaItemVersion[] {
+  const current = agendaItemReviewRound(item).id;
+  const submitted = db.prepare("SELECT max(created_at) AS at FROM briefing_submissions WHERE round_id = ?");
+  return itemRoundStates(db, item.id, reviewer).map((state) => ({
+    round_id: state.round.id,
+    text: state.round.text,
+    current: state.round.id === current,
+    ...reviewedState(state),
+    submitted_at: (submitted.get(state.round.id) as { at: number | null }).at,
+  }));
 }
 
 /** Every submission on the item's rounds, oldest first, with the answers and annotations each froze. */

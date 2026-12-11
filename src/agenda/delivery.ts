@@ -1,17 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { DOMAIN_EVENTS, type AgendaSession, type FeedbackResponseValue } from "../contracts.js";
+import { DOMAIN_EVENTS, type AgendaActor, type AgendaSession, type FeedbackResponseValue } from "../contracts.js";
 import type { Db } from "../db.js";
 import type { BriefingDirective } from "../feedback/briefing-directives.js";
 import type { NotificationSubjectKind } from "../notices/contract.js";
 import { broadcast } from "../sse.js";
 import { agendaHolder, agendaSessionRef } from "./agendas.js";
 import { agendaItemSubmissions } from "./item-review.js";
-import type { ItemRow } from "./items.js";
+import { agendaItemMoves, type ItemRow } from "./items.js";
 import { agendaItemDirectives } from "./review.js";
 
-/** Subject kinds of the session notices the user's agenda actions raise; a submission wakes the session. */
+/** Subject kinds of the session notices the user's agenda actions raise; a submission or a hand-over wakes the session. */
 export const AGENDA_NOTICE_KINDS = {
-  submission: "agenda_submission", close: "agenda_close", reopen: "agenda_reopen", rule: "agenda_rule",
+  submission: "agenda_submission", close: "agenda_close", reopen: "agenda_reopen", rule: "agenda_rule", hand: "agenda_hand",
 } as const satisfies Record<string, NotificationSubjectKind>;
 
 const QUOTE_LIMIT = 160;
@@ -119,5 +119,34 @@ export function raiseUnreceived(db: Db, agendaId: string, rows: readonly ItemRow
   ].join("\n\n");
   const notice = raiseHolderNotice(db, agendaId, AGENDA_NOTICE_KINDS.submission, carried[0], text, now)!;
   linkSubmissions(db, notice.id, carried);
+  return notice.holder;
+}
+
+const shortAgenda = (agendaId: string) => agendaId.slice(0, 8);
+
+const moverName = (mover: AgendaActor) => mover.kind === "user" ? "the user" : mover.agent_ref;
+
+/**
+ * Raises, to the holder of the agenda the item was handed into, one waking
+ * notice with the item as its subject, naming the mover, with the item's
+ * text, its moves and every submission on it, and links the submissions no
+ * session has received to it, so that the notice delivers them. Returns the holder.
+ */
+export function raiseHandNotice(db: Db, row: ItemRow, mover: AgendaActor, now: number): AgendaSession | null {
+  const unreceived = unreceivedSubmissions(db, [row.id]).get(row.id) ?? [];
+  const moves = agendaItemMoves(db, row.id).map((move) => `- moved from item ${move.from.ordinal} of agenda ${shortAgenda(move.from.agenda_id)}`
+    + ` to item ${move.to.ordinal} of agenda ${shortAgenda(move.to.agenda_id)} by ${moverName(move.moved_by)}`);
+  const submissions = agendaItemSubmissions(db, row).flatMap((detail) => [
+    ...submissionLines(detail, agendaItemDirectives(row)),
+    ...(unreceived.includes(detail.submission_id) ? ["  (not yet received by any session)"] : []),
+  ]);
+  const text = [
+    `Mandible: ${moverName(mover)} handed agenda item ${row.ordinal} to this session. Submissions on it are replies, not approvals.`,
+    [`Item ${row.ordinal}, ${quoted(row.title)} (${row.kind}):`, excerpt(row.body), ...moves, ...submissions].filter((line) => line !== "").join("\n"),
+    "Run `mandible agenda show <n>` for the item and its submissions.",
+  ].join("\n\n");
+  const notice = raiseHolderNotice(db, row.agenda_id, AGENDA_NOTICE_KINDS.hand, row.id, text, now);
+  if (!notice) return null;
+  linkSubmissions(db, notice.id, unreceived);
   return notice.holder;
 }
