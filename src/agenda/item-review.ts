@@ -86,7 +86,8 @@ export function agendaItemReview(db: Db, item: ItemVersion, reviewer: string | n
     binding_id: current.binding.id,
     ...reviewedState(states.find(({ round }) => round.id === current.id)),
     pending,
-    earlier_annotations: states.reduce((count, { round, annotations }) => count + (round.id === current.id ? 0 : annotations.length), 0),
+    earlier: states.flatMap(({ round, annotations }) => round.id === current.id || annotations.length === 0
+      ? [] : [{ round_id: round.id, annotations: annotations.length }]),
   };
 }
 

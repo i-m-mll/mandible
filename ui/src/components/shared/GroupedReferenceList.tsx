@@ -17,6 +17,8 @@ export type ReferenceGroup = {
   rows: readonly ReactNode[];
   foldedByDefault?: boolean;
   keepWhenEmpty?: boolean;
+  /** The count its heading shows: its rows' by default; null shows none, as for rows not loaded yet. */
+  count?: number | null;
 };
 
 /** Who holds the groups' fold state: by default the list itself, for as long as it is mounted. */
@@ -52,7 +54,7 @@ export function GroupedReferenceList({ groups, fold }: { groups: readonly Refere
               >
                 {group.status}
                 <FadeText className="grouped-reference-list__title">{group.title}</FadeText>
-                <SidebarItemBadge>{group.rows.length}</SidebarItemBadge>
+                {group.count !== null && <SidebarItemBadge>{group.count ?? group.rows.length}</SidebarItemBadge>}
                 <DisclosureChevronIcon expanded={expanded} />
               </button>
               {group.actions ? <span className="grouped-reference-list__actions">{group.actions}</span> : null}

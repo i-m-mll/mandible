@@ -106,23 +106,25 @@ it('matches issues on every field constraint and on title, id, or repo text', ()
   expect(matches('timeline', closedBug)).toBe(false);
 });
 
-it('bounds a timestamp field by a duration ago and by a local day, every bound at once', () => {
+it('bounds a timestamp field by a signed duration from now and by a local day, every bound at once', () => {
   const now = new Date(2026, 11, 10, 12).getTime();
   const day = 86_400_000;
   const matches = (query: string, created: number | null) => matchesEntityFilter(
     ISSUES, parseEntityFilter(ISSUES, query), issueRow({ created_at: created === null ? null : new Date(created).toISOString() } as never), now,
   );
-  expect(matches('created:<7d', now - 8 * day)).toBe(true);
-  expect(matches('created:<7d', now - 6 * day)).toBe(false);
-  expect(matches('created:>1w', now - 6 * day)).toBe(true);
-  expect(matches('created:<7d', null)).toBe(false);
+  expect(matches('created:<-7d', now - 8 * day)).toBe(true);
+  expect(matches('created:<-7d', now - 6 * day)).toBe(false);
+  expect(matches('created:>-1w', now - 6 * day)).toBe(true);
+  expect(matches('created:>-1w', now - 8 * day)).toBe(false);
+  expect(matches('created:<+1d', now + 2 * 3_600_000)).toBe(true);
+  expect(matches('created:<-7d', null)).toBe(false);
   const noonDec1 = new Date(2026, 11, 1, 12).getTime();
   expect(matches('created:<2026-12-01', noonDec1)).toBe(false);
   expect(matches('created:>2026-12-01', noonDec1)).toBe(false);
   expect(matches('created:>2026-11-30,<2026-12-02', noonDec1)).toBe(true);
   expect(matches('created:<2026-12-02', noonDec1)).toBe(true);
-  expect(parseEntityFilter(ISSUES, 'created:<7x,>2026-02-30 created:<12H').values).toEqual({ created: ['<12h'] });
-  expect(formatEntityFilter(ISSUES, parseEntityFilter(ISSUES, 'x created:<7d,>2026-11-01'))).toBe('x created:<7d,>2026-11-01');
+  expect(parseEntityFilter(ISSUES, 'created:<7d,>2026-02-30 created:<-12H').values).toEqual({ created: ['<-12h'] });
+  expect(formatEntityFilter(ISSUES, parseEntityFilter(ISSUES, 'x created:<-7d,>2026-11-01'))).toBe('x created:<-7d,>2026-11-01');
 });
 
 /** Every entity a sidebar lists, with a row that belongs to project `p-alpha`, named "Alpha Project". */

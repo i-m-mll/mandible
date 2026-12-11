@@ -264,7 +264,7 @@ export type UserSettingUpdatedEvent = {
 };
 
 /** The views whose sidebar lists entities a user can pin. */
-export const SIDEBAR_PIN_VIEWS = ["chat", "issues", "approvals", "briefings", "artifacts", "spaces", "tasks", "projects", "notifications"] as const;
+export const SIDEBAR_PIN_VIEWS = ["chat", "issues", "approvals", "briefings", "artifacts", "spaces", "tasks", "projects", "notifications", "agenda"] as const;
 export type SidebarPinView = (typeof SIDEBAR_PIN_VIEWS)[number];
 
 /** A section the user made in one view's sidebar, holding the items they placed in it, in their order. */
@@ -1037,8 +1037,8 @@ export type AgendaItemReview = {
   annotations: AgendaItemAnnotation[];
   answers: AgendaItemAnswer[];
   pending: AgendaReviewPending[];
-  /** Annotations in effect on earlier versions of the item, which the current text does not show. */
-  earlier_annotations: number;
+  /** The earlier versions holding annotations in effect, oldest first, which the current text does not show. */
+  earlier: Array<{ round_id: string; annotations: number }>;
 };
 
 /** One reviewed version of an item: a stored round's text, with the user's review of it. */

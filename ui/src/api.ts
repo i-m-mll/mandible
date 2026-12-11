@@ -24,7 +24,7 @@ import { TAG_UPDATED_SSE, TAGGED_KIND_READS, tagEventKinds, tagKeys } from './qu
 import { LIST_ENVELOPE_KEYS } from '../../src/contracts';
 import { INTERFACE_NOTE_CHANGED_EVENT } from "../../src/interface-notes/contract";
 import type {
-  AgendaItemAnnotationRequest, AgendaItemAnswerRequest, AgendaReviewPending, AgendaRuleAddRequest, ResolveRefResponse, SessionOverview, SessionOverviewAmbiguous,
+  AgendaItemAnnotationRequest, AgendaItemAnswerRequest, AgendaItemResponse, AgendaItemsListing, AgendaReviewPending, AgendaRuleAddRequest, ResolveRefResponse, SessionOverview, SessionOverviewAmbiguous,
 } from '../../src/contracts';
 import type { DiffFilePair, GitChangeFile } from '../../src/contracts';
 import type { RequestReviewDraft, ReviewDraftMutation, ReviewDraftStamp } from "../../src/feedback/request-draft-types";
@@ -865,6 +865,35 @@ export async function getSessionOverview(
 }
 
 const agendaItemPath = (itemId: string) => `/api/agenda/items/${encodeURIComponent(`agenda-item:${itemId}`)}`;
+
+/** The path of the cross-session agenda read: open items, or closed ones; every session's, or those of the agendas `session` held. */
+export function agendaItemsPath(query: { closed: boolean; session: string | null }): string {
+  const params = new URLSearchParams();
+  if (query.closed) params.set('closed', '1');
+  if (query.session) params.set('session', query.session);
+  const search = params.toString();
+  return `/api/agenda/items${search ? `?${search}` : ''}`;
+}
+
+/** Items across agendas with where each stands, and the derived rows; see `agendaItemsPath`. */
+export async function getAgendaItems(query: { closed: boolean; session: string | null }, read: CachedRead<AgendaItemsListing> = {}): Promise<AgendaItemsListing> {
+  return cachedApiGetJson<AgendaItemsListing>(agendaItemsPath(query), { ...WARMED_ROUTE_GET_OPTIONS, ...read });
+}
+
+/** One agenda item with its submissions, moves and reviewed versions. */
+export async function getAgendaItem(itemId: string, read: CachedRead<AgendaItemResponse> = {}): Promise<AgendaItemResponse> {
+  return cachedApiGetJson<AgendaItemResponse>(agendaItemPath(itemId), { ...WARMED_ROUTE_GET_OPTIONS, ...read });
+}
+
+/** The user edits a rule's text; saving it unchanged confirms a rule an agent quoted. */
+export async function editAgendaRule(itemId: string, text: { title: string; body: string }): Promise<void> {
+  await apiPatch(agendaItemPath(itemId), text);
+}
+
+/** The user hands items to a running session, whose agenda they move to. */
+export async function handAgendaItems(to: string, itemIds: readonly string[]): Promise<void> {
+  await apiPost('/api/agenda/hand', { to, items: itemIds.map((id) => `agenda-item:${id}`) });
+}
 
 /** The user's comment on a version of an agenda item, or its edit or withdrawal; the result is the new event's id. */
 export async function annotateAgendaItem(itemId: string, body: AgendaItemAnnotationRequest): Promise<string> {

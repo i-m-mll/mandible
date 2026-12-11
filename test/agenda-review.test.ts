@@ -130,7 +130,7 @@ describe("agenda item review", () => {
     await call("PATCH", "/api/agenda/items/1", { body: "Deploys pause Thursday evening." }, agent);
     await comment(1, "Thursday evening", "Good.");
     const edited = await item(1);
-    expect(edited.review.earlier_annotations).toBe(1);
+    expect(edited.review.earlier).toEqual([{ round_id: original.round_id, annotations: 1 }]);
 
     const { versions } = (await call("GET", `/api/agenda/items/agenda-item:${edited.id}`)).body;
     expect(versions).toMatchObject([

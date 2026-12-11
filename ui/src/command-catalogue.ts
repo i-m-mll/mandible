@@ -115,8 +115,6 @@ export const COMMAND_CATALOGUE = {
   'chat.forkedFrom': { title: 'Go to fork origin', scope: 'console', display: (title: string) => `Forked from ${title}` },
   'chat.resumeInMandible': { title: 'Resume in Mandible', scope: 'console' },
 
-  'session.change': { title: 'Change session', scope: 'overview' },
-
   'task.requestDisable': {
     title: 'Request disable', scope: 'tasks', display: busy('Request disable', 'Recording…'),
   },

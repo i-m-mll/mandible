@@ -1,5 +1,6 @@
 import type { StatusTable } from '@window-shell/react/indicators';
-import { REQUEST_STATUSES, REQUEST_TYPES, SPACE_RENDERERS, type Space } from '../../../src/contracts';
+import { AGENDA_POSITIONS, REQUEST_STATUSES, REQUEST_TYPES, SPACE_RENDERERS, type Space } from '../../../src/contracts';
+import { holderRef, POSITION_TITLES, rowCreatedAt, rowPosition, type AgendaRow } from '../agenda/agenda-rows';
 import { CONVERSATION_SOURCES } from '../../../src/parsers/types';
 import type { TaggedRow } from '../../../src/tags/tag';
 import { NOTIFICATION_SUBJECT_KINDS } from '../../../src/notices/contract';
@@ -111,7 +112,7 @@ export type EntityField<Row> =
 
 export type EntityKind =
   | 'issue' | 'approval' | 'briefing' | 'briefing-group' | 'conversation' | 'artifact' | 'space' | 'task' | 'branch'
-  | 'notification';
+  | 'notification' | 'agenda-item';
 
 /** How a list names several entities of a kind. */
 export const ENTITY_PLURALS: Record<EntityKind, string> = {
@@ -125,6 +126,7 @@ export const ENTITY_PLURALS: Record<EntityKind, string> = {
   task: 'tasks',
   branch: 'branches',
   notification: 'notifications',
+  'agenda-item': 'agenda items',
 };
 
 export type EntityDeclaration<Row> = {
@@ -575,4 +577,48 @@ export function notificationRecipients(rows: readonly NotificationListItem[]): V
     if (row.recipient.kind === 'session' && !(row.recipient.key in labels)) labels[row.recipient.key] = row.recipient.name;
   }
   return { values: Object.keys(labels), valueLabels: labels };
+}
+
+const AGENDA_ROW_KINDS = ['ask', 'wait', 'note', 'rule', 'request', 'reminder'] as const;
+const AGENDA_ROW_KIND_LABELS = { ask: 'Ask', wait: 'Wait', note: 'Note', rule: 'Rule', request: 'Request', reminder: 'Reminder' } as const;
+
+/** The key of the agenda's session field, which the view's `session` route parameter sets rather than its query. */
+export const AGENDA_SESSION_FIELD_KEY = 'session';
+
+/** Agenda items across sessions, with the requests awaiting approval and the armed reminders they derive. */
+export const AGENDA_DECLARATION: EntityDeclaration<AgendaRow> = {
+  entity: 'agenda-item',
+  fields: [
+    {
+      key: 'position', label: 'Position', type: 'enum', ...vocabulary(AGENDA_POSITIONS, POSITION_TITLES), select: 'many',
+      filter: true, group: true, sort: false,
+      value: rowPosition,
+    },
+    {
+      key: 'kind', label: 'Kind', type: 'enum', ...vocabulary(AGENDA_ROW_KINDS, AGENDA_ROW_KIND_LABELS), select: 'many',
+      filter: true, group: true, sort: false,
+      value: (row) => (row.kind === 'item' ? row.item.kind : row.kind === 'approval' ? 'request' : 'reminder'),
+    },
+    {
+      key: AGENDA_SESSION_FIELD_KEY, label: 'Session', type: 'text', select: 'one', filter: true, group: true, sort: false,
+      value: (row) => (row.kind === 'item' ? holderRef(row.item) : null),
+    },
+    { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: (row) => agendaRowTitle(row) },
+    { key: 'created', label: 'Created', type: 'timestamp', ...TIMESTAMP_USES, value: rowCreatedAt },
+    { key: 'updated', label: 'Updated', type: 'timestamp', ...TIMESTAMP_USES, value: (row) => (row.kind === 'item' ? row.item.updated_at : rowCreatedAt(row)) },
+  ],
+  search: (row) => (row.kind === 'item'
+    ? [row.item.title, row.item.body, row.item.short_id, row.item.agenda.name, row.item.holder?.agent_ref]
+    : row.kind === 'approval' ? [row.approval.title, row.approval.short_id] : [row.reminder.revision.payload.message]),
+  projects: (row) => (row.kind === 'item' && row.item.project ? [row.item.project.id] : []),
+  reference: (row) => (row.kind === 'item' ? `[agenda-item:${row.item.short_id}]`
+    : row.kind === 'approval' ? `[request:${row.approval.short_id}]` : null),
+  naturalOrder: 'Agenda',
+  defaultSort: 'natural',
+  defaultGroupBy: 'field:position',
+};
+
+/** The title a row is shown and sorted by. */
+export function agendaRowTitle(row: AgendaRow): string {
+  return row.kind === 'item' ? row.item.title : row.kind === 'approval' ? row.approval.title : row.reminder.revision.payload.message;
 }

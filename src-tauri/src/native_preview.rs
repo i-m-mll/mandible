@@ -75,7 +75,7 @@ impl NativePreview {
 
     pub fn initial_url(&self) -> Result<tauri::Url, String> {
         let base = tauri::Url::parse(&self.origin).map_err(|e| e.to_string())?;
-        let path = self.initial_path.as_deref().unwrap_or("/overview");
+        let path = self.initial_path.as_deref().unwrap_or("/agenda");
         if !path.starts_with('/')
             || path.starts_with("//")
             || path.contains('\\')
@@ -417,7 +417,7 @@ mod tests {
         assert!(!config.permits(&tauri::Url::parse("https://example.com").unwrap()));
         assert_eq!(
             config.initial_url().unwrap().as_str(),
-            format!("{origin}/overview?agent_session=session+%26+other")
+            format!("{origin}/agenda?agent_session=session+%26+other")
         );
         let mut selected = config.clone();
         selected.initial_path =

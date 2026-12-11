@@ -72,6 +72,18 @@ function optionClass(active: boolean): string {
 
 const BOUND_SIDES = [{ side: '<', label: 'Before' }, { side: '>', label: 'After' }] as const;
 
+/** The bound text a menu input writes for what is typed: a duration without a sign is that long ago. */
+function boundText(typed: string): string | null {
+  const text = typed.trim().toLowerCase();
+  const signed = /^\d+[hdw]$/.test(text) ? `-${text}` : text;
+  return parseTimeBound(`<${signed}`) === null ? null : signed;
+}
+
+/** What a menu input shows for a bound's text: a past duration without its sign. */
+function typedText(bound: string): string {
+  return bound.startsWith('-') ? bound.slice(1) : bound;
+}
+
 /** One side of a time field's bounds: what is typed stays while it is not yet a bound, and a bound is applied as typed. */
 function TimeBoundInput({ label, placeholder, value, onChange }: {
   label: string;
@@ -79,9 +91,9 @@ function TimeBoundInput({ label, placeholder, value, onChange }: {
   value: string;
   onChange(value: string): void;
 }): JSX.Element {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft((current) => (current.trim().toLowerCase() === value ? current : value)), [value]);
-  const invalid = draft.trim() !== '' && parseTimeBound(`<${draft}`) === null;
+  const [draft, setDraft] = useState(typedText(value));
+  useEffect(() => setDraft((current) => (boundText(current) === value || (current.trim() === '' && value === '') ? current : typedText(value))), [value]);
+  const invalid = draft.trim() !== '' && boundText(draft) === null;
   return (
     <input
       className="sidebar-search-filter__field-input sidebar-search-filter__time-input"
@@ -89,17 +101,19 @@ function TimeBoundInput({ label, placeholder, value, onChange }: {
       aria-invalid={invalid || undefined}
       placeholder={placeholder}
       value={draft}
-      {...appTip('7d, 2w, 12h, or 2026-12-01')}
+      {...appTip('7d, 2w or 12h ago, or 2026-12-01')}
       onChange={(event) => {
         const next = event.currentTarget.value;
         setDraft(next);
-        if (next.trim() === '' || parseTimeBound(`<${next}`) !== null) onChange(next.trim().toLowerCase());
+        const bound = boundText(next);
+        if (next.trim() === '') onChange('');
+        else if (bound !== null) onChange(bound);
       }}
     />
   );
 }
 
-/** A timestamp field's bounds: before and after an instant, each a duration ago or a day. */
+/** A timestamp field's bounds: before and after an instant, each a signed duration from now or a day. */
 function TimeFieldSection<Row>({ field, current, set }: {
   field: TimeQueryField<Row>;
   current: readonly string[];

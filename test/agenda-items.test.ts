@@ -84,7 +84,7 @@ describe("agenda items", () => {
     expect(overview.body).toMatchObject({ status: "resolved" });
     expect(overview.body.items.map((item: any) => [item.ordinal, item.title]))
       .toEqual([[1, "Host restarts at noon"], [2, "Waiting on the nightly run"]]);
-    expect(overview.body.url).toBe(`${ORIGIN}/overview?session=${SESSION.slice(0, 8)}`);
+    expect(overview.body.url).toBe(`${ORIGIN}/agenda?session=${SESSION.slice(0, 8)}`);
     expect((await call("GET", "/api/agenda", subagent)).body.items).toHaveLength(2);
     expect((await call("GET", "/api/agenda/items/1", other)).body.item.title).toBe("Unrelated");
   });
