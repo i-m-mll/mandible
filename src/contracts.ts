@@ -148,6 +148,8 @@ export const DASHBOARD_BADGE_COUNTS = z.object({
   incidents: BADGE_COUNT,
   /** Distinct deployment-invalidated task/execution-hash conditions still active. */
   tasks: BADGE_COUNT,
+  /** Open agenda items that wait on the user: `AGENDA_ATTENTION_POSITIONS`. */
+  agenda: BADGE_COUNT,
 }).strict();
 export type DashboardBadgeCounts = z.infer<typeof DASHBOARD_BADGE_COUNTS>;
 
@@ -946,6 +948,20 @@ export type AgendaItemState =
 /** A frozen review submission on one of an item's rounds. */
 export type AgendaItemSubmission = { submission_id: string; round_id: string; ordinal: number; created_at: number };
 
+/**
+ * Where an item stands. An open item takes the first that applies: `rules`, a
+ * rule; `orphaned`, its agenda has no name and no holder, or a holder that has
+ * ended or is archived; `not_received`, a submission on it that no session has
+ * received; `your_move`, an ask whose current text has no submission;
+ * `waiting`, a wait, or an ask whose answer was received; `notes`, a note. A
+ * closed item is `closed`.
+ */
+export const AGENDA_POSITIONS = ["rules", "orphaned", "not_received", "your_move", "waiting", "notes", "closed"] as const;
+export type AgendaPosition = (typeof AGENDA_POSITIONS)[number];
+
+/** The positions of open items that wait on the user, which the nav and the Chat tab count. */
+export const AGENDA_ATTENTION_POSITIONS = ["orphaned", "not_received", "your_move"] as const satisfies readonly AgendaPosition[];
+
 /** A place an item stood: an agenda and its number there. */
 export type AgendaPlace = { agenda_id: string; ordinal: number };
 
@@ -977,6 +993,7 @@ export type AgendaItem = {
   round_id: string;
   /** The latest submission on any of the item's rounds. */
   latest_submission: AgendaItemSubmission | null;
+  position: AgendaPosition;
   /** The user's review of the item across its versions. */
   review: AgendaItemReview;
 };
@@ -1015,6 +1032,8 @@ export type AgendaItemReview = {
 export type AgendaItemSubmissionDetail = AgendaItemSubmission & {
   /** Whether the round is the item's current version. */
   current_version: boolean;
+  /** Whether a session notice that carried it was delivered. */
+  received: boolean;
   answers: Array<{ key: string; value: FeedbackResponseValue }>;
   annotations: Array<Pick<AgendaItemAnnotation, "annotation_event_id" | "kind" | "quote" | "body" | "replacement_text">>;
 };
@@ -1133,6 +1152,34 @@ export type AgendaItemError =
 
 /** `{ item }` for every item route; `GET` of one item adds its submissions and its moves, oldest first. */
 export type AgendaItemResponse = { item: AgendaItem; submissions?: AgendaItemSubmissionDetail[]; moves?: AgendaItemMove[] };
+
+/** The session holding an item's agenda; `gone` when it has ended or its conversation is archived. */
+export type AgendaHolderPresence = { session: AgendaSession; agent_ref: string; gone: boolean };
+
+/** A project an agenda item is derived to belong to. */
+export type AgendaItemProject = { id: string; project_key: string; display_name: string };
+
+/** An item in the cross-session read, with where it stands. */
+export type AgendaListedItem = AgendaItem & {
+  agenda: { id: string; name: string | null };
+  holder: AgendaHolderPresence | null;
+  /** The project of the latest session to take the item's agenda, from that session's conversation. */
+  project: AgendaItemProject | null;
+};
+
+/**
+ * `GET /api/agenda/items`: items across agendas, open items unless `closed=1`
+ * asks for the closed ones instead, and the derived rows. With `session=<ref>`,
+ * the items of every agenda the session held, and the derived rows of its family.
+ */
+export type AgendaItemsListing = {
+  as_of: number;
+  items: AgendaListedItem[];
+  /** Requests awaiting the user's approval, oldest first. */
+  approvals: SessionOverviewApproval[];
+  /** Armed reminders, oldest first. */
+  reminders: ManagedReminder[];
+};
 
 /** A request awaiting the user's approval, held by the session or a descendant. */
 export type SessionOverviewApproval = {

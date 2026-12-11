@@ -51,6 +51,7 @@ describe("dashboard badge aggregate", () => {
       briefing: 0,
       incidents: 0,
       tasks: 0,
+      agenda: 0,
     });
   });
 
@@ -95,7 +96,7 @@ describe("dashboard badge publisher", () => {
       observe: (observer: (type: MandibleEventType) => void) => { observers.push(observer); return () => undefined; },
       broadcast: (event: { data: unknown }) => { pushed.push(event.data); },
     };
-    let counts: DashboardBadgeCounts = { request: 1, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 };
+    let counts: DashboardBadgeCounts = { request: 1, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0, agenda: 0 };
     const read = vi.fn(() => counts);
     attachDashboardBadgePublisher(sse as never, read, () => undefined);
     const emit = (type: MandibleEventType) => observers.forEach((observer) => observer(type));

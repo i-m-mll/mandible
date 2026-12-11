@@ -54,7 +54,7 @@ export type ProjectedConversationRow = ConversationRow & {
   spawn_updated_at?: number | null;
 };
 
-const SIDEBAR_CONVERSATION_FROM = `FROM conversations c
+export const SIDEBAR_CONVERSATION_FROM = `FROM conversations c
       LEFT JOIN conversation_archive_states a ON a.conversation_id = c.id
       LEFT JOIN conversation_spawn_requests s ON s.id = COALESCE(
         (SELECT alias_id FROM conversation_identity_aliases WHERE canonical_id = c.id ORDER BY alias_id LIMIT 1), c.id

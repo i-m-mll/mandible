@@ -85,7 +85,7 @@ describe("visible-first dashboard boot", () => {
       if (url === "/api/client-auth/whoami") return operatorSession();
       if (url === "/api/issues") return jsonResponse({ repos: [] });
       if (url === "/api/settings") return jsonResponse({});
-      if (url === "/api/dashboard/badges") return jsonResponse({ request: 3, notifications: 2, projects: 1, briefing: 0, incidents: 0, tasks: 0 });
+      if (url === "/api/dashboard/badges") return jsonResponse({ request: 3, notifications: 2, projects: 1, briefing: 0, incidents: 0, tasks: 0, agenda: 0 });
       if (url === "/api/health") {
         return jsonResponse({
           status: "ok",
@@ -131,7 +131,7 @@ describe("visible-first dashboard boot", () => {
       requests.push(url);
       if (url === "/api/client-auth/whoami") return operatorSession();
       if (url === "/api/issues") return jsonResponse({ repos: [] });
-      if (url === "/api/dashboard/badges") return jsonResponse({ request: 3, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 });
+      if (url === "/api/dashboard/badges") return jsonResponse({ request: 3, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0, agenda: 0 });
       if (url === "/api/health") {
         return jsonResponse({ status: "ok", ready: true, startup_commit: { hash: "test" }, instance: structuredClone(instance) });
       }
@@ -163,7 +163,7 @@ describe("visible-first dashboard boot", () => {
     expect(settingsReads()).toBe(settingsAfterMount);
     expect(badgeReads()).toBe(1);
 
-    source.emit("message", { type: "dashboard:badges", data: { request: 4, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 } });
+    source.emit("message", { type: "dashboard:badges", data: { request: 4, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0, agenda: 0 } });
     await waitUntilPasses(() => expect(screen.getByLabelText("Requests").textContent).toContain("4"));
     expect(badgeReads()).toBe(1);
   });
@@ -329,7 +329,7 @@ describe("visible-first dashboard boot", () => {
       requests.push(url);
       if (url === "/api/client-auth/whoami") return operatorSession();
       if (url === "/api/issues") return jsonResponse({ repos: [] });
-      if (url === "/api/dashboard/badges") return jsonResponse({ request: 0, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 });
+      if (url === "/api/dashboard/badges") return jsonResponse({ request: 0, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0, agenda: 0 });
       if (url === "/api/health") {
         return jsonResponse({ status: "ok", ready: true, startup_commit: { hash: "test" } });
       }

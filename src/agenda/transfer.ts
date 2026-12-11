@@ -9,12 +9,20 @@ import {
   agendaHolder, agendaIdByName, agendaSessionOf, agendaSessionRef, agendaView, attachSession, createAgenda, ensureSessionAgenda,
   sameSession, sessionAgendaId,
 } from "./agendas.js";
+import { raiseUnreceived } from "./delivery.js";
 import { itemRowById, moveAgendaItem, openItemRows, readableItem, toItem, writableItem, type ItemRow } from "./items.js";
 
 const failure = (code: AgendaItemError["code"], error: string): { ok: false; error: AgendaItemError } => ({ ok: false, error: { code, error } });
 
-/** The agendas a transfer changed, for change events: each moved item in both its agendas, and each agenda taken. */
-export type AgendaTransfer = AgendaTransferResponse & { changed: Array<{ agenda_id: string; item_id: string | null }> };
+/**
+ * What a transfer did beyond its response: the agendas it changed, for change
+ * events (each moved item in both its agendas, and each agenda taken), and the
+ * holders it raised unreceived submissions to, to be woken.
+ */
+export type AgendaTransfer = AgendaTransferResponse & {
+  changed: Array<{ agenda_id: string; item_id: string | null }>;
+  notified: AgendaSession[];
+};
 
 /** A session named by an exact agent ref, or by any session ref Mandible has recorded. */
 export function resolveAgendaSession(db: Db, ref: string): AgendaSession | null {
@@ -27,32 +35,47 @@ export function resolveAgendaSession(db: Db, ref: string): AgendaSession | null 
   return provider && id ? { provider, provider_session_id: id } : null;
 }
 
-type Moves = { moved: AgendaMovedItem[]; changed: AgendaTransfer["changed"] };
+type Moves = { moved: AgendaMovedItem[]; changed: AgendaTransfer["changed"]; destinations: Set<string> };
+
+const noMoves = (): Moves => ({ moved: [], changed: [], destinations: new Set() });
 
 function move(db: Db, moves: Moves, row: ItemRow, toAgendaId: string, mover: AgendaActor, now: number): void {
   if (row.agenda_id === toAgendaId) return;
+  moves.destinations.add(toAgendaId);
   const from = moveAgendaItem(db, row, toAgendaId, mover, now);
   moves.moved.push({ from, item: toItem(db, itemRowById(db, row.id)!) });
   moves.changed.push({ agenda_id: from.agenda_id, item_id: row.id }, { agenda_id: toAgendaId, item_id: row.id });
 }
 
+const isNamed = (db: Db, agendaId: string) => agendaView(db, agendaId).name !== null;
+
 /**
  * Makes `session` the holder of the agenda. Nothing on the agenda is copied or
- * renumbered. When the session held another agenda, that agenda's open items
- * move into this one; an agenda the session has since handed on keeps its items.
+ * renumbered. When the session held another agenda without a name, that
+ * agenda's open items move into this one; an agenda the session has since
+ * handed on keeps its items, and so does a named agenda, whose items belong to the name.
  */
 function take(db: Db, moves: Moves, session: AgendaSession, agendaId: string, mover: AgendaActor, now: number): void {
   const previous = sessionAgendaId(db, session);
   if (previous === agendaId && sameSession(agendaHolder(db, agendaId), session)) return;
-  if (previous !== null && previous !== agendaId && sameSession(agendaHolder(db, previous), session)) {
+  if (previous !== null && previous !== agendaId && sameSession(agendaHolder(db, previous), session) && !isNamed(db, previous)) {
     for (const row of openItemRows(db, previous)) move(db, moves, row, agendaId, mover, now);
   }
   attachSession(db, session, agendaId, now);
+  moves.destinations.add(agendaId);
   moves.changed.push({ agenda_id: agendaId, item_id: null });
 }
 
-function done(db: Db, session: AgendaSession, agendaId: string, moves: Moves): Result<AgendaTransfer, AgendaItemError> {
-  return { ok: true, value: { session, agenda: agendaView(db, agendaId), moved: moves.moved, changed: moves.changed } };
+/**
+ * Ends a transfer: each agenda that gained a holder or items raises its
+ * unreceived submissions to its holder, so an answer follows its item.
+ */
+function done(db: Db, session: AgendaSession, agendaId: string, moves: Moves, now: number): Result<AgendaTransfer, AgendaItemError> {
+  const notified = [...moves.destinations].flatMap((destination) => {
+    const holder = raiseUnreceived(db, destination, openItemRows(db, destination), now);
+    return holder ? [holder] : [];
+  });
+  return { ok: true, value: { session, agenda: agendaView(db, agendaId), moved: moves.moved, changed: moves.changed, notified } };
 }
 
 /** What a take target names: an item, by `item:` ref; an agenda, by its name; or a session, whose agenda it is. */
@@ -80,11 +103,11 @@ function takeTarget(db: Db, target: string): Result<TakeTarget, AgendaItemError>
 export function takeAgenda(db: Db, session: AgendaSession, mover: AgendaActor,
   request: { targets: string[] } | { named: string }, now: number): Result<AgendaTransfer, AgendaItemError> {
   return db.transaction((): Result<AgendaTransfer, AgendaItemError> => {
-    const moves: Moves = { moved: [], changed: [] };
+    const moves = noMoves();
     if ("named" in request) {
       const agendaId = agendaIdByName(db, request.named) ?? createAgenda(db, request.named, now);
       take(db, moves, session, agendaId, mover, now);
-      return done(db, session, agendaId, moves);
+      return done(db, session, agendaId, moves, now);
     }
     const targets: TakeTarget[] = [];
     for (const raw of request.targets) {
@@ -96,7 +119,7 @@ export function takeAgenda(db: Db, session: AgendaSession, mover: AgendaActor,
       if (target.kind === "agenda") take(db, moves, session, target.agenda_id, mover, now);
       else move(db, moves, itemRowById(db, target.row.id)!, ensureSessionAgenda(db, session, now), mover, now);
     }
-    return done(db, session, sessionAgendaId(db, session)!, moves);
+    return done(db, session, sessionAgendaId(db, session)!, moves, now);
   }).immediate();
 }
 
@@ -111,12 +134,12 @@ export function handAgenda(db: Db, caller: AgendaSession, mover: AgendaActor, re
   if (!target) return failure("invalid_target", `${request.to} names no session of ${AGENDA_PROVIDERS.join(", ")}.`);
   if (sameSession(target, caller)) return failure("invalid_target", `${request.to} is this session.`);
   return db.transaction((): Result<AgendaTransfer, AgendaItemError> => {
-    const moves: Moves = { moved: [], changed: [] };
+    const moves = noMoves();
     const own = sessionAgendaId(db, caller);
     if (request.items.length === 0) {
       if (!own) return failure("agenda_not_found", "This session has no agenda to hand on.");
       take(db, moves, target, own, mover, now);
-      return done(db, target, own, moves);
+      return done(db, target, own, moves, now);
     }
     const rows: ItemRow[] = [];
     for (const ref of request.items) {
@@ -126,6 +149,6 @@ export function handAgenda(db: Db, caller: AgendaSession, mover: AgendaActor, re
     }
     const destination = ensureSessionAgenda(db, target, now);
     for (const row of rows) move(db, moves, itemRowById(db, row.id)!, destination, mover, now);
-    return done(db, target, destination, moves);
+    return done(db, target, destination, moves, now);
   }).immediate();
 }

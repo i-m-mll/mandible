@@ -9,6 +9,7 @@ import type { Result } from "../tags/tag.js";
 import { getOperatorId } from "../users/store.js";
 import { ensureSessionAgenda, nextOrdinal } from "./agendas.js";
 import { agendaItemReview } from "./item-review.js";
+import { itemPositions, type AgendaFacts } from "./position.js";
 import { agendaItemDirectives, agendaItemReviewRound } from "./review.js";
 
 export type ItemRow = {
@@ -32,8 +33,9 @@ function latestSubmissions(db: Db, itemIds: readonly string[]): Map<string, Agen
   return new Map(rows.map(({ item_id, ...submission }) => [item_id, submission]));
 }
 
-export function toItems(db: Db, rows: readonly ItemRow[]): AgendaItem[] {
+export function toItems(db: Db, rows: readonly ItemRow[], facts?: Map<string, AgendaFacts>): AgendaItem[] {
   const submissions = latestSubmissions(db, rows.map((row) => row.id));
+  const positions = itemPositions(db, rows, facts);
   const reviewer = getOperatorId(db);
   return rows.map((row) => ({
     id: row.id, agenda_id: row.agenda_id, ordinal: row.ordinal, kind: row.kind, title: row.title, body: row.body,
@@ -44,6 +46,7 @@ export function toItems(db: Db, rows: readonly ItemRow[]): AgendaItem[] {
     },
     round_id: agendaItemReviewRound(row).id,
     latest_submission: submissions.get(row.id) ?? null,
+    position: positions.get(row.id)!,
     review: agendaItemReview(db, row, reviewer),
   }));
 }
@@ -212,6 +215,18 @@ export function moveAgendaItem(db: Db, row: ItemRow, toAgendaId: string, mover: 
       moved_by_kind, moved_by_agent_ref, moved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(row.id, row.agenda_id, row.ordinal, toAgendaId, ordinal, mover.kind, mover.kind === "agent" ? mover.agent_ref : null, now);
   return { agenda_id: row.agenda_id, ordinal: row.ordinal };
+}
+
+/** The open item rows of every agenda. */
+export function allOpenItemRows(db: Db): ItemRow[] {
+  return db.prepare(`SELECT ${ITEM_COLUMNS} FROM agenda_items WHERE closed_at IS NULL`).all() as ItemRow[];
+}
+
+/** The item rows of the agendas, open or closed as asked, newest activity first. */
+export function itemRowsOf(db: Db, agendaIds: readonly string[] | null, closed: boolean): ItemRow[] {
+  return db.prepare(`SELECT ${ITEM_COLUMNS} FROM agenda_items WHERE (closed_at IS NOT NULL) = ?
+    AND (?2 IS NULL OR agenda_id IN (SELECT value FROM json_each(?2))) ORDER BY updated_at DESC, id`)
+    .all(closed ? 1 : 0, agendaIds === null ? null : JSON.stringify(agendaIds)) as ItemRow[];
 }
 
 /** The open item rows of the agenda, by ordinal. */

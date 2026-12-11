@@ -46,6 +46,7 @@ AGE_JQ='
 ITEM_JQ="$AGE_JQ"'
   "item \(.ordinal) [\(.kind), \(.state.status)] \(.title)",
   "ref: item:\(.id)",
+  "position: \(.position | gsub("_"; " "))",
   "added by: \(.author_agent_ref), \(.created_at | age) ago",
   "updated: \(.updated_at | age) ago",
   (if .state.status == "closed" then
@@ -60,7 +61,7 @@ SUBMISSION_JQ="$AGE_JQ"'
   def value: if has("verdict") then .verdict elif has("option_key") then .option_key
     elif has("option_keys") then (.option_keys | join(", ")) elif has("rating") then "\(.rating) of 5" else .text end;
   "",
-  "submission \(.ordinal), \(.created_at | age) ago\(if .current_version then "" else ", on an earlier version" end):",
+  "submission \(.ordinal), \(.created_at | age) ago\(if .current_version then "" else ", on an earlier version" end)\(if .received then "" else ", not yet received by a session" end):",
   (.answers[] | "  answered \(.key): \(.value | value)"),
   (.annotations[] | if .kind == "comment" then "  commented on \"\(.quote)\": \(.body)"
     else "  suggested replacing \"\(.quote)\" with \"\(.replacement_text)\"\(if .body then ": \(.body)" else "" end)" end)
@@ -86,7 +87,7 @@ cmd_agenda() {
       (.reminders[] | "  reminder:\(mandible_display_id)\t\(.revision.payload.message)") else empty end),
     ([.items[] | select(.state.status == "open")] as $open
       | if ($open | length) > 0 then "", "Open items:",
-          ($open[] | "  \(.ordinal)\t\(.kind)\t\(.title)\t\(.updated_at | age)") else empty end)
+          ($open[] | "  \(.ordinal)\t\(.kind)\t\(.position | gsub("_"; " "))\t\(.title)\t\(.updated_at | age)") else empty end)
   '
 }
 
