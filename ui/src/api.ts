@@ -879,9 +879,12 @@ export async function answerAgendaItem(itemId: string, body: AgendaItemAnswerReq
   await apiPost(`${agendaItemPath(itemId)}/answers`, body);
 }
 
-/** Sends everything unsent on the items whose rounds `pending` names, as the view showed it. */
-export async function submitAgendaReview(pending: readonly AgendaReviewPending[]): Promise<void> {
-  await apiPost('/api/agenda/submit', { pending });
+/**
+ * Sends everything unsent on the items whose rounds `pending` names, as the view showed it. When any of them is on a
+ * signed agenda the daemon signs the send with one Touch ID match; aborting `signal` closes the sheet.
+ */
+export async function submitAgendaReview(pending: readonly AgendaReviewPending[], signal?: AbortSignal): Promise<void> {
+  await apiPost('/api/agenda/submit', { pending }, signal);
 }
 
 /** The user closes an agenda item. */

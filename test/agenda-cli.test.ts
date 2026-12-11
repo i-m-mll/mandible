@@ -4,7 +4,7 @@ import { runCli, startStubDaemon } from "./helpers/cli-process.js";
 
 const TRANSFER = {
   session: { provider: "claude", provider_session_id: "s2" },
-  agenda: { id: "agenda-1", name: "harness-review", holder: { provider: "claude", provider_session_id: "s2" }, created_at: 1 },
+  agenda: { id: "agenda-1", name: "harness-review", signed: true, holder: { provider: "claude", provider_session_id: "s2" }, created_at: 1 },
   moved: [{ from: { agenda_id: "agenda-0", ordinal: 3 }, item: { id: "item-1", ordinal: 7, title: "Stop the host?" } }],
   rules: [
     { ordinal: 2, title: "Suite first", body: "always run the suite\n\nbefore a commit", author: { kind: "agent", agent_ref: "agent:claude:s1:s1" } },
@@ -19,6 +19,7 @@ describe("mandible agenda take and hand", () => {
       const forms = [
         ["take", "agent:claude:s1:s1", "agenda-item:a1b2c3d4"],
         ["take", "--named", "harness-review"],
+        ["take", "--named", "harness-review", "--signed"],
         ["hand", "--to", "agent:claude:s2:s2"],
         ["hand", "--to", "agent:claude:s2:s2", "3", "agenda-item:a1b2c3d4"],
       ];
@@ -31,10 +32,11 @@ describe("mandible agenda take and hand", () => {
       expect(daemon.requests.map((request) => [request.method, request.url, request.body])).toEqual([
         ["POST", "/api/agenda/take", { targets: ["agent:claude:s1:s1", "agenda-item:a1b2c3d4"] }],
         ["POST", "/api/agenda/take", { named: "harness-review" }],
+        ["POST", "/api/agenda/take", { named: "harness-review", signed: true }],
         ["POST", "/api/agenda/hand", { to: "agent:claude:s2:s2", items: [] }],
         ["POST", "/api/agenda/hand", { to: "agent:claude:s2:s2", items: ["3", "agenda-item:a1b2c3d4"] }],
       ]);
-      expect(outputs[0]).toBe("item 3 of agenda agenda-0 -> item 7\tStop the host?\nagenda agenda-1 (harness-review), held by claude:s2\n"
+      expect(outputs[0]).toBe("item 3 of agenda agenda-0 -> item 7\tStop the host?\nagenda agenda-1 (harness-review, signed), held by claude:s2\n"
         + "\nRules, in force until the user withdraws them:\n"
         + "rule 2: Suite first (quoted by agent:claude:s1:s1; not confirmed by the user)\n  always run the suite\n\n  before a commit\n"
         + "rule 5: Ask before deploying\n");
@@ -78,6 +80,24 @@ describe("mandible agenda and show", () => {
       expect(shown.status, shown.stderr).toBe(0);
       expect(shown.stdout).toContain("added by: agent:claude:s1:s1, ");
       expect(shown.stdout).toContain("quoted by an agent; not confirmed by the user");
+    } finally {
+      await daemon.close();
+    }
+  });
+
+  it("gives each submission's attestation, with the reason a signature is invalid", async () => {
+    const submission = { submission_id: "s", round_id: "r", created_at: 0, current_version: true, received: true, answers: [], annotations: [] };
+    const daemon = await startStubDaemon(() => ({ body: { item: rule, moves: [], submissions: [
+      { ...submission, ordinal: 1, attestation: { state: "unattested", reason: "checkpoint" } },
+      { ...submission, ordinal: 2, attestation: { state: "signed", fingerprint: "SHA256:x", credential_id: "c", issued_at: 0 } },
+      { ...submission, ordinal: 3, attestation: { state: "invalid", reason: "The signature does not verify over the statement." } },
+    ] } }));
+    try {
+      const shown = await runCli(["agenda", "show", "2"], { env: daemon.env });
+      expect(shown.status, shown.stderr).toBe(0);
+      expect(shown.stdout.split("\n").filter((line) => line.startsWith("submission")).map((line) => line.split(", ").slice(0, 2).join(", "))).toEqual([
+        "submission 1, unattested", "submission 2, signed", "submission 3, invalid (The signature does not verify over the statement.)",
+      ]);
     } finally {
       await daemon.close();
     }

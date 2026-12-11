@@ -78,6 +78,25 @@ export const AGENDA_SCHEMA = {
   )`,
   ],
   agendaItems: agendaItemsTable,
+  /**
+   * A signed agenda accepts only submissions the operator signed. Only a named
+   * agenda is signed, and the property is fixed when the agenda is created.
+   */
+  signed: [
+    "ALTER TABLE agendas ADD COLUMN signed INTEGER NOT NULL DEFAULT 0 CHECK(signed IN (0, 1) AND (signed = 0 OR name IS NOT NULL))",
+    `CREATE TRIGGER agendas_signed_immutable
+      BEFORE UPDATE OF signed ON agendas WHEN NEW.signed IS NOT OLD.signed BEGIN
+        SELECT RAISE(ABORT, 'An agenda is signed or not from its creation');
+      END`,
+    `CREATE TRIGGER agenda_signed_submissions
+      BEFORE INSERT ON briefing_submissions
+      WHEN NEW.attestation_kind != 'operator_statement' AND EXISTS (
+        SELECT 1 FROM review_rounds r JOIN agenda_items i ON i.id = r.agenda_item_id JOIN agendas a ON a.id = i.agenda_id
+          WHERE r.id = NEW.round_id AND a.signed = 1
+      ) BEGIN
+        SELECT RAISE(ABORT, 'A signed agenda accepts only signed submissions');
+      END`,
+  ],
   objects: [
     "CREATE INDEX idx_agenda_attachments_session ON agenda_attachments(provider, provider_session_id, seq)",
     "CREATE INDEX idx_agenda_attachments_agenda ON agenda_attachments(agenda_id, seq)",

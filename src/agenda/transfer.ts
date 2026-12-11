@@ -6,7 +6,7 @@ import type { Db } from "../db.js";
 import { resolveSessionRef } from "../entity-refs.js";
 import type { Result } from "../tags/tag.js";
 import {
-  agendaHolder, agendaIdByName, agendaSessionOf, agendaSessionRef, agendaView, attachSession, createAgenda, ensureSessionAgenda,
+  agendaHolder, agendaIdByName, agendaSessionOf, agendaSigned, agendaSessionRef, agendaView, attachSession, createAgenda, ensureSessionAgenda,
   sameSession, sessionAgendaId,
 } from "./agendas.js";
 import { raiseHandNotice, raiseUnreceived } from "./delivery.js";
@@ -99,14 +99,18 @@ function takeTarget(db: Db, target: string): Result<TakeTarget, AgendaItemError>
 /**
  * `take <target>...`: in order, takes each agenda named, or moves each item
  * named into the caller's agenda. `named` takes the agenda of that name,
- * creating it on first use.
+ * creating it on first use, signed when `signed` is set.
  */
 export function takeAgenda(db: Db, session: AgendaSession, mover: AgendaActor,
-  request: { targets: string[] } | { named: string }, now: number): Result<AgendaTransfer, AgendaItemError> {
+  request: { targets: string[] } | { named: string; signed?: boolean }, now: number): Result<AgendaTransfer, AgendaItemError> {
   return db.transaction((): Result<AgendaTransfer, AgendaItemError> => {
     const moves = noMoves();
     if ("named" in request) {
-      const agendaId = agendaIdByName(db, request.named) ?? createAgenda(db, request.named, now);
+      const existing = agendaIdByName(db, request.named);
+      if (existing && request.signed && !agendaSigned(db, existing)) {
+        return failure("invalid_target", `Agenda ${request.named} exists and is not signed; an agenda is signed from its creation.`);
+      }
+      const agendaId = existing ?? createAgenda(db, request.named, now, request.signed ?? false);
       take(db, moves, session, agendaId, mover, now);
       return done(db, session, agendaId, moves, now);
     }

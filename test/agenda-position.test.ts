@@ -42,7 +42,7 @@ beforeEach(() => {
   woken = [];
   const turns = new AgendaTurns();
   registerSessionRoutes(router, new SessionRegistry(db));
-  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, turns, async (session) => { woken.push(session.provider_session_id); });
+  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, turns, async (session) => { woken.push(session.provider_session_id); }, null);
   const noRoute = async () => ({ ok: false as const, error: { code: "no_route" as const } });
   registerNoticeRoutes(router, new NoticeLog(db, () => null, () => null), db, { reconciler: new WakeReconciler({ db,
     routes: new WakeRouteStore(), executors: { claude: noRoute, codex: noRoute, antigravity: noRoute },

@@ -35,7 +35,7 @@ beforeEach(() => {
   db = migratedMemoryDb();
   setDb(db);
   router = new Router();
-  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), "http://localhost", new AgendaTurns(), async () => undefined);
+  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), "http://localhost", new AgendaTurns(), async () => undefined, null);
 });
 
 afterEach(() => {

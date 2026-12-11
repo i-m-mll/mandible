@@ -11,6 +11,7 @@ import type { BlockType, ConversationSource, Role } from "./parsers/types.js";
 import type { LedgerIssueResolution, LedgerIssueStatus } from "./ledger/types.js";
 import type { TaggedRow } from "./tags/tag.js";
 import type { BriefingDirective } from "./feedback/briefing-directives.js";
+import type { SubmissionAttestationView } from "./feedback/review-attestation.js";
 
 export type { BlockType, ConversationSource, Role };
 
@@ -935,11 +936,14 @@ export const AGENDA_NAME = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "an a
  * The container agenda items belong to. A session writes to the agenda of its
  * latest attachment; the holder is the session whose latest attachment names
  * the agenda, most recent first, and is null when every session that took it
- * has since taken another. A named agenda outlives the runs that take it.
+ * has since taken another. A named agenda outlives the runs that take it. A
+ * signed agenda, which is named, accepts only submissions the user signed; the
+ * property is fixed when the agenda is created.
  */
 export type Agenda = {
   id: string;
   name: string | null;
+  signed: boolean;
   holder: AgendaSession | null;
   created_at: number;
 };
@@ -1050,12 +1054,14 @@ export type AgendaItemVersion = {
   submitted_at: number | null;
 };
 
-/** One frozen submission on an item, with what it held. */
+/** One frozen submission on an item, with what it held and how it is attested. */
 export type AgendaItemSubmissionDetail = AgendaItemSubmission & {
   /** Whether the round is the item's current version. */
   current_version: boolean;
   /** Whether a session notice that carried it was delivered. */
   received: boolean;
+  /** `signed` by the user's approval key, `unattested` (an unsigned checkpoint), or `invalid`; verified when read. */
+  attestation: SubmissionAttestationView;
   answers: Array<{ key: string; value: FeedbackResponseValue }>;
   annotations: Array<Pick<AgendaItemAnnotation, "annotation_event_id" | "kind" | "quote" | "body" | "replacement_text">>;
 };
@@ -1148,11 +1154,12 @@ export const AGENDA_ITEM_CLOSE_REQUEST = z.object({
  * `POST /api/agenda/take`: take an agenda, or move items into the caller's
  * agenda. Each target is an item ref (`agenda-item:<id>`), an agenda's name, or a
  * session ref, whose agenda is taken; `named` takes the agenda of that name,
- * creating it on first use.
+ * creating it on first use, signed when `signed` is set. `signed` on an
+ * existing agenda that is not signed is refused.
  */
 export const AGENDA_TAKE_REQUEST = z.union([
   z.object({ targets: z.array(z.string().trim().min(1)).min(1) }).strict(),
-  z.object({ named: AGENDA_NAME }).strict(),
+  z.object({ named: AGENDA_NAME, signed: z.boolean().optional() }).strict(),
 ]);
 export type AgendaTakeRequest = z.infer<typeof AGENDA_TAKE_REQUEST>;
 
@@ -1213,7 +1220,7 @@ export type AgendaItemProject = { id: string; project_key: string; display_name:
 
 /** An item in the cross-session read, with where it stands. */
 export type AgendaListedItem = AgendaItem & {
-  agenda: { id: string; name: string | null };
+  agenda: { id: string; name: string | null; signed: boolean };
   holder: AgendaHolderPresence | null;
   /** The project of the latest session to take the item's agenda, from that session's conversation. */
   project: AgendaItemProject | null;

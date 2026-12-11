@@ -11,7 +11,7 @@ import { readRoutes, type RouteParams } from "../read-routes.js";
 import { currentRequestOrigin } from "../request-origin.js";
 import type { RequestLike, ResponseLike, RouteRegistrar } from "../server.js";
 import { agendaSessionOf, agendaSessionRef, sessionAgendaId } from "../agenda/agendas.js";
-import { agendaItemSubmissions, agendaItemVersions } from "../agenda/item-review.js";
+import { agendaItemVersions, attestedAgendaItemSubmissions } from "../agenda/item-review.js";
 import {
   addAgendaItem, agendaItemMoves, closeAgendaItem, editAgendaItem, itemRowById, pinAgendaItem, readableItem, reopenAgendaItem, toItem,
   type ItemScope,
@@ -21,6 +21,8 @@ import {
 } from "../agenda/review-actions.js";
 import { handAgenda, resolveAgendaSession, takeAgenda, type AgendaTransfer } from "../agenda/transfer.js";
 import type { AgendaTurns } from "../agenda/turn-check.js";
+import type { OperatorSigningAuthority } from "../operator-signing/authority.js";
+import { sendSigningRefusal } from "../operator-signing/http.js";
 import { broadcast } from "../sse.js";
 import { getOperatorId } from "../users/store.js";
 import type { Result } from "../tags/tag.js";
@@ -83,6 +85,7 @@ const itemParam = (req: RequestLike) => decodeURIComponent(req.params.item ?? ""
 /** The caller's agenda, the items its agents author there, taking and handing agendas, and the user's review of items. */
 export function registerAgendaRoutes(
   server: RouteRegistrar, db: Db, reader: LedgerReader, publicOrigin: string, turns: AgendaTurns, wake: AgendaWake,
+  signing: OperatorSigningAuthority | null,
 ): void {
   const reads = readRoutes(server, reader);
   const overviewParams = (): RouteParams<LedgerReadParams<"overview">> => {
@@ -132,14 +135,15 @@ export function registerAgendaRoutes(
     sendItem(res, addAgendaItem(db, self.value.session, self.value.agent_ref, body.data, Date.now()), 201);
   }, { operation: { id: "post:/api/agenda/items", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
 
-  server.get("/api/agenda/items/:item", (req, res) => {
+  server.get("/api/agenda/items/:item", async (req, res) => {
     const self = caller();
     const scope: ItemScope = self.ok ? agentScope(db, self.value) : { kind: "user" };
     const row = readableItem(db, scope, itemParam(req));
     if (!row.ok) { refuse(res, row.error); return; }
     const item = toItem(db, row.value);
     sendJson(res, 200, {
-      item, submissions: agendaItemSubmissions(db, item), moves: agendaItemMoves(db, item.id), versions: agendaItemVersions(db, item, getOperatorId(db)),
+      item, submissions: await attestedAgendaItemSubmissions(db, item), moves: agendaItemMoves(db, item.id),
+      versions: agendaItemVersions(db, item, getOperatorId(db)),
     } satisfies AgendaItemResponse);
   }, { operation: { id: "get:/api/agenda/items/:item", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
@@ -202,13 +206,13 @@ export function registerAgendaRoutes(
     sendTransfer(res, handAgenda(db, { kind: "agent", session: self.value.session, agent_ref: self.value.agent_ref }, body.data, Date.now()), wake);
   }, { operation: { id: "post:/api/agenda/hand", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
 
-  registerAgendaUserRoutes(server, db, wake);
+  registerAgendaUserRoutes(server, db, signing, wake);
 }
 
 const userRequired: AgendaItemError = { code: "user_required", error: "Only the user reviews an agenda item." };
 
 /** The user's review of items: annotations, answers, and the one submit across items. */
-function registerAgendaUserRoutes(server: RouteRegistrar, db: Db, wake: AgendaWake): void {
+function registerAgendaUserRoutes(server: RouteRegistrar, db: Db, signing: OperatorSigningAuthority | null, wake: AgendaWake): void {
   const reviewWrite = (apply: (reviewer: string, ref: string, body: unknown) => Result<string, AgendaItemError> | null) =>
     (req: RequestLike, res: ResponseLike) => {
       if (!isUserRequest(db, req)) { refuse(res, userRequired); return; }
@@ -238,17 +242,21 @@ function registerAgendaUserRoutes(server: RouteRegistrar, db: Db, wake: AgendaWa
     sendItem(res, userAddRule(db, body.data, (ref) => resolveAgendaSession(db, ref), Date.now()), 201);
   }, { operation: { id: "post:/api/agenda/rules", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "deny" });
 
-  server.post("/api/agenda/submit", (req, res) => {
+  server.post("/api/agenda/submit", async (req, res) => {
     if (!isUserRequest(db, req)) { refuse(res, userRequired); return; }
     const body = AGENDA_SUBMIT_REQUEST.safeParse(readBody(req));
     if (!body.success) { invalid(res, body.error); return; }
-    const result = submitAgendaReview(db, req.client_identity!.user_id, body.data.pending, Date.now());
-    if (!result.ok) { refuse(res, result.error); return; }
+    const result = await submitAgendaReview(db, signing, req.client_identity!.user_id, body.data.pending, req.signal);
+    if (!result.ok) {
+      if (result.error.kind === "signature") sendSigningRefusal(res, result.error.refusal);
+      else refuse(res, result.error.error);
+      return;
+    }
     for (const itemId of new Set(result.value.response.submissions.map((submission) => submission.item_id))) {
       const row = itemRowById(db, itemId);
       if (row) changed(row.agenda_id, itemId);
     }
     for (const holder of result.value.holders) void wake(holder);
     sendJson(res, 201, result.value.response);
-  }, { operation: { id: "post:/api/agenda/submit", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "deny" });
+  }, { operation: { id: "post:/api/agenda/submit", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write"] : ["ledger:write", "auth:credentials"], requestSchema: null, reportingCategory: "api" }, fileRpc: "deny" });
 }

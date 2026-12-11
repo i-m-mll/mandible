@@ -33,7 +33,7 @@ beforeEach(() => {
   router = authenticatedTestRouter(operator);
   woken = [];
   registerSessionRoutes(router, new SessionRegistry(db));
-  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, new AgendaTurns(), async (session) => { woken.push(session.provider_session_id); });
+  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, new AgendaTurns(), async (session) => { woken.push(session.provider_session_id); }, null);
   db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, session_id, is_sidechain)
     VALUES ('main-row', 'claude_code', 'hash', 0, 'main', '2026-10-01T10:00:00Z', ?, 0)`).run(SESSION);
 });

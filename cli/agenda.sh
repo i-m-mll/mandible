@@ -69,7 +69,7 @@ SUBMISSION_JQ="$AGE_JQ"'
   def value: if has("verdict") then .verdict elif has("option_key") then .option_key
     elif has("option_keys") then (.option_keys | join(", ")) elif has("rating") then "\(.rating) of 5" else .text end;
   "",
-  "submission \(.ordinal), \(.created_at | age) ago\(if .current_version then "" else ", on an earlier version" end)\(if .received then "" else ", not yet received by a session" end):",
+  "submission \(.ordinal), \(.attestation.state)\(if .attestation.state == "invalid" then " (\(.attestation.reason))" else "" end), \(.created_at | age) ago\(if .current_version then "" else ", on an earlier version" end)\(if .received then "" else ", not yet received by a session" end):",
   (.answers[] | "  answered \(.key): \(.value | value)"),
   (.annotations[] | if .kind == "comment" then "  commented on \"\(.quote)\": \(.body)"
     else "  suggested replacing \"\(.quote)\" with \"\(.replacement_text)\"\(if .body then ": \(.body)" else "" end)" end)
@@ -192,16 +192,16 @@ print_transfer() {
   if (( json )); then printf '%s\n' "$response" | jq .; return; fi
   printf '%s\n' "$response" | jq -r "$RULE_JQ"'
     (.moved[] | "item \(.from.ordinal) of agenda \(.from.agenda_id) -> item \(.item.ordinal)\t\(.item.title)"),
-    "agenda \(.agenda.id)\(if .agenda.name then " (\(.agenda.name))" else "" end), held by \(if .agenda.holder then "\(.agenda.holder.provider):\(.agenda.holder.provider_session_id)" else "no session" end)",
+    "agenda \(.agenda.id)\(if .agenda.name then " (\(.agenda.name)\(if .agenda.signed then ", signed" else "" end))" else "" end), held by \(if .agenda.holder then "\(.agenda.holder.provider):\(.agenda.holder.provider_session_id)" else "no session" end)",
     (if (.rules | length) > 0 then "", "Rules, in force until the user withdraws them:", (.rules[] | rule_text) else empty end)'
 }
 
 cmd_take() {
-  local named="" json=0 binding payload
+  local named="" signed=0 json=0 binding payload
   local -a targets=()
-  binding=$(mandible_bind_arguments "agenda.take" '{"named":{"option":"named"},"json":{"option":"json","constant":"1"},"targets":{"rest":0}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "agenda.take" '{"named":{"option":"named"},"signed":{"option":"signed","constant":"1"},"json":{"option":"json","constant":"1"},"targets":{"rest":0}}' "$@") || return $?
   eval "$binding"
-  if [[ -n "$named" ]]; then payload="$(jq -n --arg named "$named" '{named:$named}')"
+  if [[ -n "$named" ]]; then payload="$(jq -n --arg named "$named" --argjson signed "$signed" '{named:$named} + (if $signed == 1 then {signed:true} else {} end)')"
   else payload="$(jq -n '{targets:$ARGS.positional}' --args ${targets[@]+"${targets[@]}"})"; fi
   print_transfer "$json" "$(call POST /api/agenda/take "$payload")"
 }

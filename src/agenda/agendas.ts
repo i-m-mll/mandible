@@ -37,19 +37,25 @@ export function agendaHolder(db: Db, agendaId: string): AgendaSession | null {
 }
 
 export function agendaView(db: Db, agendaId: string): Agenda {
-  const row = db.prepare("SELECT id, name, created_at FROM agendas WHERE id = ?").get(agendaId) as Omit<Agenda, "holder"> | undefined;
+  const row = db.prepare("SELECT id, name, signed, created_at FROM agendas WHERE id = ?").get(agendaId) as
+    (Omit<Agenda, "holder" | "signed"> & { signed: number }) | undefined;
   if (!row) throw new Error(`Agenda ${agendaId} does not exist`);
-  return { ...row, holder: agendaHolder(db, agendaId) };
+  return { ...row, signed: row.signed === 1, holder: agendaHolder(db, agendaId) };
 }
 
 export function agendaIdByName(db: Db, name: string): string | null {
   return (db.prepare("SELECT id FROM agendas WHERE name = ?").get(name) as { id: string } | undefined)?.id ?? null;
 }
 
-/** Creates an agenda, numbered from 1. */
-export function createAgenda(db: Db, name: string | null, now: number): string {
+/** Whether the agenda accepts only signed submissions. */
+export function agendaSigned(db: Db, agendaId: string): boolean {
+  return (db.prepare("SELECT signed FROM agendas WHERE id = ?").get(agendaId) as { signed: number } | undefined)?.signed === 1;
+}
+
+/** Creates an agenda, numbered from 1; only a named agenda can be signed. */
+export function createAgenda(db: Db, name: string | null, now: number, signed = false): string {
   const id = randomUUID();
-  db.prepare("INSERT INTO agendas (id, name, last_ordinal, created_at) VALUES (?, ?, 0, ?)").run(id, name, now);
+  db.prepare("INSERT INTO agendas (id, name, last_ordinal, created_at, signed) VALUES (?, ?, 0, ?, ?)").run(id, name, now, signed ? 1 : 0);
   return id;
 }
 

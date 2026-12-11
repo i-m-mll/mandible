@@ -2,6 +2,7 @@ import type {
   FeedbackResponseValue, AgendaItemAnnotation, AgendaItemAnswer, AgendaItemReview, AgendaItemSubmissionDetail, AgendaItemVersion, AgendaReviewPending,
 } from "../contracts.js";
 import type { Db } from "../db.js";
+import { submissionAttestation } from "../feedback/review-attestation.js";
 import { agendaItemReviewRound } from "./review.js";
 
 type ItemVersion = { id: string; title: string; body: string };
@@ -102,8 +103,11 @@ export function agendaItemVersions(db: Db, item: ItemVersion, reviewer: string |
   }));
 }
 
+/** A submission on an item as its rows hold it, before its attestation is verified. */
+export type AgendaItemSubmissionRecord = Omit<AgendaItemSubmissionDetail, "attestation">;
+
 /** Every submission on the item's rounds, oldest first, with the answers and annotations each froze. */
-export function agendaItemSubmissions(db: Db, item: ItemVersion): AgendaItemSubmissionDetail[] {
+export function agendaItemSubmissions(db: Db, item: ItemVersion): AgendaItemSubmissionRecord[] {
   const current = agendaItemReviewRound(item).id;
   const rows = db.prepare(`SELECT s.id AS submission_id, s.round_id, s.ordinal, s.created_at,
       EXISTS (SELECT 1 FROM agenda_submission_notices l JOIN notifications n ON n.id = l.notification_id
@@ -126,4 +130,9 @@ export function agendaItemSubmissions(db: Db, item: ItemVersion): AgendaItemSubm
       .map(({ key, value_json }) => ({ key, value: JSON.parse(value_json) as FeedbackResponseValue })),
     annotations: annotations.all(row.submission_id) as AgendaItemSubmissionDetail["annotations"],
   }));
+}
+
+/** Every submission on the item's rounds, as `agendaItemSubmissions`, each with its verified attestation. */
+export async function attestedAgendaItemSubmissions(db: Db, item: ItemVersion): Promise<AgendaItemSubmissionDetail[]> {
+  return Promise.all(agendaItemSubmissions(db, item).map(async (record) => ({ ...record, attestation: await submissionAttestation(db, record.submission_id) })));
 }
