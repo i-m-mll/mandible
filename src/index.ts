@@ -371,7 +371,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   const reaperTimer = new ReaperTimer(sessionRegistry, logger);
   registerSessionRoutes(router, sessionRegistry);
   registerAgendaRoutes(router, db, ledgerReader, instance.public_origin, agendaTurns,
-    (session) => wakeReconciler.evaluate(session.provider, session.provider_session_id));
+    (session) => wakeReconciler.evaluate(session.provider, session.provider_session_id), operatorSigning);
 
   registerGraphRoutes(router, ledgerReader);
   registerProviderRoutes(router, ledgerReader);

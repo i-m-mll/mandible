@@ -58,7 +58,7 @@ export function agendaListing(db: Db, query: AgendaListingQuery): { ok: true; va
     const agenda = facts.get(item.agenda_id)!;
     return {
       ...item,
-      agenda: { id: item.agenda_id, name: agenda.name },
+      agenda: { id: item.agenda_id, name: agenda.name, signed: agenda.signed },
       holder: agenda.holder,
       project: agenda.latest ? projects.get(sessionKey(agenda.latest)) ?? null : null,
     };

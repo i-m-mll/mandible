@@ -1,4 +1,5 @@
 import type { Migration } from "./db-migrations.js";
+import { AGENDA_SCHEMA } from "./agenda/schema.js";
 
 /**
  * Which session notices carried which agenda item submissions. A submission is
@@ -34,4 +35,19 @@ export const AGENDA_SUBMISSION_NOTICES_MIGRATION: Migration = {
   version: 296,
   name: "agenda_submission_notices",
   statements: [...AGENDA_SUBMISSION_NOTICES, LINK_STORED_NOTICES],
+};
+
+/**
+ * One operator statement attests at most one submission of a round. A
+ * statement may name several submissions, of different rounds, which one
+ * Touch ID match signs together; each verifies by its membership.
+ */
+export const SUBMISSION_EVIDENCE_INDEX = `CREATE UNIQUE INDEX uq_briefing_submissions_attestation_evidence
+    ON briefing_submissions(attestation_evidence_id, round_id) WHERE attestation_evidence_id IS NOT NULL`;
+
+/** Agendas gain the signed property, every existing agenda unsigned, and one statement can attest several submissions. */
+export const SIGNED_AGENDAS_MIGRATION: Migration = {
+  version: 297,
+  name: "signed_agendas",
+  statements: [...AGENDA_SCHEMA.signed, "DROP INDEX uq_briefing_submissions_attestation_evidence", SUBMISSION_EVIDENCE_INDEX],
 };

@@ -5,7 +5,8 @@ import type { BriefingDirective } from "../feedback/briefing-directives.js";
 import type { NotificationSubjectKind } from "../notices/contract.js";
 import { broadcast } from "../sse.js";
 import { agendaHolder, agendaSessionRef } from "./agendas.js";
-import { agendaItemSubmissions } from "./item-review.js";
+import { storedAttestationState } from "../feedback/review-attestation.js";
+import { agendaItemSubmissions, type AgendaItemSubmissionRecord } from "./item-review.js";
 import type { ItemRow } from "./items.js";
 import { agendaItemDirectives } from "./review.js";
 
@@ -79,10 +80,10 @@ function owedTo(db: Db, session: AgendaSession, submissionIds: readonly string[]
 }
 
 /** What one submission held, as the notice that carries it again tells it. */
-function submissionLines(detail: ReturnType<typeof agendaItemSubmissions>[number], directives: readonly BriefingDirective[]): string[] {
+function submissionLines(db: Db, detail: AgendaItemSubmissionRecord, directives: readonly BriefingDirective[]): string[] {
   const directive = (key: string) => detail.current_version ? directives.find((entry) => entry.key === key) : undefined;
   return [
-    `- submission ${detail.ordinal}${detail.current_version ? "" : " (on an earlier version)"}:`,
+    `- submission ${detail.ordinal} (${detail.current_version ? "" : "on an earlier version, "}${storedAttestationState(db, detail.submission_id)}):`,
     ...detail.answers.map((answer) => `  answered ${answer.key}: ${answerText(answer.value, directive(answer.key))}`),
     ...detail.annotations.map((note) => note.kind === "comment"
       ? `  commented on ${quoted(note.quote)}: ${note.body}`
@@ -108,7 +109,7 @@ export function raiseUnreceived(db: Db, agendaId: string, rows: readonly ItemRow
     if (pending.size === 0) return [];
     carried.push(...pending);
     const details = agendaItemSubmissions(db, row).filter((detail) => pending.has(detail.submission_id));
-    return [[`Item ${row.ordinal}, ${quoted(row.title)}:`, excerpt(row.body), ...details.flatMap((detail) => submissionLines(detail, agendaItemDirectives(row)))]
+    return [[`Item ${row.ordinal}, ${quoted(row.title)}:`, excerpt(row.body), ...details.flatMap((detail) => submissionLines(db, detail, agendaItemDirectives(row)))]
       .filter((line) => line !== "").join("\n")];
   });
   if (carried.length === 0) return null;
