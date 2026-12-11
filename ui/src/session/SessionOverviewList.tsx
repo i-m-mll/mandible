@@ -19,6 +19,7 @@ import { Composer } from '../components/shared/Composer';
 import { ContextualAction } from '../components/shared/ContextualAction';
 import { DetailPaneIconAction } from '../components/shared/DetailPaneIconAction';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
+import { SignedActionNotice, SignedActionPending, signedActionTip, useSignedActions } from '../components/shared/SignedAction';
 import { DisclosureChevronIcon } from '../components/shared/DisclosureChevronIcon';
 import {
   DocumentCommentSurface, useDocumentComments, type DocumentCommentSelection, type DocumentCommentThread,
@@ -382,6 +383,7 @@ export function SessionOverviewList({ overview, focusItem = null }: {
 }): JSX.Element {
   const fold = useSidebarFold('session-overview');
   const review = useOverviewReview(overview);
+  const signed = useSignedActions();
   const list = useRef<HTMLDivElement>(null);
   const focused = focusItem ? overview.items.find(item => item.id === focusItem) ?? null : null;
   useEffect(() => {
@@ -406,14 +408,23 @@ export function SessionOverviewList({ overview, focusItem = null }: {
     );
   }
   const unsent = review.pending.reduce((count, round) => count + round.members.length, 0);
+  const signedSend = overview.agenda?.signed === true;
+  const sendKey = `send:${review.sessionRef}`;
   const send = review.pending.length > 0 ? (
-    <DetailPaneIconAction className="briefing-send" label={unsent > 0 ? `Send (${unsent})` : 'Send'} aria-busy={review.busy}
-      aria-disabled={review.busy} onClick={() => {
-        if (!review.busy) void review.act(() => submitAgendaReview(review.pending)).catch(() => undefined);
-      }}>
-      <Icon name="chatSubmit" />
-      {unsent > 0 && <span className="sidebar-search-filter__badge" aria-hidden="true">{unsent}</span>}
-    </DetailPaneIconAction>
+    <>
+      <DetailPaneIconAction className="briefing-send" label={signedSend ? signedActionTip('send') : unsent > 0 ? `Send (${unsent})` : 'Send'}
+        aria-busy={review.busy} aria-disabled={review.busy} onClick={() => {
+          if (review.busy) return;
+          const pending = review.pending;
+          void review.act(() => signedSend
+            ? signed.run(sendKey, 'send', signal => submitAgendaReview(pending, signal))
+            : submitAgendaReview(pending)).catch(() => undefined);
+        }}>
+        <Icon name="chatSubmit" />
+        {unsent > 0 && <span className="sidebar-search-filter__badge" aria-hidden="true">{unsent}</span>}
+      </DetailPaneIconAction>
+      <SignedActionPending state={signed.states.get(sendKey)} onCancel={() => signed.cancel(sendKey)} />
+    </>
   ) : null;
   const addRule = (
     <DetailPaneIconAction label="Add rule" aria-pressed={composing} onClick={() => setComposing(current => !current)}>
@@ -427,6 +438,7 @@ export function SessionOverviewList({ overview, focusItem = null }: {
   return (
     <div className="session-overview-list" ref={list}>
       {review.error && <DetailPaneNotice severity="error" density="compact" placement="inline">{review.error}</DetailPaneNotice>}
+      <SignedActionNotice state={signed.states.get(sendKey)} source="agenda:signed-send" onDismiss={() => signed.dismiss(sendKey)} />
       <GroupedReferenceList groups={groups} fold={fold} />
     </div>
   );

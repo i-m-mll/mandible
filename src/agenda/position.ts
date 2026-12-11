@@ -8,7 +8,7 @@ import { allOpenItemRows, type ItemRow } from "./items.js";
 import { agendaItemReviewRound } from "./review.js";
 
 /** What an item's position needs of its agenda: its name, holder, and the latest session to take it. */
-export type AgendaFacts = { name: string | null; holder: AgendaHolderPresence | null; latest: AgendaSession | null };
+export type AgendaFacts = { name: string | null; signed: boolean; holder: AgendaHolderPresence | null; latest: AgendaSession | null };
 
 /**
  * The facts of each agenda. The holder is the session whose latest attachment
@@ -18,8 +18,8 @@ export type AgendaFacts = { name: string | null; holder: AgendaHolderPresence | 
  */
 export function agendaFacts(db: Db, agendaIds: Iterable<string>): Map<string, AgendaFacts> {
   const ids = JSON.stringify([...new Set(agendaIds)]);
-  const agendas = db.prepare("SELECT id, name FROM agendas WHERE id IN (SELECT value FROM json_each(?))").all(ids) as
-    Array<{ id: string; name: string | null }>;
+  const agendas = db.prepare("SELECT id, name, signed FROM agendas WHERE id IN (SELECT value FROM json_each(?))").all(ids) as
+    Array<{ id: string; name: string | null; signed: number }>;
   // SQLite takes a bare column from the row that gives MAX its value.
   const holders = new Map((db.prepare(`WITH latest AS (
       SELECT provider, provider_session_id, agenda_id, MAX(seq) AS seq FROM agenda_attachments GROUP BY provider, provider_session_id)
@@ -30,10 +30,11 @@ export function agendaFacts(db: Db, agendaIds: Iterable<string>): Map<string, Ag
       WHERE agenda_id IN (SELECT value FROM json_each(?)) GROUP BY agenda_id`).all(ids) as Array<AgendaSession & { agenda_id: string }>)
     .map(({ agenda_id, provider, provider_session_id }) => [agenda_id, { provider, provider_session_id }]));
   const gone = goneSessions(db, [...holders.values()]);
-  return new Map(agendas.map(({ id, name }) => {
+  return new Map(agendas.map(({ id, name, signed }) => {
     const holder = holders.get(id);
     return [id, {
       name,
+      signed: signed === 1,
       holder: holder ? { session: holder, agent_ref: agendaSessionRef(holder), gone: gone.has(sessionKey(holder)) } : null,
       latest: latest.get(id) ?? null,
     }];

@@ -47,7 +47,7 @@ beforeEach(() => {
   registerSessionRoutes(router, new SessionRegistry(db));
   registerSpacesRoutes(router);
   const turns = new AgendaTurns();
-  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, turns, async () => undefined);
+  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, turns, async () => undefined, null);
   const noRoute = async () => ({ ok: false as const, error: { code: "no_route" as const } });
   registerNoticeRoutes(router, new NoticeLog(db, () => null, () => null), db, { reconciler: new WakeReconciler({ db,
     routes: new WakeRouteStore(), executors: { claude: noRoute, codex: noRoute, antigravity: noRoute },
@@ -133,7 +133,7 @@ describe("agenda take and hand", () => {
   /** The user answers item `ordinal` of `agent`'s agenda and sends it, as the agenda view does. */
   async function answerAndSend(agent: AmbientProviderIdentity, ordinal: number) {
     const asUser = authenticatedTestRouter(setupOperator(db, { display_name: "Operator", email: "op@example.test" }));
-    registerAgendaRoutes(asUser, db, inlineLedgerReader(() => db), ORIGIN, new AgendaTurns(), async () => undefined);
+    registerAgendaRoutes(asUser, db, inlineLedgerReader(() => db), ORIGIN, new AgendaTurns(), async () => undefined, null);
     const user = async (url: string, body: unknown) => (await asUser.invoke({ method: "POST", url, body })) as { status: number; body: any };
     const item = (await agendaOf(agent)).items.find((entry: any) => entry.ordinal === ordinal);
     expect((await user(`/api/agenda/items/agenda-item:${item.id}/answers`, { round_id: item.round_id, key: "go",

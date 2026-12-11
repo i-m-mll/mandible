@@ -2873,7 +2873,10 @@
         "items": [
           {"kind": "choice","items": [
             {"kind": "repeat","min": 1,"item": {"kind": "argument","hint": "a session ref, an agenda's name, or agenda-item:<id>","name": "target","value": {"type": "string"}}},
-            {"kind": "option","hint": "take the agenda of this name, creating it on first use","names": ["--named"],"values": [{"kind": "argument","name": "name","value": {"type": "string"}}]}
+            {"kind": "sequence","items": [
+              {"kind": "option","hint": "take the agenda of this name, creating it on first use","names": ["--named"],"values": [{"kind": "argument","name": "name","value": {"type": "string"}}]},
+              {"kind": "optional","item": {"kind": "option","hint": "create the agenda signed: it accepts only answers the user signs with Touch ID","names": ["--signed"],"values": []}}
+            ]}
           ]},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
         ]

@@ -4,7 +4,7 @@ import { TAG_SCHEMA_STATEMENTS } from "./tags/schema.js";
 import { AGENDA_SCHEMA } from "./agenda/schema.js";
 import { ISSUE_SEARCH_TABLE_SQL } from "./ledger/issue-search.js";
 import { WORK_UNIT_HOLDER_INDEXES } from "./work-unit-holders.js";
-import { AGENDA_SUBMISSION_NOTICES } from "./db-migrations-agenda-delivery.js";
+import { AGENDA_SUBMISSION_NOTICES, SUBMISSION_EVIDENCE_INDEX } from "./db-migrations-agenda-delivery.js";
 import { PROTECTED_BRANCHES_RULE_INDEX, PROTECTED_BRANCHES_TABLE } from "./db-migrations-protection-anchors.js";
 
 /**
@@ -17,7 +17,7 @@ import { PROTECTED_BRANCHES_RULE_INDEX, PROTECTED_BRANCHES_TABLE } from "./db-mi
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 296;
+export const BASELINE_SCHEMA_VERSION = 297;
 
 export const REQUEST_NARRATIVE_REVISIONS_TABLE = "CREATE TABLE request_narrative_revisions (\n    request_id TEXT NOT NULL REFERENCES requests(id),\n    sha256 TEXT NOT NULL,\n    narrative TEXT NOT NULL,\n    PRIMARY KEY (request_id, sha256)\n  ) STRICT, WITHOUT ROWID";
 
@@ -461,6 +461,7 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE INDEX idx_notifications_raised ON notifications(raised_at)",
   "CREATE INDEX idx_notifications_undelivered_messages ON notifications(responsible_agent_ref)\n     WHERE delivered_at IS NULL AND subject_kind = 'message'",
   ...AGENDA_SUBMISSION_NOTICES,
+  ...AGENDA_SCHEMA.signed,
   "CREATE TABLE session_wakes (\n    id TEXT PRIMARY KEY,\n    provider TEXT NOT NULL CHECK(provider IN ('claude','codex','antigravity')),\n    session_id TEXT NOT NULL,\n    attempted_at INTEGER NOT NULL,\n    finished_at INTEGER,\n    outcome TEXT CHECK(outcome IN ('woken','no_route','route_refused','provider_not_running','not_app_thread','entry_point_failed')),\n    error TEXT,\n    cleared_at INTEGER,\n    CHECK((outcome IS NULL) = (finished_at IS NULL)),\n    CHECK(error IS NULL OR outcome NOT IN ('woken','no_route')),\n    CHECK(cleared_at IS NULL OR outcome = 'woken')\n  )",
   "CREATE INDEX idx_session_wakes_session ON session_wakes(provider, session_id, attempted_at)",
   "CREATE TABLE operator_trust_changes (\n        id               TEXT PRIMARY KEY,\n        operator_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n        kind             TEXT NOT NULL\n                           CHECK(kind IN ('approval_key_enrollment','signer_add','signer_revoke','protected_branches')),\n        authorization    TEXT NOT NULL CHECK(authorization IN ('signed','bootstrap')),\n        statement        TEXT NOT NULL,\n        signatures_json  TEXT NOT NULL\n                           CHECK(json_valid(signatures_json) AND json_type(signatures_json)='array'),\n        created_at       INTEGER NOT NULL\n      )",
@@ -532,7 +533,7 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE UNIQUE INDEX idx_conversation_source_aliases_current ON conversation_source_aliases(source_id) WHERE is_current = 1",
   "CREATE VIEW conversation_current_paths AS\n    SELECT source.conversation_id, alias.source_id, alias.id AS alias_id, alias.path, alias.availability\n      FROM conversation_source_aliases alias\n      JOIN conversation_sources source ON source.id = alias.source_id\n     WHERE alias.is_current = 1",
   "CREATE INDEX idx_conv_sidebar ON conversations(started_at, id, source, starred, block_count, project_path, cwd, title)\n    WHERE parent_conversation_id IS NULL",
-  "CREATE UNIQUE INDEX uq_briefing_submissions_attestation_evidence\n    ON briefing_submissions(attestation_evidence_id) WHERE attestation_evidence_id IS NOT NULL",
+  SUBMISSION_EVIDENCE_INDEX,
   "CREATE TRIGGER briefing_submissions_attestation_insert\n    BEFORE INSERT ON briefing_submissions BEGIN\n      SELECT CASE\n        WHEN NEW.attestation_kind = 'legacy' THEN RAISE(ABORT, 'A review submission must be attested')\n        WHEN NOT ((NEW.attestation_kind = 'operator_statement' AND NEW.attestation_evidence_id IS NOT NULL AND NEW.attestation_commit_sha IS NULL)\n          OR (NEW.attestation_kind = 'merge_commit' AND NEW.attestation_evidence_id IS NOT NULL AND NEW.attestation_commit_sha IS NOT NULL)\n          OR (NEW.attestation_kind = 'checkpoint' AND NEW.attestation_evidence_id IS NULL AND NEW.attestation_commit_sha IS NULL))\n          THEN RAISE(ABORT, 'Review submission attestation is malformed')\n        WHEN NEW.attestation_evidence_id IS NOT NULL AND NOT EXISTS (\n          SELECT 1 FROM attribution_evidence e WHERE e.id = NEW.attestation_evidence_id AND e.evidence_method = 'credential_signature')\n          THEN RAISE(ABORT, 'A signed review submission requires its signature evidence')\n        WHEN NEW.attestation_kind <> 'operator_statement' AND EXISTS (\n          SELECT 1 FROM review_rounds r WHERE r.id = NEW.round_id AND r.owner_kind = 'briefing')\n          THEN RAISE(ABORT, 'A briefing submission must be signed by the operator')\n      END;\n    END",
   "CREATE TRIGGER request_lifecycle_review_submission_attestation\n    BEFORE INSERT ON request_lifecycle_events WHEN NEW.review_submission_id IS NOT NULL BEGIN\n      SELECT CASE\n        WHEN NEW.event_type IN ('returned', 'approved') AND NOT EXISTS (SELECT 1 FROM briefing_submissions s\n          WHERE s.id = NEW.review_submission_id AND s.attestation_kind IN ('operator_statement', 'merge_commit'))\n          THEN RAISE(ABORT, 'A returned or approved request must reference a signed review submission')\n        WHEN NEW.event_type = 'revised' AND NOT EXISTS (SELECT 1 FROM briefing_submissions s\n          WHERE s.id = NEW.review_submission_id AND s.attestation_kind = 'checkpoint')\n          THEN RAISE(ABORT, 'A revised request must reference a checkpoint review submission')\n      END;\n    END",
   "CREATE TRIGGER briefing_submissions_attestation_immutable\n    BEFORE UPDATE OF attestation_kind, attestation_evidence_id, attestation_commit_sha ON briefing_submissions\n    WHEN OLD.attestation_kind IS NOT NEW.attestation_kind OR OLD.attestation_evidence_id IS NOT NEW.attestation_evidence_id\n      OR OLD.attestation_commit_sha IS NOT NEW.attestation_commit_sha\n    BEGIN SELECT RAISE(ABORT, 'Review submission attestations are immutable'); END",

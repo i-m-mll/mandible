@@ -6,11 +6,14 @@ import {
 import type { Db } from "../db.js";
 import { BriefingStoreError } from "../feedback/briefing-errors.js";
 import { appendDirectiveAnswer } from "../feedback/review-answers.js";
+import { storedAttestationState } from "../feedback/review-attestation.js";
 import {
-  appendReviewAnnotation, commitReviewSubmission, createReviewRound, prepareReviewSubmission, type ReviewActor,
+  appendReviewAnnotation, commitReviewSubmission, createReviewRound, prepareReviewSubmission, reviewSubmissionStatement,
+  type ReviewActor, type ReviewSubmissionInput, type ReviewSubmissionStatement, type SubmissionContent, type SubmissionDecision,
 } from "../feedback/review-store.js";
+import type { OperatorSigningAuthority, SigningRefusal } from "../operator-signing/authority.js";
 import type { Result } from "../tags/tag.js";
-import { ensureSessionAgenda } from "./agendas.js";
+import { agendaSigned, ensureSessionAgenda } from "./agendas.js";
 import { AGENDA_NOTICE_KINDS, answerText, linkSubmissions, quoted, raiseHolderNotice } from "./delivery.js";
 import { itemRoundStates, pendingMembers, storedItemRounds, type ItemRoundState } from "./item-review.js";
 import {
@@ -127,67 +130,142 @@ function pendingItems(db: Db, pending: readonly AgendaReviewPending[]): ItemRow[
 /** What a submit did: its submissions, and the holders it raised a waking notice to. */
 export type AgendaSubmit = { response: AgendaSubmitResponse; holders: AgendaSession[] };
 
+/** Why a submit was refused: the review is not as the view showed it, or the approval key did not sign. */
+export type AgendaSubmitRefusal = { kind: "review"; error: AgendaItemError } | { kind: "signature"; refusal: SigningRefusal };
+
+/** One round a send submits, prepared: on a signed agenda its statement is signed with the others of the send. */
+type PlannedRound = {
+  state: ItemRoundState;
+  actor: ReviewActor & { owner: AgendaItemReviewRound["owner"] };
+  input: ReviewSubmissionInput;
+  content: SubmissionContent;
+  signed: boolean;
+};
+
+/** What a send submits: per item, each of its rounds with pending changes. */
+type SendPlan = Array<{ row: ItemRow; rounds: PlannedRound[] }>;
+
+const changedSinceShown = (): Refusal => conflict("The review changed since it was shown. Look again before sending.");
+
+/**
+ * Prepares every round `expected` names, as the view showed it; `ids` gives
+ * each round the submission id an earlier plan of the same send allocated.
+ */
+function planSend(db: Db, reviewer: string, expected: readonly AgendaReviewPending[],
+  ids: ReadonlyMap<string, string> = new Map()): Result<SendPlan, AgendaItemError> {
+  const rows = pendingItems(db, expected);
+  if (!rows) return changedSinceShown();
+  const plan: SendPlan = [];
+  for (const row of rows) {
+    const signed = agendaSigned(db, row.agenda_id);
+    const rounds: PlannedRound[] = [];
+    for (const state of itemRoundStates(db, row.id, reviewer)) {
+      if (!pendingMembers(state)) continue;
+      const submitter = actor({ id: state.round.id, owner: { kind: "agenda_item", item_id: row.id } }, reviewer);
+      const input: ReviewSubmissionInput = {
+        annotationEventIds: state.annotations.map((note) => note.annotation_event_id),
+        answers: state.answers.map(({ directive_instance_id, response_event_id }) => ({ directive_instance_id, response_event_id })),
+        comparisonTargets: [{ document_binding_id: state.round.binding_id, target: null }],
+        supersedesSubmissionId: state.latest?.id ?? null,
+      };
+      const prepared = prepareReviewSubmission(db, submitter, input, ids.get(state.round.id));
+      if (!prepared.ok) return changedSinceShown();
+      rounds.push({ state, actor: submitter, input, content: prepared.content, signed });
+    }
+    if (rounds.length > 0) plan.push({ row, rounds });
+  }
+  const actual = plan.flatMap(({ rounds }) => rounds.map(({ state }) => ({ round_id: state.round.id, members: pendingMembers(state)! })));
+  return pendingKey(actual) === pendingKey(expected) ? { ok: true, value: plan } : changedSinceShown();
+}
+
+const submitDecision = (itemId: string): SubmissionDecision => ({ owner: { kind: "agenda_item", item_id: itemId }, outcome: { kind: "submit" } });
+
+/** The statements of a plan's rounds on signed agendas, which one signature covers. */
+function signedStatements(plan: SendPlan): ReviewSubmissionStatement[] {
+  return plan.flatMap(({ row, rounds }) => rounds.filter((round) => round.signed)
+    .map((round) => reviewSubmissionStatement(round.content, submitDecision(row.id))));
+}
+
+/**
+ * Commits a plan: each round of a signed agenda attested by `evidenceId`'s
+ * statement, each other round an unsigned checkpoint, and one notice per
+ * agenda to its holder, listing each item's submissions with their attestation.
+ */
+function commitSend(db: Db, plan: SendPlan, evidenceId: string | null, now: number): AgendaSubmit {
+  const submissions: AgendaSubmitResponse["submissions"] = [];
+  const agendas = new Map<string, { carried: string[]; sections: string[] }>();
+  for (const { row, rounds } of plan) {
+    const current = agendaItemReviewRound(row).id;
+    const carried: string[] = [];
+    const lines: string[] = [];
+    for (const round of rounds) {
+      const attestation = round.signed
+        ? { kind: "operator_statement" as const, evidence_id: evidenceId!, decision: submitDecision(row.id) }
+        : { kind: "checkpoint" as const };
+      const committed = commitReviewSubmission(db, round.actor, round.input, round.content, attestation, now);
+      if (!committed.ok) throw new Error(`Agenda item round ${round.state.round.id} could not be submitted: ${committed.reason}`);
+      submissions.push({ item_id: row.id, round_id: round.state.round.id, submission_id: committed.submission.submission_id,
+        ordinal: committed.submission.ordinal });
+      carried.push(committed.submission.submission_id);
+      lines.push(...roundLines(round.state, round.state.round.id !== current));
+    }
+    const attestations = [...new Set(carried.map((id) => storedAttestationState(db, id)))].join(", ");
+    const agenda = agendas.get(row.agenda_id) ?? { carried: [], sections: [] };
+    agenda.carried.push(...carried);
+    agenda.sections.push([`Item ${row.ordinal}, ${quoted(row.title)} (${row.closed_at === null ? "" : "closed, "}${attestations}):`, ...lines].join("\n"));
+    agendas.set(row.agenda_id, agenda);
+  }
+  const holders = [...agendas].flatMap(([agendaId, { carried, sections }]) => {
+    const text = [
+      "Mandible: the user sent a review of this session's agenda items. It is a reply, not an approval.",
+      ...sections,
+      "Run `mandible agenda show <n>` for an item and its submissions.",
+    ].join("\n\n");
+    const notice = raiseHolderNotice(db, agendaId, AGENDA_NOTICE_KINDS.submission, carried[0]!, text, now);
+    if (!notice) return [];
+    linkSubmissions(db, notice.id, carried);
+    return [notice.holder];
+  });
+  return { response: { submissions }, holders };
+}
+
 /**
  * Sends everything the user has not sent on the items whose rounds `expected`
- * names, as the view showed it: one unsigned checkpoint submission per round
- * with pending changes, and one notice per agenda to its holder, listing them
- * per item.
+ * names, as the view showed it: one submission per round with pending
+ * changes, and one notice per agenda to its holder, listing them per item.
+ * Submissions on signed agendas are signed by one approval-key statement that
+ * names them all, so one Touch ID match covers the send; the others are
+ * unsigned checkpoints. A send with nothing on a signed agenda asks for no
+ * signature. As with `submitBriefingRound`, the send is prepared, signed, and
+ * committed only if current state still yields what was signed.
  */
-export function submitAgendaReview(db: Db, reviewer: string, expected: readonly AgendaReviewPending[],
-  now: number): Result<AgendaSubmit, AgendaItemError> {
-  return db.transaction((): Result<AgendaSubmit, AgendaItemError> => {
-    const rows = pendingItems(db, expected);
-    if (!rows) return conflict("The review changed since it was shown. Look again before sending.");
-    const work = rows.flatMap((row) => {
-      const states = itemRoundStates(db, row.id, reviewer).flatMap((state) => {
-        const members = pendingMembers(state);
-        return members ? [{ state, members }] : [];
-      });
-      return states.length > 0 ? [{ row, states }] : [];
+export async function submitAgendaReview(db: Db, signing: OperatorSigningAuthority | null, reviewer: string,
+  expected: readonly AgendaReviewPending[], signal?: AbortSignal, now: () => number = Date.now,
+): Promise<Result<AgendaSubmit, AgendaSubmitRefusal>> {
+  const review = (error: AgendaItemError) => ({ ok: false as const, error: { kind: "review" as const, error } });
+  const planned = db.transaction(() => planSend(db, reviewer, expected)).deferred();
+  if (!planned.ok) return review(planned.error);
+  const statements = signedStatements(planned.value);
+  if (statements.length === 0) {
+    const sent = db.transaction((): Result<AgendaSubmit, AgendaItemError> => {
+      const plan = planSend(db, reviewer, expected);
+      return plan.ok && signedStatements(plan.value).length === 0 ? { ok: true, value: commitSend(db, plan.value, null, now()) } : changedSinceShown();
+    }).immediate();
+    return sent.ok ? sent : review(sent.error);
+  }
+  const signature = (refusal: SigningRefusal) => ({ ok: false as const, error: { kind: "signature" as const, refusal } });
+  if (!signing) return signature({ code: "signing_failed", detail: "This instance has no approval signer." });
+  const ready = await signing.readyToSign();
+  if (!ready.ok) return signature(ready.error);
+  const ids = new Map(planned.value.flatMap(({ rounds }) => rounds.map((round) => [round.state.round.id, round.content.submission_id] as const)));
+  const stale = { ok: false as const, error: { code: "stale" as const, detail: "The review changed during signing; nothing was sent." } };
+  const signed = await signing.signStatement({ kind: "review_submissions", content: { submissions: statements } },
+    "send your review of Mandible agenda items", signal, (evidence) => {
+      const plan = planSend(db, reviewer, expected, ids);
+      if (!plan.ok || canonicalJson(signedStatements(plan.value)) !== canonicalJson(statements)) return stale;
+      return { ok: true, value: commitSend(db, plan.value, evidence.id, now()) };
     });
-    const actual = work.flatMap(({ states }) => states.map(({ state, members }) => ({ round_id: state.round.id, members })));
-    if (pendingKey(actual) !== pendingKey(expected)) return conflict("The review changed since it was shown. Look again before sending.");
-    const submissions: AgendaSubmitResponse["submissions"] = [];
-    const agendas = new Map<string, { carried: string[]; sections: string[] }>();
-    for (const { row, states } of work) {
-      const current = agendaItemReviewRound(row).id;
-      const start = submissions.length;
-      const lines: string[] = [];
-      for (const { state } of states) {
-        const owner = { kind: "agenda_item" as const, item_id: row.id };
-        const input = {
-          annotationEventIds: state.annotations.map((note) => note.annotation_event_id),
-          answers: state.answers.map(({ directive_instance_id, response_event_id }) => ({ directive_instance_id, response_event_id })),
-          comparisonTargets: [{ document_binding_id: state.round.binding_id, target: null }],
-          supersedesSubmissionId: state.latest?.id ?? null,
-        };
-        const submitter = actor({ id: state.round.id, owner }, reviewer);
-        const prepared = prepareReviewSubmission(db, submitter, input);
-        if (!prepared.ok) throw new Error(`Agenda item round ${state.round.id} could not be prepared: ${prepared.reason}`);
-        const committed = commitReviewSubmission(db, submitter, input, prepared.content, { kind: "checkpoint" }, now);
-        if (!committed.ok) throw new Error(`Agenda item round ${state.round.id} could not be submitted: ${committed.reason}`);
-        submissions.push({ item_id: row.id, round_id: state.round.id, submission_id: committed.submission.submission_id,
-          ordinal: committed.submission.ordinal });
-        lines.push(...roundLines(state, state.round.id !== current));
-      }
-      const agenda = agendas.get(row.agenda_id) ?? { carried: [], sections: [] };
-      agenda.carried.push(...submissions.slice(start).map((submission) => submission.submission_id));
-      agenda.sections.push([`Item ${row.ordinal}, ${quoted(row.title)}${row.closed_at === null ? "" : " (closed)"}:`, ...lines].join("\n"));
-      agendas.set(row.agenda_id, agenda);
-    }
-    const holders = [...agendas].flatMap(([agendaId, { carried, sections }]) => {
-      const text = [
-        "Mandible: the user sent a review of this session's agenda items. It is a reply, not an approval.",
-        ...sections,
-        "Run `mandible agenda show <n>` for an item and its submissions.",
-      ].join("\n\n");
-      const notice = raiseHolderNotice(db, agendaId, AGENDA_NOTICE_KINDS.submission, carried[0], text, now);
-      if (!notice) return [];
-      linkSubmissions(db, notice.id, carried);
-      return [notice.holder];
-    });
-    return { ok: true, value: { response: { submissions }, holders } };
-  }).immediate();
+  return signed.ok ? signed : signature(signed.error);
 }
 
 /** Tells the holder of a rule's agenda, at its next hook and without a wake, what the user did to the rule, with its full text. */
