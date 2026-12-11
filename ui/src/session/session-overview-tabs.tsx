@@ -14,7 +14,6 @@ import type { SessionOverviewLoad } from './useSessionOverview';
 import { attentionCount } from '../agenda/agenda-rows';
 import { AgendaSequence, closedUnfolded, useAgendaReview, useAgendaSequenceFold } from '../agenda/AgendaSequence';
 import { useAgendaListing, type AgendaListingLoad } from '../agenda/useAgendaListing';
-import type { AgendaReview } from '../agenda/AgendaSequence';
 import type { SidebarFold } from '../components/shared/sidebar-fold';
 
 /** The tabs of a session's overview, in their default order. */
@@ -44,7 +43,6 @@ export type SessionAgenda = {
   /** The session filter, once the overview has resolved the session; null before. */
   session: string | null;
   load: AgendaListingLoad;
-  review: AgendaReview;
   fold: SidebarFold;
 };
 
@@ -58,9 +56,14 @@ export function useSessionAgenda(load: SessionOverviewLoad): SessionAgenda {
   const session = overviewAgendaSession(load);
   const fold = useAgendaSequenceFold();
   const listing = useAgendaListing(session ?? '', session !== null && closedUnfolded(fold), session !== null);
-  const items = useMemo(() => listing.rows.flatMap(row => row.kind === 'item' ? [row.item] : []), [listing.rows]);
-  const review = useAgendaReview(`agenda:${session ?? ''}`, items);
-  return useMemo(() => ({ session, load: listing, review, fold }), [fold, listing, review, session]);
+  return useMemo(() => ({ session, load: listing, fold }), [fold, listing, session]);
+}
+
+/** A session's agenda items in sequence, answerable in place, with Send on the Rules heading. */
+function SessionAgendaSequence({ session, load, fold }: { session: string; load: AgendaListingLoad; fold: SidebarFold }): JSX.Element {
+  const items = useMemo(() => load.rows.flatMap(row => row.kind === 'item' ? [row.item] : []), [load.rows]);
+  const review = useAgendaReview(`agenda:${session}`, items);
+  return <AgendaSequence rows={load.rows} review={review} fold={fold} closedLoaded={load.closedLoaded} ruleTarget={{ session }} withSend />;
 }
 
 function TabBody({ load, presentation, links, children }: Pick<SessionOverviewTabsOptions, 'load' | 'presentation' | 'links'> & {
@@ -126,8 +129,7 @@ function agendaTab(agenda: SessionAgenda, overview: SessionOverviewLoad,
       {agenda.load.error && (
         <DetailPaneNotice severity="error" density="compact" placement="inline" title="Agenda unavailable">{agenda.load.error}</DetailPaneNotice>
       )}
-      <AgendaSequence rows={agenda.load.rows} review={agenda.review} fold={agenda.fold} closedLoaded={agenda.load.closedLoaded}
-        ruleTarget={{ session }} withSend />
+      <SessionAgendaSequence session={session} load={agenda.load} fold={agenda.fold} />
     </>)),
   };
 }

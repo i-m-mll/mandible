@@ -3,7 +3,6 @@ import { rightSidebarEmptiness, type AppRightSidebarDescriptor } from '../ui/src
 import type { SessionOverview } from '../ui/src/api';
 import { sessionOverviewTabs, type SessionAgenda } from '../ui/src/session/session-overview-tabs';
 import type { AgendaRow } from '../ui/src/agenda/agenda-rows';
-import type { AgendaReview } from '../ui/src/agenda/AgendaSequence';
 import type { SidebarFold } from '../ui/src/components/shared/sidebar-fold';
 import type { AgendaListedItem, AgendaPosition, SessionOverviewApproval } from '../src/contracts';
 import type { SessionOverviewState } from '../ui/src/session/useSessionOverview';
@@ -32,7 +31,6 @@ function agenda({ items = [], approvals = 0, settled = true }: { items?: Item[];
   return {
     session: 'abc12345',
     load: { rows, settled, closedLoaded: false, error: null },
-    review: {} as AgendaReview,
     fold: {} as SidebarFold,
   };
 }

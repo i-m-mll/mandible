@@ -1745,19 +1745,19 @@ function App(): JSX.Element {
 
   const primaryNavItems: NavItem[] = [
     {
+      tab: 'console',
+      label: 'Chat',
+      title: VIEW_TITLES.console,
+      badge: badges.console,
+      icon: 'chat',
+    },
+    {
       tab: 'agenda',
       label: 'Agenda',
       title: VIEW_TITLES.agenda,
       badge: badges.agenda,
       badgeLabel: (count) => `${count} waiting on you`,
       icon: 'sessionOverview',
-    },
-    {
-      tab: 'console',
-      label: 'Chat',
-      title: VIEW_TITLES.console,
-      badge: badges.console,
-      icon: 'chat',
     },
     {
       tab: 'timeline',

@@ -75,20 +75,18 @@ export function useAgendaReview(scope: string, items: readonly AgendaListedItem[
     }
   }, []);
   const signing = useSignedActions();
-  return useMemo(() => {
-    const sending = items.filter(item => item.kind !== 'rule' && item.review.pending.length > 0);
-    const pending = sending.flatMap(item => item.review.pending);
-    const signed = sending.some(item => item.agenda.signed);
-    return {
-      comments, busy, act, error, pending, signed, signing,
-      send: () => {
-        if (pending.length === 0) return;
-        void act(() => signed
-          ? signing.run(SEND_KEY, 'send', signal => submitAgendaReview(pending, signal))
-          : submitAgendaReview(pending)).catch(() => undefined);
-      },
-    };
-  }, [act, busy, comments, error, items, signing]);
+  const sending = items.filter(item => item.kind !== 'rule' && item.review.pending.length > 0);
+  const pending = sending.flatMap(item => item.review.pending);
+  const signed = sending.some(item => item.agenda.signed);
+  return {
+    comments, busy, act, error, pending, signed, signing,
+    send: () => {
+      if (pending.length === 0) return;
+      void act(() => signed
+        ? signing.run(SEND_KEY, 'send', signal => submitAgendaReview(pending, signal))
+        : submitAgendaReview(pending)).catch(() => undefined);
+    },
+  };
 }
 
 /** The unsent annotations and answers a Send would carry. */
