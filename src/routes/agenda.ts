@@ -2,7 +2,7 @@ import { exactAgentRef } from "../ambient-provider-identity.js";
 import { isUserRequest } from "../client-auth/authz.js";
 import {
   AGENDA_HAND_REQUEST, AGENDA_ITEM_ADD_REQUEST, AGENDA_ITEM_ANNOTATION_REQUEST, AGENDA_ITEM_ANSWER_REQUEST, AGENDA_ITEM_CLOSE_REQUEST,
-  AGENDA_ITEM_EDIT_REQUEST, AGENDA_SUBMIT_REQUEST, AGENDA_TAKE_REQUEST, DOMAIN_EVENTS,
+  AGENDA_ITEM_EDIT_REQUEST, AGENDA_RULE_ADD_REQUEST, AGENDA_SUBMIT_REQUEST, AGENDA_TAKE_REQUEST, DOMAIN_EVENTS,
   type AgendaItem, type AgendaItemError, type AgendaSession, type AgendaTransferResponse,
 } from "../contracts.js";
 import type { Db } from "../db.js";
@@ -13,12 +13,13 @@ import type { RequestLike, ResponseLike, RouteRegistrar } from "../server.js";
 import { agendaSessionOf, agendaSessionRef, sessionAgendaId } from "../agenda/agendas.js";
 import { agendaItemSubmissions } from "../agenda/item-review.js";
 import {
-  addAgendaItem, agendaItemMoves, closeAgendaItem, editAgendaItem, readableItem, reopenAgendaItem, toItem, type ItemScope,
+  addAgendaItem, agendaItemMoves, closeAgendaItem, editAgendaItem, pinAgendaItem, readableItem, reopenAgendaItem, toItem,
+  type ItemScope,
 } from "../agenda/items.js";
 import {
-  annotateAgendaItem, answerAgendaItem, submitAgendaReview, userCloseAgendaItem, userReopenAgendaItem,
+  annotateAgendaItem, answerAgendaItem, submitAgendaReview, userAddRule, userCloseAgendaItem, userEditRule, userReopenAgendaItem,
 } from "../agenda/review-actions.js";
-import { handAgenda, takeAgenda, type AgendaTransfer } from "../agenda/transfer.js";
+import { handAgenda, resolveAgendaSession, takeAgenda, type AgendaTransfer } from "../agenda/transfer.js";
 import type { AgendaTurns } from "../agenda/turn-check.js";
 import { broadcast } from "../sse.js";
 import type { Result } from "../tags/tag.js";
@@ -125,11 +126,13 @@ export function registerAgendaRoutes(
     sendJson(res, 200, { item, submissions: agendaItemSubmissions(db, item), moves: agendaItemMoves(db, item.id) });
   }, { operation: { id: "get:/api/agenda/items/:item", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
+  // An agent edits an item of its agenda other than a rule; the user edits or confirms a rule, and its holder is told.
   server.patch("/api/agenda/items/:item", (req, res) => {
-    const self = caller();
-    if (!self.ok) { refuse(res, self.error); return; }
     const body = AGENDA_ITEM_EDIT_REQUEST.safeParse(readBody(req));
     if (!body.success) { invalid(res, body.error); return; }
+    if (isUserRequest(db, req)) { sendItem(res, userEditRule(db, itemParam(req), body.data, Date.now())); return; }
+    const self = caller();
+    if (!self.ok) { refuse(res, self.error); return; }
     sendItem(res, editAgendaItem(db, agentScope(db, self.value), itemParam(req), body.data, Date.now()));
   }, { operation: { id: "patch:/api/agenda/items/:item", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
 
@@ -151,6 +154,18 @@ export function registerAgendaRoutes(
     if (!self.ok) { refuse(res, self.error); return; }
     sendItem(res, reopenAgendaItem(db, agentScope(db, self.value), itemParam(req), Date.now()));
   }, { operation: { id: "post:/api/agenda/items/:item/reopen", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
+
+  // Pins order an item first within its group; an agent pins items of its agenda, the user any item.
+  const pin = (pinned: boolean) => (req: RequestLike, res: ResponseLike) => {
+    if (isUserRequest(db, req)) { sendItem(res, pinAgendaItem(db, { kind: "user" }, itemParam(req), pinned, Date.now())); return; }
+    const self = caller();
+    if (!self.ok) { refuse(res, self.error); return; }
+    sendItem(res, pinAgendaItem(db, agentScope(db, self.value), itemParam(req), pinned, Date.now()));
+  };
+  server.post("/api/agenda/items/:item/pin", pin(true),
+    { operation: { id: "post:/api/agenda/items/:item/pin", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
+  server.post("/api/agenda/items/:item/unpin", pin(false),
+    { operation: { id: "post:/api/agenda/items/:item/unpin", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
 
   server.post("/api/agenda/take", (req, res) => {
     const self = caller();
@@ -196,6 +211,13 @@ function registerAgendaUserRoutes(server: RouteRegistrar, db: Db, wake: AgendaWa
     const body = AGENDA_ITEM_ANSWER_REQUEST.safeParse(raw);
     return body.success ? answerAgendaItem(db, ref, reviewer, body.data, Date.now()) : null;
   }), { operation: { id: "post:/api/agenda/items/:item/answers", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "deny" });
+
+  server.post("/api/agenda/rules", (req, res) => {
+    if (!isUserRequest(db, req)) { refuse(res, { code: "user_required", error: "Only the user adds a rule here; an agent quotes the user with mandible agenda add --kind rule --quote <text>." }); return; }
+    const body = AGENDA_RULE_ADD_REQUEST.safeParse(readBody(req));
+    if (!body.success) { invalid(res, body.error); return; }
+    sendItem(res, userAddRule(db, body.data, (ref) => resolveAgendaSession(db, ref), Date.now()), 201);
+  }, { operation: { id: "post:/api/agenda/rules", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "deny" });
 
   server.post("/api/agenda/submit", (req, res) => {
     if (!isUserRequest(db, req)) { refuse(res, userRequired); return; }
