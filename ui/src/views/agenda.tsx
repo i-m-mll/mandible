@@ -426,7 +426,7 @@ export function AgendaView({ itemRef = null, session, version, sidebarHidden = f
           {load.error && <DetailPaneNotice severity="error" density="compact" placement="inline" title="Agenda unavailable">{load.error}</DetailPaneNotice>}
           <AgendaSequence items={shownItems} review={review} fold={sequenceFold}
             closed={{ count: together.length > 1 ? 0 : load.closedCount, loaded: load.closedLoaded }}
-            actions={{ kind: 'host', composer }} />
+            actions={{ kind: 'host', composer }} session={session} />
         </DetailPaneReadingColumn>
       </DetailPaneShell>
     );

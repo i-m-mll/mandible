@@ -374,14 +374,14 @@ export function RuleEditor({ item, review, onDone }: { item: AgendaItem; review:
  * The actions the user has on an item: open it alone; pin; for an open rule, edit and, while an agent quoted it,
  * confirm; close or reopen. Only rules are the user's to edit.
  */
-function agendaItemActions(item: AgendaItem, review: AgendaReview, onEdit: () => void): ReactNode {
+function agendaItemActions(item: AgendaItem, review: AgendaReview, onEdit: () => void, session: string | null): ReactNode {
   const closed = item.state.status === 'closed';
   const pinned = item.pinned_at !== null;
   const [closeLabel, reopenLabel] = item.kind === 'rule' ? ['Withdraw rule', 'Reinstate rule'] : ['Close item', 'Reopen item'];
   const run = (work: () => Promise<void>) => () => void review.act(work).catch(() => undefined);
   return (
     <>
-      <ContextualAction aria-label="Open item" {...appTip('Open item')} onClick={() => navigateTo(entityHref('agenda-item', item.short_id))}>
+      <ContextualAction aria-label="Open item" {...appTip('Open item')} onClick={() => navigateTo(entityHref('agenda-item', item.short_id, { session }))}>
         <Icon name="openLink" size={14} />
       </ContextualAction>
       {!closed && (
@@ -429,8 +429,8 @@ function foldsItem(event: MouseEvent<HTMLElement>): boolean {
  * An item as a row. A click on its title line folds it, and its ordinal is the fold's keyboard control; unfolded, its
  * title wraps in place and is commentable text, and its body follows. A rule is edited in place.
  */
-function ItemRow({ item, expanded, onToggle, review }: {
-  item: AgendaItem; expanded: boolean; onToggle(): void; review: AgendaReview;
+function ItemRow({ item, expanded, onToggle, review, session }: {
+  item: AgendaItem; expanded: boolean; onToggle(): void; review: AgendaReview; session: string | null;
 }): JSX.Element {
   const [editing, setEditing] = useState(false);
   const closed = item.state.status === 'closed' ? item.state : null;
@@ -449,7 +449,7 @@ function ItemRow({ item, expanded, onToggle, review }: {
           <span className="agenda-sequence__chevron" aria-hidden="true"><DisclosureChevronIcon expanded={expanded} /></span>
         </span>
       )}
-      actions={agendaItemActions(item, review, open)}
+      actions={agendaItemActions(item, review, open, session)}
       trailing={(
         <span className="session-list__meta">
           <UnconfirmedRuleMark item={item} />
@@ -539,8 +539,10 @@ export type AgendaSequenceActions =
  * notes, and closed items, folded at first. A group with no items is not shown. Items come in the agenda's order; each
  * unfolds in place to be read, answered and annotated. One component for the Agenda main area and the Chat tab.
  */
-export function AgendaSequence({ items, review, fold, closed, actions, focusItem = null, shownFor = null }: {
+export function AgendaSequence({ items, review, fold, closed, actions, session, focusItem = null, shownFor = null }: {
   items: readonly AgendaListedItem[];
+  /** The session filter an item opened from the sequence keeps. */
+  session: string | null;
   /** The session whose agenda this sequence shows, as Chat's Agenda tab does: reported to the daemon while it is displayed. */
   shownFor?: string | null;
   review: AgendaReview;
@@ -568,7 +570,7 @@ export function AgendaSequence({ items, review, fold, closed, actions, focusItem
   }
   for (const item of items) {
     groups.get(item.position)!.push(
-      <ItemRow key={item.id} item={item} review={review} expanded={fold.expanded(`item:${item.id}`, false)}
+      <ItemRow key={item.id} item={item} review={review} session={session} expanded={fold.expanded(`item:${item.id}`, false)}
         onToggle={() => fold.toggle(`item:${item.id}`, false)} />,
     );
   }

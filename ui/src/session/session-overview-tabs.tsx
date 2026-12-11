@@ -66,7 +66,7 @@ function SessionAgendaSequence({ session, load, fold }: { session: string; load:
   const review = useAgendaReview(`agenda:${session}`, load.items);
   return (
     <AgendaSequence items={load.items} review={review} fold={fold} closed={{ count: load.closedCount, loaded: load.closedLoaded }}
-      actions={{ kind: 'heading', ruleTarget: { session } }} shownFor={session} />
+      actions={{ kind: 'heading', ruleTarget: { session } }} session={session} shownFor={session} />
   );
 }
 

@@ -60,7 +60,7 @@ const listing = (items: AgendaListedItem[], closed_count = 0): AgendaItemsListin
 function Sequence({ items, closed = { count: null, loaded: true } }: { items: AgendaListedItem[]; closed?: { count: number | null; loaded: boolean } }): JSX.Element {
   const review = useAgendaReview('test', items);
   const fold = useAgendaSequenceFold();
-  return <AgendaSequence items={agendaItems(listing(items), null)} review={review} fold={fold} closed={closed} actions={{ kind: 'heading', ruleTarget: { session: 'root' } }} />;
+  return <AgendaSequence items={agendaItems(listing(items), null)} review={review} fold={fold} closed={closed} actions={{ kind: 'heading', ruleTarget: { session: 'root' } }} session="root" />;
 }
 
 /** Serves `open` items, and `closed` ones to a read that asks for them, with their count. */
