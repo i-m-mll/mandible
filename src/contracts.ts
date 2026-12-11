@@ -11,7 +11,6 @@ import type { BlockType, ConversationSource, Role } from "./parsers/types.js";
 import type { LedgerIssueResolution, LedgerIssueStatus } from "./ledger/types.js";
 import type { TaggedRow } from "./tags/tag.js";
 import type { BriefingDirective } from "./feedback/briefing-directives.js";
-import type { CarriedReviewRange } from "./feedback/review-types.js";
 
 export type { BlockType, ConversationSource, Role };
 
@@ -950,18 +949,17 @@ export type OverviewItem = {
   review: OverviewItemReview;
 };
 
-/** A comment or suggested replacement the user made on a version of an item, placed in its current text. */
+/** A comment or suggested replacement the user made on the current version of an item. */
 export type OverviewItemAnnotation = {
   annotation_event_id: string;
-  round_id: string;
   kind: "comment" | "suggest_replacement";
-  /** The text it was made on, in the version it was made on. */
+  /** Its range in the current reviewed text. */
+  start_offset: number;
+  end_offset: number;
   quote: string;
   body: string | null;
   replacement_text: string | null;
   created_at: number;
-  /** Its range in the current reviewed text; `detached` when the quoted text is gone. */
-  anchor: CarriedReviewRange;
   /** Whether a submission holds it. */
   sent: boolean;
 };
@@ -975,7 +973,7 @@ export type OverviewReviewPending = { round_id: string; members: string[] };
 export type OverviewItemReview = {
   /** The document binding of the current version's round. */
   binding_id: string;
-  /** Annotations on every version of the item that are still in effect, oldest first. */
+  /** Annotations in effect on the current version, oldest first; an annotation is shown only on the text it was made on. */
   annotations: OverviewItemAnnotation[];
   answers: OverviewItemAnswer[];
   pending: OverviewReviewPending[];

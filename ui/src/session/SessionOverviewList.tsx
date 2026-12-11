@@ -87,11 +87,11 @@ function annotationThreads(item: OverviewItem, review: OverviewReview, open: boo
   return item.review.annotations.map((note): DocumentCommentThread => {
     const editable = !note.sent && open;
     const mutate = (mutation: OverviewItemAnnotationRequest['mutation']) =>
-      annotateOverviewItem(review.sessionRef, item.ordinal, { round_id: note.round_id, mutation });
+      annotateOverviewItem(review.sessionRef, item.ordinal, { round_id: item.round_id, mutation });
     return {
       id: note.annotation_event_id,
       quote: note.quote,
-      range: note.anchor.status === 'detached' ? null : { start: note.anchor.start_offset, end: note.anchor.end_offset },
+      range: { start: note.start_offset, end: note.end_offset },
       body: note.kind === 'comment' ? note.body ?? '' : [note.body, `Replace with: ${note.replacement_text ?? ''}`].filter(Boolean).join('\n\n'),
       author: null,
       createdAt: note.created_at,
@@ -212,7 +212,7 @@ function OverviewItemReview({ item, review, children }: {
     return shown.filter((entry): entry is { slice: SourceSlice; view: MarkdownDocumentHandle } => Boolean(entry));
   }));
   const [selected, setSelected] = useState<MarkdownSelection | null>(null);
-  const threads = annotationThreads(item, review, item.state.status === 'open').filter(thread => thread.range);
+  const threads = annotationThreads(item, review, item.state.status === 'open');
   const decorations = marks(threads);
   const title = (
     <div className="session-list__name session-overview-list__title">

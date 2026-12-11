@@ -1,16 +1,13 @@
 import type { FeedbackResponseValue, OverviewItemAnnotation, OverviewItemReview, OverviewItemSubmissionDetail, OverviewReviewPending } from "../contracts.js";
 import type { Db } from "../db.js";
-import { carryReviewRanges } from "../feedback/review-ranges.js";
-import type { CarriedReviewRange } from "../feedback/review-types.js";
 import { overviewItemReviewRound } from "./review.js";
-import { overviewItemReviewText } from "./review-text.js";
 
 type ItemVersion = { id: string; title: string; body: string };
 
 /** A stored round of an item: one version's reviewed text and its single binding. */
 export type StoredItemRound = { id: string; binding_id: string; text: string };
 
-type EffectiveAnnotation = Omit<OverviewItemAnnotation, "anchor" | "sent" | "round_id"> & { start_offset: number; end_offset: number };
+type EffectiveAnnotation = Omit<OverviewItemAnnotation, "sent">;
 type EffectiveAnswer = { response_event_id: string; directive_instance_id: string; key: string; value: FeedbackResponseValue };
 
 /** What the reviewer holds in effect on one stored round of an item, beside the round's latest submission. */
@@ -65,30 +62,20 @@ export function pendingMembers(state: ItemRoundState): string[] | null {
   return members.length === sent.size && members.every((id) => sent.has(id)) ? null : members;
 }
 
-/** The reviewer's review of an item: annotations on every version placed in the current text, and the current answers. */
+/** The reviewer's review of an item: the current version's annotations and answers, and what a submit would send on any version. */
 export function overviewItemReview(db: Db, item: ItemVersion, reviewer: string | null): OverviewItemReview {
   const current = overviewItemReviewRound(item);
-  const text = overviewItemReviewText(item);
   const states = itemRoundStates(db, item.id, reviewer);
-  const annotations = states.flatMap(({ round, annotations: notes, latest }) => {
-    const carry = round.id === current.id ? null : carryReviewRanges(round.text, text);
-    return notes.map(({ start_offset, end_offset, ...note }): OverviewItemAnnotation => {
-      const range = { start_offset, end_offset, quote: note.quote };
-      const anchor: CarriedReviewRange = carry ? carry(range) : { status: "preserved", ...range };
-      return { ...note, round_id: round.id, anchor, sent: latest?.members.has(note.annotation_event_id) ?? false };
-    });
-  });
   const currentState = states.find(({ round }) => round.id === current.id);
+  const sent = (id: string) => currentState?.latest?.members.has(id) ?? false;
   const pending = states.flatMap(({ round, ...state }): OverviewReviewPending[] => {
     const members = pendingMembers({ round, ...state });
     return members ? [{ round_id: round.id, members }] : [];
   });
   return {
     binding_id: current.binding.id,
-    annotations: annotations.sort((a, b) => a.created_at - b.created_at),
-    answers: (currentState?.answers ?? []).map(({ key, response_event_id, value }) => ({
-      key, response_event_id, value, sent: currentState?.latest?.members.has(response_event_id) ?? false,
-    })),
+    annotations: (currentState?.annotations ?? []).map((note): OverviewItemAnnotation => ({ ...note, sent: sent(note.annotation_event_id) })),
+    answers: (currentState?.answers ?? []).map(({ key, response_event_id, value }) => ({ key, response_event_id, value, sent: sent(response_event_id) })),
     pending,
   };
 }

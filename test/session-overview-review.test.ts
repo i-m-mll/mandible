@@ -1,6 +1,7 @@
 // The user's review of overview items: rounds stored on first use, one submit
 // across items as unsigned checkpoint submissions with one waking notice, drafts
-// that outlive an edit and can be edited on their own round, and closing an item
+// that outlive an edit without being drawn on the new text and can be edited on
+// their own round, and closing an item
 // from the overview.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { inlineLedgerReader } from "../src/ledger-reads/index.js";
@@ -104,9 +105,10 @@ describe("overview item review", () => {
 
     const edited = await item(1);
     expect(edited.round_id).not.toBe(original.round_id);
-    expect(edited.review.annotations).toMatchObject([{ round_id: original.round_id, sent: false, anchor: { status: "preserved", quote: "Friday afternoon" } }]);
+    expect(edited.review.annotations).toEqual([]);
+    expect(edited.review.pending).toMatchObject([{ round_id: original.round_id }]);
     await comment(1, "Thursday evening", "Good.");
-    expect(edited.review.pending).toHaveLength(1);
+    expect((await item(1)).review.annotations).toMatchObject([{ quote: "Thursday evening", sent: false }]);
 
     const sent = await user("/submit", { pending: await pending() });
     expect(sent.body.submissions.map((submission: any) => submission.round_id).sort())
@@ -121,17 +123,15 @@ describe("overview item review", () => {
   it("edits a draft carried across an agent's edit in place, on the round it was made on", async () => {
     await add("note", "Deploy window", "Deploys pause Friday afternoon.");
     await comment(1, "Friday afternoon", "Thursday too?");
-    const [draft] = (await item(1)).review.annotations;
+    const original = await item(1);
+    const [draft] = original.review.annotations;
     await call("PATCH", "/api/overview/items/1", { body: "Deploys pause Friday afternoon and Thursday evening." }, agent);
 
     const edit = (id: string, body: string) => user("/items/1/annotations",
-      { round_id: draft.round_id, mutation: { operation: "edit", annotation_event_id: id, body } });
+      { round_id: original.round_id, mutation: { operation: "edit", annotation_event_id: id, body } });
     const edited = await edit(draft.annotation_event_id, "And Monday?");
     expect(edited.status).toBe(201);
-    expect((await item(1)).review.annotations).toEqual([expect.objectContaining({
-      annotation_event_id: edited.body.event_id, round_id: draft.round_id, quote: "Friday afternoon", body: "And Monday?",
-      sent: false, anchor: draft.anchor,
-    })]);
+    expect(await pending()).toEqual([{ round_id: original.round_id, members: [edited.body.event_id] }]);
     expect((await edit(draft.annotation_event_id, "Tuesday?")).status).toBe(409);
   });
 
