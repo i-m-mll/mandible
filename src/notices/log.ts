@@ -63,6 +63,8 @@ function storedBasis(json: string | null): NoticeBasis {
 export class NoticeLog {
   private readonly owed: SqliteStatement;
   private readonly latest: SqliteStatement;
+  /** Callers waiting for a row's delivery, by row id. */
+  private readonly deliveryWaiters = new Map<string, Set<() => void>>();
 
   constructor(
     private readonly db: Db,
@@ -184,9 +186,29 @@ export class NoticeLog {
         const row = mark.get(this.now(), id) as { subject_kind: string; subject_id: string } | undefined;
         if (!row) continue;
         this.changed(id);
+        this.db.afterCommit(() => { for (const release of this.deliveryWaiters.get(id) ?? []) release(); });
         if (row.subject_kind === "request") this.raise(row.subject_id, { kind: "change" });
       }
     }).immediate();
+  }
+
+  /** Resolves once the row is marked delivered, at once if it already is, or after `ms`, whichever is first. */
+  awaitDelivery(id: string, ms: number): Promise<void> {
+    if (ms <= 0) return Promise.resolve();
+    return new Promise((resolve) => {
+      const waiters = this.deliveryWaiters.get(id) ?? new Set<() => void>();
+      this.deliveryWaiters.set(id, waiters);
+      const release = () => {
+        clearTimeout(timer);
+        waiters.delete(release);
+        if (waiters.size === 0) this.deliveryWaiters.delete(id);
+        resolve();
+      };
+      const timer = setTimeout(release, ms);
+      waiters.add(release);
+      const row = this.db.prepare("SELECT delivered_at FROM notifications WHERE id = ?").get(id) as { delivered_at: number | null } | undefined;
+      if (row?.delivered_at !== null) release();
+    });
   }
 
   /**

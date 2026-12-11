@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { exactAgentRef, hookAgentIdentity, type AmbientProviderIdentity } from "../../ambient-provider-identity.js";
 import type { Db } from "../../db.js";
+import { openDaemonIncident, raiseDaemonIncident, resolveDaemonIncident } from "../../operational-incidents.js";
 import { observeSessionExecution, SessionExecutionStore } from "../../session-execution.js";
 import type { Logger } from "../../types.js";
 import { REGISTERED_ROUTE, type NotificationSubjectKind } from "../contract.js";
@@ -10,10 +11,14 @@ import type { RegisteredRoute, Result, WakeEnvironment, WakeExecutor, WakeFailur
 /** The one sentence a wake carries; the message itself is delivered by the woken turn's hooks. */
 export const WAKE_TEXT = "Mandible holds a message for this session; it is delivered with this turn.";
 
-/** A wake that has not been answered by a hook call holds further wakes back for this long. */
+/**
+ * How long after a wake is sent its session's main thread has to begin a turn
+ * for the wake to count as answered; until then it holds further wakes back.
+ */
 export const WAKE_HOLD_MS = 60_000;
 
-export type WakeOutcome = "woken" | WakeFailureCode;
+/** `sent`: the provider's entry point took the post. Whether a turn began is `answered_at`. */
+export type WakeOutcome = "sent" | WakeFailureCode;
 
 /** One attempt as `session_wakes` records it. */
 export interface WakeAttempt {
@@ -24,8 +29,32 @@ export interface WakeAttempt {
   finished_at: number | null;
   outcome: WakeOutcome | null;
   error: string | null;
-  cleared_at: number | null;
+  /** When the session's main thread began a turn after the wake. */
+  answered_at: number | null;
 }
+
+/** What an attempt amounts to at a given time; the one reading of `session_wakes`. */
+export type WakeState =
+  | { kind: "in_progress"; since: number }
+  | { kind: "failed"; code: WakeFailureCode; detail: string | null }
+  /** Sent, and its window for a turn to begin is still open. */
+  | { kind: "awaiting"; sent_at: number }
+  | { kind: "woken"; answered_at: number }
+  /** Sent, and no turn began within its window, whether or not one began later. */
+  | { kind: "unanswered"; sent_at: number };
+
+export function wakeState(attempt: WakeAttempt, now: number): WakeState {
+  if (attempt.outcome === null) return { kind: "in_progress", since: attempt.attempted_at };
+  if (attempt.outcome !== "sent") return { kind: "failed", code: attempt.outcome, detail: attempt.error };
+  const sentAt = attempt.finished_at!;
+  const deadline = sentAt + WAKE_HOLD_MS;
+  if (attempt.answered_at !== null && attempt.answered_at <= deadline) return { kind: "woken", answered_at: attempt.answered_at };
+  return now < deadline ? { kind: "awaiting", sent_at: sentAt } : { kind: "unanswered", sent_at: sentAt };
+}
+
+/** The daemon incident a provider's wakes raise when the last three in a row started no turn. */
+export const unansweredWakeTask = (provider: WakeProvider) => `session-wake-unanswered/${provider}`;
+const UNANSWERED_RUN = 3;
 
 export interface WakeReconcilerOptions {
   db: Db;
@@ -46,7 +75,9 @@ export interface WakeReconcilerOptions {
  */
 export class WakeReconciler {
   private readonly inFlight = new Set<Promise<void>>();
-  private readonly now: () => number;
+  /** Turn starts that arrived while their attempt was still in flight, by attempt id. */
+  private readonly answeredInFlight = new Map<string, number>();
+  readonly now: () => number;
 
   constructor(private readonly options: WakeReconcilerOptions) {
     this.now = options.now ?? Date.now;
@@ -70,13 +101,13 @@ export class WakeReconciler {
   }
 
   /**
-   * Follows every execution observation: it answers the session's outstanding
-   * wake, an `ended` session loses its route, and a change of state is
-   * evaluated. Returns the unsubscribe.
+   * Follows every execution observation: the main thread's turn start answers
+   * the session's latest wake, an `ended` session loses its route, and a change
+   * of state is evaluated. Returns the unsubscribe.
    */
   watchExecution(): () => void {
     return observeSessionExecution((provider, sessionId, result) => {
-      this.heard(provider, sessionId);
+      if (result.status === "applied" && result.observation?.state.kind === "working") this.turnStarted(provider, sessionId);
       if (result.observation?.state.kind === "ended") this.options.routes.drop(provider, sessionId);
       if (result.status === "applied") void this.evaluate(provider, sessionId);
     });
@@ -104,10 +135,21 @@ export class WakeReconciler {
     return { ok: true, value: undefined };
   }
 
-  /** Any hook call from the session answers its outstanding wake. */
-  heard(provider: WakeProvider, sessionId: string): void {
-    this.options.db.prepare(`UPDATE session_wakes SET cleared_at = ? WHERE provider = ? AND session_id = ?
-      AND outcome = 'woken' AND cleared_at IS NULL`).run(this.now(), provider, sessionId);
+  /**
+   * The session's main thread began a turn, which answers its latest wake. For
+   * Claude and Codex this is a `working` execution observation; Antigravity,
+   * whose execution Mandible does not record, reports it with its turn-start
+   * notices collect.
+   */
+  turnStarted(provider: WakeProvider, sessionId: string): void {
+    const { db } = this.options;
+    const attempt = latestWakeAttempt(db, provider, sessionId, 0);
+    if (!attempt) return;
+    const now = this.now();
+    if (attempt.outcome === null) { this.answeredInFlight.set(attempt.id, now); return; }
+    if (attempt.outcome !== "sent" || attempt.answered_at !== null) return;
+    db.prepare("UPDATE session_wakes SET answered_at = ? WHERE id = ?").run(now, attempt.id);
+    this.resolveIfWoken({ ...attempt, answered_at: now }, now);
   }
 
   /** Resolves when every attempt started so far has returned. */
@@ -130,14 +172,31 @@ export class WakeReconciler {
       if (state === undefined || state === "working" || state === "ended") return null;
     }
     const now = this.now();
-    const held = db.prepare(`SELECT 1 FROM session_wakes WHERE provider = ? AND session_id = ? AND attempted_at > ?
-      AND (outcome IS NULL OR (outcome = 'woken' AND cleared_at IS NULL)) LIMIT 1`).get(provider, sessionId, now - WAKE_HOLD_MS);
-    if (held) return null;
+    const latest = latestWakeAttempt(db, provider, sessionId, 0);
+    const held = latest ? wakeState(latest, now).kind : null;
+    if (held === "in_progress" || held === "awaiting") return null;
     const attempt: WakeAttempt = { id: randomUUID(), provider, session_id: sessionId, attempted_at: now,
-      finished_at: null, outcome: null, error: null, cleared_at: null };
+      finished_at: null, outcome: null, error: null, answered_at: null };
     db.prepare("INSERT INTO session_wakes (id, provider, session_id, attempted_at) VALUES (?, ?, ?, ?)")
       .run(attempt.id, provider, sessionId, now);
+    this.raiseIfUnanswered(provider, now);
     return attempt;
+  }
+
+  /** Raises the provider's incident when its last three sent wakes whose window has passed all started no turn. */
+  private raiseIfUnanswered(provider: WakeProvider, now: number): void {
+    const recent = this.options.db.prepare(`SELECT * FROM session_wakes WHERE provider = ? AND outcome = 'sent' AND finished_at <= ?
+      ORDER BY finished_at DESC, rowid DESC LIMIT ?`).all(provider, now - WAKE_HOLD_MS, UNANSWERED_RUN) as WakeAttempt[];
+    if (recent.length < UNANSWERED_RUN || recent.some((attempt) => wakeState(attempt, now).kind !== "unanswered")) return;
+    const raised = raiseDaemonIncident(this.options.db, { task: unansweredWakeTask(provider), exitClass: "timeout", observedAt: now });
+    if (raised.raised) this.options.logger("error", "session_wakes_unanswered", { provider, incident_id: raised.incident_id });
+  }
+
+  private resolveIfWoken(attempt: WakeAttempt, now: number): void {
+    if (wakeState(attempt, now).kind !== "woken") return;
+    const task = unansweredWakeTask(attempt.provider);
+    const incidentId = openDaemonIncident(this.options.db, task);
+    if (incidentId) resolveDaemonIncident(this.options.db, { incidentId, task, observedAt: now });
   }
 
   private async attempt(attempt: WakeAttempt): Promise<void> {
@@ -147,7 +206,7 @@ export class WakeReconciler {
     try {
       const result = await executors[attempt.provider](
         { provider: attempt.provider, session_id: attempt.session_id, registered, text: WAKE_TEXT }, environment);
-      if (result.ok) outcome = "woken";
+      if (result.ok) outcome = "sent";
       else {
         outcome = result.error.code;
         if ("detail" in result.error) error = result.error.detail;
@@ -159,8 +218,12 @@ export class WakeReconciler {
     }
     if (registered) error = error?.replaceAll(registered.token, "<token>") ?? null;
     if (outcome === "route_refused") routes.drop(attempt.provider, attempt.session_id);
-    db.prepare("UPDATE session_wakes SET outcome = ?, finished_at = ?, error = ? WHERE id = ?")
-      .run(outcome, this.now(), error, attempt.id);
+    const finishedAt = this.now();
+    const answeredAt = outcome === "sent" ? this.answeredInFlight.get(attempt.id) ?? null : null;
+    this.answeredInFlight.delete(attempt.id);
+    db.prepare("UPDATE session_wakes SET outcome = ?, finished_at = ?, error = ?, answered_at = ? WHERE id = ?")
+      .run(outcome, finishedAt, error, answeredAt, attempt.id);
+    if (answeredAt !== null) this.resolveIfWoken({ ...attempt, outcome, finished_at: finishedAt, error, answered_at: answeredAt }, finishedAt);
     logger("info", "session_wake", { provider: attempt.provider, session_id: attempt.session_id, outcome });
   }
 }

@@ -11,9 +11,15 @@ export function claudePosterPath(): string {
   return fileURLToPath(new URL(`./claude-poster${extension}`, import.meta.url));
 }
 
-/** The request line and the user line, as the inbox socket reads them. */
+/**
+ * The auth line and the user line, in Claude Code's own wire format
+ * (code.claude.com/docs/en/cross-session-messaging, "The session's inbox
+ * socket"). The auth line is what lets Claude Code verify the exited poster as
+ * the session's own child; without it a session that bypasses permissions
+ * holds the post as from a sender that asserts no permission mode.
+ */
 export function claudeInboxLines(token: string, text: string): string {
-  return `${JSON.stringify({ type: "request", token })}\n${JSON.stringify({ type: "user", message: { role: "user", content: text } })}\n`;
+  return `${JSON.stringify({ type: "auth", token })}\n${JSON.stringify({ type: "user", message: { role: "user", content: text } })}\n`;
 }
 
 /**

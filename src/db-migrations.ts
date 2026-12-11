@@ -1,5 +1,5 @@
 import { BASE_AUDIT_SHAPE_MIGRATIONS } from "./db-migrations-base-audit-shape.js";
-import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline, REQUEST_NARRATIVE_REVISIONS_TABLE } from "./db-baseline.js";
+import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline, REQUEST_NARRATIVE_REVISIONS_TABLE, SESSION_WAKES_INDEX, SESSION_WAKES_TABLE } from "./db-baseline.js";
 import { ISSUE_TAG_MIGRATIONS } from "./db-migrations-issue-tags.js";
 import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
 import { OVERVIEW_ITEM_MIGRATIONS } from "./db-migrations-overview-items.js";
@@ -196,6 +196,20 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   { version: 292, name: "work_unit_holder_indexes", statements: [...WORK_UNIT_HOLDER_INDEXES] },
   ...BASE_AUDIT_SHAPE_MIGRATIONS,
+  {
+    version: 294,
+    name: "session_wakes_answered",
+    // A wake records that the post was sent and, separately, when a turn answered it.
+    statements: [
+      "ALTER TABLE session_wakes RENAME TO session_wakes__v293",
+      SESSION_WAKES_TABLE,
+      `INSERT INTO session_wakes (id, provider, session_id, attempted_at, finished_at, outcome, error, answered_at)
+        SELECT id, provider, session_id, attempted_at, finished_at, CASE outcome WHEN 'woken' THEN 'sent' ELSE outcome END, error, cleared_at
+        FROM session_wakes__v293`,
+      "DROP TABLE session_wakes__v293",
+      SESSION_WAKES_INDEX,
+    ],
+  },
 ];
 
 /**
