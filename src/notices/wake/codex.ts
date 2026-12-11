@@ -12,7 +12,7 @@ import type { Result, WakeEnvironment, WakeExecutor, WakeFailure } from "./types
 export const CODEX_APP_CLI = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
 export const CODEX_APP_BUNDLE_ID = "com.openai.codex";
 const LSAPPINFO = "/usr/bin/lsappinfo";
-const OPEN = "/usr/bin/open";
+export const OPEN = "/usr/bin/open";
 const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 type Surface = { kind: "app" } | { kind: "other"; detail: string };
@@ -64,15 +64,14 @@ async function appRunning(environment: WakeEnvironment): Promise<Result<boolean,
   return { ok: true, value: pid !== null && environment.alive(Number(pid[1])) };
 }
 
-function failureText(result: { code: number | null; stdout: string; stderr: string }): string {
+export function failureText(result: { code: number | null; stdout: string; stderr: string }): string {
   const output = (result.stderr.trim() || result.stdout.trim()) || "no output";
   return result.code === null ? `did not exit normally: ${output}` : `exit ${result.code}: ${output}`;
 }
 
 /**
- * Queues the wake sentence on a desktop-app thread with the app's bundled CLI,
- * then opens the app's wake link in the background, which makes the app run
- * the queued input. Never launches the app: a quit app is `provider_not_running`.
+ * Wakes a desktop-app thread by queuing the wake sentence and opening the wake
+ * link. Never launches the app: a quit app is `provider_not_running`.
  */
 export const wakeCodex: WakeExecutor = async (target, environment) => {
   const id = target.session_id;
@@ -86,11 +85,22 @@ export const wakeCodex: WakeExecutor = async (target, environment) => {
   if (!running.ok) return running;
   if (!running.value) return { ok: false, error: { code: "provider_not_running", detail: `no running app with bundle id ${CODEX_APP_BUNDLE_ID}` } };
 
-  const queued = await environment.run(CODEX_APP_CLI, ["queue", "--thread", id, "--message", target.text], { timeout_ms: 10_000 });
-  if (queued.code !== 0) return { ok: false, error: { code: "entry_point_failed", detail: `codex queue: ${failureText(queued)}` } };
+  const woken = await queueAndWakeCodex(environment, id, target.text);
+  return woken.ok ? woken : { ok: false, error: { code: "entry_point_failed", detail: woken.error.detail } };
+};
 
-  const opened = await environment.run(OPEN, ["-g", `codex://threads/wake/${id}`], { timeout_ms: 10_000 });
-  if (opened.code !== 0) return { ok: false, error: { code: "entry_point_failed", detail: `open codex://threads/wake: ${failureText(opened)}; the wake sentence is queued` } };
+/**
+ * Queues `text` on a desktop-app thread with the app's bundled CLI, then opens
+ * the app's wake link in the background, which makes the app run the queued
+ * input. The link launches the app when it is not running.
+ */
+export async function queueAndWakeCodex(environment: WakeEnvironment, threadId: string, text: string):
+  Promise<Result<void, { step: "queue" | "wake"; detail: string }>> {
+  const queued = await environment.run(CODEX_APP_CLI, ["queue", "--thread", threadId, "--message", text], { timeout_ms: 10_000 });
+  if (queued.code !== 0) return { ok: false, error: { step: "queue", detail: `codex queue: ${failureText(queued)}` } };
+
+  const opened = await environment.run(OPEN, ["-g", `codex://threads/wake/${threadId}`], { timeout_ms: 10_000 });
+  if (opened.code !== 0) return { ok: false, error: { step: "wake", detail: `open codex://threads/wake: ${failureText(opened)}; the message is queued` } };
 
   return { ok: true, value: undefined };
-};
+}

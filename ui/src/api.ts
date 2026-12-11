@@ -4926,6 +4926,7 @@ export async function postBriefingSubmission(
 //   POST /api/agent-dispatch/preview    (human-only; writes NOTHING)
 //   POST /api/agent-dispatch/dispatch   (human-only; the confirmed act)
 //   GET  /api/agent-dispatch/events     (read-only audit chain)
+//   GET  /api/agent-dispatch/providers  (human-only; apps a session can start in)
 //
 // The two-call shape is the whole point: `previewAgentDispatch` renders exactly
 // the prompt the worker would receive, so the confirmation dialog shows the
@@ -4936,7 +4937,7 @@ export async function postBriefingSubmission(
 // an explicitly untrusted block. The dialog MUST render it as plain text.
 // ===========================================================================
 
-export type AgentDispatchSubjectKind = 'issue' | 'incident';
+export type AgentDispatchSubjectKind = 'issue' | 'incident' | 'agenda_items';
 
 export type AgentDispatchSubject =
   | { kind: 'issue'; issue_ref: string }
@@ -4975,14 +4976,27 @@ export type AgentDispatchEvent = {
   comment_id: string | null;
   issue_id: string | null;
   incident_id: string | null;
-  instruction: string;
+  /** The items handed over; agenda item subjects only. */
+  agenda_item_ids: string[] | null;
+  provider: AgentDispatchProvider;
+  /** Agenda item subjects have none. */
+  instruction: string | null;
   cwd: string;
-  status: 'dispatching' | 'dispatched' | 'failed';
-  session_handle: string | null;
-  attach_command: string | null;
+  /** `started`: the Codex app runs the thread. `composed`: the Claude app has the prompt in a new session's composer. */
+  status: 'dispatching' | 'started' | 'composed' | 'failed';
+  /** The Codex thread started, also when a later step of its start failed. */
+  session_id: string | null;
   error: string | null;
   created_at: number | null;
 };
+
+/** The providers whose desktop app a dispatch can start a session in. */
+export type AgentDispatchProvider = 'codex' | 'claude';
+
+/** Opens a Codex thread in the Codex app. */
+export function codexThreadLink(threadId: string): string {
+  return `codex://threads/${threadId}`;
+}
 
 type AgentDispatchResult = {
   ok: boolean;
@@ -5008,6 +5022,7 @@ type AgentDispatchConfirmation = {
 function normalizeAgentDispatchSubjectKind(value: unknown): AgentDispatchSubjectKind {
   if (value === 'issue') return 'issue';
   if (value === 'incident') return 'incident';
+  if (value === 'agenda_items') return 'agenda_items';
   return 'issue';
 }
 
@@ -5035,12 +5050,13 @@ function normalizeAgentDispatchEvent(value: unknown): AgentDispatchEvent {
     comment_id: briefingOptionalString(row.comment_id),
     issue_id: briefingOptionalString(row.issue_id),
     incident_id: briefingOptionalString(row.incident_id),
-    instruction: briefingString(row.instruction),
+    agenda_item_ids: Array.isArray(row.agenda_item_ids) ? briefingStringArray(row.agenda_item_ids) : null,
+    provider: row.provider === 'codex' ? 'codex' : 'claude',
+    instruction: briefingOptionalString(row.instruction),
     cwd: briefingString(row.cwd),
     // An unrecognized status is reported as unsettled rather than as success.
-    status: status === 'dispatched' || status === 'failed' ? status : 'dispatching',
-    session_handle: briefingOptionalString(row.session_handle),
-    attach_command: briefingOptionalString(row.attach_command),
+    status: status === 'started' || status === 'composed' || status === 'failed' ? status : 'dispatching',
+    session_id: briefingOptionalString(row.session_id),
     error: briefingOptionalString(row.error),
     created_at: briefingOptionalNumber(row.created_at),
   };
@@ -5067,7 +5083,7 @@ export async function previewAgentDispatch(
 }
 
 /**
- * Execute a confirmed dispatch. A spawn failure comes back as `ok: false` with
+ * Execute a confirmed dispatch. A start that failed comes back as `ok: false` with
  * the recorded event, not as a thrown error: the handling event exists either
  * way and the UI must show which happened.
  *
@@ -5101,6 +5117,42 @@ export async function dispatchAgent(
       }
       : null,
   };
+}
+
+/** The result of handing agenda items to a new session. The items stay with their holder whatever the outcome. */
+export type AgendaItemsDispatchResult = {
+  ok: boolean;
+  /**
+   * `started`: the Codex app runs the thread; open it with `codexThreadLink(event.session_id)`.
+   * `composed`: the Claude app is in front with the prompt in a new session's composer.
+   * `failed`: `event.error` names the failing step.
+   */
+  event: AgentDispatchEvent;
+};
+
+/** The providers whose desktop app is installed, in the order the hand-over control offers them. */
+export async function listAgentDispatchProviders(): Promise<AgentDispatchProvider[]> {
+  const response = await apiGet('/api/agent-dispatch/providers');
+  const payload = briefingRecord(await parseMaybeJson(response));
+  return briefingStringArray(payload.providers)
+    .filter((provider): provider is AgentDispatchProvider => provider === 'codex' || provider === 'claude');
+}
+
+/**
+ * Hand agenda items to a new session in the provider's app. The session takes
+ * them with `mandible agenda take`; there is no preview and no instruction.
+ * `itemRefs` are agenda-item refs (`agenda-item:<id>`).
+ */
+export async function dispatchAgendaItems(
+  itemRefs: readonly string[],
+  provider: AgentDispatchProvider,
+): Promise<AgendaItemsDispatchResult> {
+  const response = await apiPost('/api/agent-dispatch/dispatch', {
+    subject: { kind: 'agenda_items', item_refs: itemRefs },
+    provider,
+  });
+  const payload = briefingRecord(await parseMaybeJson(response));
+  return { ok: payload.ok === true, event: normalizeAgentDispatchEvent(payload.event) };
 }
 
 // ===========================================================================
