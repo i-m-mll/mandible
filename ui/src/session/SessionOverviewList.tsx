@@ -87,11 +87,11 @@ function annotationThreads(item: AgendaItem, review: OverviewReview, open: boole
   return item.review.annotations.map((note): DocumentCommentThread => {
     const editable = !note.sent && open;
     const mutate = (mutation: AgendaItemAnnotationRequest['mutation']) =>
-      annotateAgendaItem(item.id, { round_id: note.round_id, mutation });
+      annotateAgendaItem(item.id, { round_id: item.round_id, mutation });
     return {
       id: note.annotation_event_id,
       quote: note.quote,
-      range: note.anchor.status === 'detached' ? null : { start: note.anchor.start_offset, end: note.anchor.end_offset },
+      range: { start: note.start_offset, end: note.end_offset },
       body: note.kind === 'comment' ? note.body ?? '' : [note.body, `Replace with: ${note.replacement_text ?? ''}`].filter(Boolean).join('\n\n'),
       author: null,
       createdAt: note.created_at,
@@ -161,7 +161,7 @@ function reviewSlices(item: AgendaItem): { title: SourceSlice; body: SourceSlice
  * where the folded title sits, its body as a Markdown view of the rest, and its answer fields drawn by the briefing
  * directive controls. Each view shows a slice of the text, so offsets are the text's throughout.
  */
-function OverviewItemReview({ item, review, children }: {
+function AgendaItemReview({ item, review, children }: {
   item: AgendaItem; review: OverviewReview; children(title: ReactNode, body: ReactNode): ReactNode;
 }): JSX.Element {
   const text = agendaItemReviewText(item);
@@ -212,7 +212,7 @@ function OverviewItemReview({ item, review, children }: {
     return shown.filter((entry): entry is { slice: SourceSlice; view: MarkdownDocumentHandle } => Boolean(entry));
   }));
   const [selected, setSelected] = useState<MarkdownSelection | null>(null);
-  const threads = annotationThreads(item, review, item.state.status === 'open').filter(thread => thread.range);
+  const threads = annotationThreads(item, review, item.state.status === 'open');
   const decorations = marks(threads);
   const title = (
     <div className="session-list__name session-overview-list__title">
@@ -302,7 +302,7 @@ function ItemRow({ item, expanded, onToggle, review }: {
     />
   );
   return expanded
-    ? <OverviewItemReview item={item} review={review}>{row}</OverviewItemReview>
+    ? <AgendaItemReview item={item} review={review}>{row}</AgendaItemReview>
     : row(<FadeText className="session-list__name session-overview-list__title">{item.title}</FadeText>, null);
 }
 
