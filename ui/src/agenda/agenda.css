@@ -123,4 +123,9 @@
 .agenda-detail {
   flex: 1;
   min-height: 0;
+  overflow: hidden;
+}
+
+.agenda-detail__body {
+  padding: 14px var(--detail-content-inline-inset) 24px;
 }
