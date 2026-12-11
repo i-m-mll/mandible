@@ -17,8 +17,8 @@
 // show the exact prompt the worker would receive. Declining after a preview
 // leaves no comment, no handling event, no prompt file, and no session.
 //
-// `dispatch` answers 200 with `{ok, event}` even when the spawn fails. The
-// request succeeded — Mandible recorded a handling event — and the spawn
+// `dispatch` answers 200 with `{ok, event}` even when the start fails. The
+// request succeeded — Mandible recorded a handling event — and the start's
 // outcome is data on that event, which the UI reports honestly rather than
 // swallowing into a generic error.
 
@@ -27,8 +27,10 @@ import {
   dispatchAgent,
   listAgentDispatchEvents,
   previewAgentDispatch,
+  type AgentDispatchProvider,
   type AgentDispatchSubjectInput,
 } from "../agent-dispatch.js";
+import { START_PROVIDERS, startVisibleSession, type VisibleSessionStarter } from "../notices/wake/start.js";
 import { requireIdentity, ClientAuthzError } from "../client-auth/authz.js";
 import { OPERATIONAL_INCIDENT_EVENTS } from "../contracts.js";
 import { getDb, type Db } from "../db.js";
@@ -95,6 +97,14 @@ function parseSubject(value: unknown): AgentDispatchSubjectInput {
   );
 }
 
+/** A provider the starters know, or the default when absent. */
+function parseProvider(value: unknown): AgentDispatchProvider | undefined {
+  if (value === undefined || value === null) return undefined;
+  const provider = START_PROVIDERS.find((known) => known === value);
+  if (!provider) throw new AgentDispatchError(`provider must be one of ${START_PROVIDERS.join(", ")}`);
+  return provider;
+}
+
 function requiredSha256(value: unknown, field: string): string {
   if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) {
     throw new AgentDispatchError(`${field} must be a lowercase SHA-256 digest`);
@@ -102,7 +112,11 @@ function requiredSha256(value: unknown, field: string): string {
   return value;
 }
 
-export function registerAgentDispatchRoutes(server: RouteRegistrar, db: Db = getDb()): void {
+export function registerAgentDispatchRoutes(
+  server: RouteRegistrar,
+  db: Db = getDb(),
+  start: VisibleSessionStarter = startVisibleSession,
+): void {
   // Confirmation source of truth. No storage, no filesystem, no process.
   server.post("/api/agent-dispatch/preview", (req, res) => {
     try {
@@ -128,6 +142,7 @@ export function registerAgentDispatchRoutes(server: RouteRegistrar, db: Db = get
         subject,
         instruction: body.instruction,
         actorUserId,
+        provider: parseProvider(body.provider),
         ...(subject.kind === "incident" ? {
           expectedPromptSha256: requiredSha256(
             body.expected_prompt_sha256,
@@ -138,7 +153,7 @@ export function registerAgentDispatchRoutes(server: RouteRegistrar, db: Db = get
             "expected_incident_telemetry_sha256",
           ),
         } : {}),
-      });
+      }, start);
       if (outcome.incident) {
         broadcast(OPERATIONAL_INCIDENT_EVENTS.remediationChanged, { incident_ids: [outcome.incident.id] });
       }

@@ -10,22 +10,20 @@
 //     storage, no filesystem, and no process. Declining the confirmation is
 //     therefore not "roll back what we started" — it is "we never started".
 //  2. THE CHAIN IS AUDITABLE. The dispatch appends a handling event before it
-//     spawns. The session handle (or
-//     the spawn failure) settles onto that same event, so the ledger reads
-//     comment -> handling event -> session handle with no inference.
+//     starts the session. The start's outcome settles onto that same event.
 //  3. MODEL OUTPUT IS EVIDENCE, NOT INSTRUCTION. The candidate payload was
 //     written by a collector and an LLM analyzer. It is embedded in the prompt
 //     inside an explicitly delimited, explicitly labelled untrusted block, and
 //     serialized as JSON so no payload line can impersonate a prompt heading.
 //     The human's instruction is the only text presented as a task.
-//  4. THE SPAWNED SESSION IS EXTERNAL. `claude-spawn` puts an interactive
-//     Claude Code TUI on a dedicated tmux server. Mandible records its handle
-//     and how to attach; it does not adopt it as a console session.
+//  4. THE SESSION IS AN ORDINARY ONE IN THE PROVIDER'S APP. The visible
+//     session starter (src/notices/wake/start.ts) starts it with the app's own
+//     defaults. Mandible records the thread it started, if the app reports
+//     one; it does not adopt the session as a console session.
 //
 // Authorization lives at the route boundary (src/routes/agent-dispatch.ts);
 // this module takes an already-resolved human actor id.
 
-import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -44,16 +42,14 @@ import {
 } from "./operational-incidents.js";
 import type { OperationalIncidentProjection } from "./contracts.js";
 import { getUserById } from "./users/store.js";
+import {
+  startVisibleSession, type StartFailure, type StartProvider, type StartedSession, type VisibleSessionStarter,
+} from "./notices/wake/start.js";
+import type { Result } from "./notices/wake/types.js";
 
 /** Settings key holding the working directory used when a subject has none. */
 export const AGENT_DISPATCH_CWD_KEY = "agent_dispatch.default_cwd";
 
-/** Settings key holding an override path to the claude-spawn executable. */
-export const AGENT_DISPATCH_BIN_KEY = "agent_dispatch.claude_spawn_bin";
-
-/** Default executable name; resolved through PATH like any other command. */
-export const DEFAULT_CLAUDE_SPAWN_BIN = "claude-spawn";
-const SPAWN_TIMEOUT_MS = 60_000;
 
 /**
  * Fence markers around the untrusted payload. They are long and unusual on
@@ -66,18 +62,18 @@ export const UNTRUSTED_END = "<<<END UNTRUSTED DATA>>>";
 /**
  * What a dispatched session can do, stated plainly for the confirmation
  * dialog. This is a description of an existing capability surface, not a
- * sandbox: `claude-spawn` starts a normal interactive Claude Code session.
+ * sandbox.
  */
 export const CAPABILITY_SURFACE: readonly string[] = Object.freeze([
-  "Starts a full interactive Claude Code session (not a scoped sub-agent) on the"
-    + " dedicated claude-spawn tmux server.",
-  "The session runs as you, with your normal Claude Code permissions, tools, and"
-    + " project configuration — including file writes and shell commands in its"
-    + " working directory.",
-  "It is detached: it keeps running after this page closes until you attach and"
-    + " end it.",
-  "Mandible records the handle and the instruction. It does not supervise,"
-    + " sandbox, or terminate the session.",
+  "Starts an ordinary session in the provider's desktop app, with the app's own"
+    + " default model, effort, and permission mode.",
+  "The session runs as you, with your normal permissions, tools, and project"
+    + " configuration — including file writes and shell commands in its working"
+    + " directory.",
+  "It is yours to open, steer, and end in the app; it keeps running after this"
+    + " page closes.",
+  "Mandible records the instruction and the session it started. It does not"
+    + " supervise, sandbox, or terminate the session.",
 ]);
 
 export class AgentDispatchError extends Error {
@@ -97,7 +93,9 @@ export type AgentDispatchSubjectInput =
   | { kind: "issue"; issue_ref: string }
   | { kind: "incident"; incident_id: string };
 
-export type AgentDispatchStatus = "dispatching" | "dispatched" | "failed";
+export type AgentDispatchProvider = StartProvider;
+
+export type AgentDispatchStatus = "dispatching" | StartedSession["kind"] | "failed";
 
 export interface AgentDispatchEvent {
   id: string;
@@ -106,15 +104,14 @@ export interface AgentDispatchEvent {
   incident_id: string | null;
   incident_telemetry_sha256: string | null;
   actor_user_id: string | null;
-  provider: string;
+  provider: AgentDispatchProvider;
   instruction: string;
   cwd: string;
   prompt_path: string | null;
   prompt_sha256: string | null;
   status: AgentDispatchStatus;
-  session_handle: string | null;
+  /** The thread a Codex start created, also when a later step failed. */
   session_id: string | null;
-  attach_command: string | null;
   error: string | null;
   created_at: number;
   settled_at: number | null;
@@ -129,18 +126,9 @@ export interface AgentDispatchPlan {
   incident_telemetry_sha256: string | null;
   instruction: string;
   cwd: string;
-  label: string;
   prompt: string;
   prompt_sha256: string;
   capability_surface: readonly string[];
-}
-
-export interface AgentDispatchSpawnResult {
-  ok: boolean;
-  handle: string | null;
-  session_id: string | null;
-  attach_command: string | null;
-  error: string | null;
 }
 
 // --- helpers ----------------------------------------------------------------
@@ -165,16 +153,6 @@ export function redactMarkers(text: string): string {
   return text
     .split(UNTRUSTED_BEGIN).join("[redacted fence marker]")
     .split(UNTRUSTED_END).join("[redacted fence marker]");
-}
-
-/** Short, filesystem-safe dispatch label used for the tmux session name. */
-export function dispatchLabel(subjectKind: AgentDispatchSubjectKind, hint: string): string {
-  const slug = hint
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 16);
-  return slug ? `${subjectKind}-${slug}` : subjectKind;
 }
 
 /** Where prompt files live. Follows MANDIBLE_DB, so tests stay in their temp dir. */
@@ -310,7 +288,6 @@ function issuePlan(db: Db, issueRef: string, instruction: string, actorUserId: s
     incident_telemetry_sha256: null,
     instruction,
     cwd,
-    label: dispatchLabel("issue", detail.short_id),
     capability_surface: CAPABILITY_SURFACE,
     prompt: renderDispatchPrompt({
       subjectKind: "issue",
@@ -383,7 +360,6 @@ function incidentPlan(
     incident_telemetry_sha256: incident.latest_telemetry_sha256,
     instruction,
     cwd,
-    label: dispatchLabel("incident", incident.task),
     capability_surface: CAPABILITY_SURFACE,
     prompt: renderDispatchPrompt({
       subjectKind: "incident",
@@ -431,80 +407,16 @@ export function previewAgentDispatch(
   throw new AgentDispatchError("subject must be an issue or incident");
 }
 
-// --- spawning ---------------------------------------------------------------
-
-function resolveSpawnBin(db: Db): string {
-  return process.env.MANDIBLE_CLAUDE_SPAWN_BIN
-    || getSetting(db, AGENT_DISPATCH_BIN_KEY)
-    || DEFAULT_CLAUDE_SPAWN_BIN;
+/** The first prompt of a dispatched session: its briefing is the prompt file. */
+export function briefingFilePrompt(promptPath: string): string {
+  return `Read ${promptPath} and take over the task it describes.`;
 }
 
-/**
- * Parse `claude-spawn create` output. The handle is the first line; the
- * session id and attach command follow as `key: value` lines.
- */
-export function parseSpawnOutput(stdout: string): {
-  handle: string | null;
-  session_id: string | null;
-  attach_command: string | null;
-} {
-  const lines = stdout.split("\n").map((line) => line.trim()).filter(Boolean);
-  const handle = lines.find((line) => !line.includes(": ")) ?? null;
-  const valueOf = (prefix: string): string | null => {
-    const line = lines.find((row) => row.startsWith(`${prefix}: `));
-    return line ? line.slice(prefix.length + 2).trim() : null;
-  };
-  return {
-    handle,
-    session_id: valueOf("session_id"),
-    attach_command: valueOf("attach"),
-  };
-}
+/** A start that failed, or the prompt file it needed that could not be written. */
+type DispatchFailure = StartFailure | { step: "prompt_file"; detail: string; session_id: null };
 
-/**
- * Run `claude-spawn create --surface none`. A missing binary, a tmux server
- * that is not running, and a non-zero exit are all ordinary reported failures:
- * dispatch is a best-effort external action and its failure is recorded, never
- * thrown away and never crashed on.
- */
-export function spawnClaudeSession(
-  db: Db,
-  input: { cwd: string; promptPath: string; label: string },
-): Promise<AgentDispatchSpawnResult> {
-  const bin = resolveSpawnBin(db);
-  const failed = (error: string): AgentDispatchSpawnResult =>
-    ({ ok: false, handle: null, session_id: null, attach_command: null, error });
-  return new Promise((resolve) => {
-    try {
-      execFile(
-        bin,
-        [
-          "create",
-          "--cwd", input.cwd,
-          "--surface", "none",
-          "--prompt-file", input.promptPath,
-          "--label", input.label,
-        ],
-        { encoding: "utf8", timeout: SPAWN_TIMEOUT_MS },
-        (error, stdout, stderr) => {
-          if (error && typeof error.code !== "number") {
-            resolve(failed(`${bin}: ${error.killed ? `timed out after ${SPAWN_TIMEOUT_MS / 1000} s` : error.message}`));
-            return;
-          }
-          if (error) {
-            resolve(failed((stderr || stdout || "").trim() || `${bin} exited with status ${error.code}`));
-            return;
-          }
-          const parsed = parseSpawnOutput(stdout);
-          resolve(parsed.handle
-            ? { ok: true, ...parsed, error: null }
-            : failed(`${bin} reported success but printed no session handle`));
-        },
-      );
-    } catch (error) {
-      resolve(failed(error instanceof Error ? error.message : String(error)));
-    }
-  });
+function startFailureText(failure: DispatchFailure): string {
+  return `${failure.step}: ${failure.detail}`;
 }
 
 // --- event store ------------------------------------------------------------
@@ -545,6 +457,8 @@ export interface AgentDispatchInput {
   subject: AgentDispatchSubjectInput;
   instruction: unknown;
   actorUserId: string;
+  /** Claude unless the person chose otherwise. */
+  provider?: AgentDispatchProvider;
   now?: number;
   expectedPromptSha256?: string;
   expectedIncidentTelemetrySha256?: string;
@@ -557,16 +471,47 @@ export interface AgentDispatchOutcome {
   incident: OperationalIncidentProjection | null;
 }
 
+function writePromptFile(promptPath: string, prompt: string): Result<void, DispatchFailure> {
+  try {
+    fs.mkdirSync(path.dirname(promptPath), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(promptPath, prompt, { mode: 0o600 });
+    return { ok: true, value: undefined };
+  } catch (error) {
+    return { ok: false, error: { step: "prompt_file", detail: `${promptPath}: ${error instanceof Error ? error.message : String(error)}`, session_id: null } };
+  }
+}
+
 /**
- * Execute a confirmed dispatch: handling event -> prompt file -> spawn ->
- * settle the event with the handle or the failure.
- *
- * The event is inserted before the spawn so a crash between the two leaves a
- * visible `dispatching` row instead of a session nobody can trace. It settles
- * exactly once; nothing later rewrites it.
+ * Settle a handling event exactly once with the start's outcome. Nothing later
+ * rewrites it.
  */
-export async function dispatchAgent(db: Db, input: AgentDispatchInput): Promise<AgentDispatchOutcome> {
+function settleEvent(db: Db, eventId: string, result: Result<StartedSession, DispatchFailure>): void {
+  db.prepare(
+    `UPDATE agent_dispatch_events SET status = ?, session_id = ?, error = ?, settled_at = ?
+      WHERE id = ? AND status = 'dispatching'`,
+  ).run(
+    result.ok ? result.value.kind : "failed",
+    result.ok ? (result.value.kind === "started" ? result.value.session_id : null) : result.error.session_id,
+    result.ok ? null : startFailureText(result.error),
+    Date.now(),
+    eventId,
+  );
+}
+
+/**
+ * Execute a confirmed dispatch: handling event -> prompt file -> start ->
+ * settle the event with the outcome.
+ *
+ * The event is inserted before the start so a crash between the two leaves a
+ * visible `dispatching` row instead of a session nobody can trace.
+ */
+export async function dispatchAgent(
+  db: Db,
+  input: AgentDispatchInput,
+  start: VisibleSessionStarter = startVisibleSession,
+): Promise<AgentDispatchOutcome> {
   const now = input.now ?? Date.now();
+  const provider = input.provider ?? "claude";
   const plan = previewAgentDispatch(db, {
     subject: input.subject,
     instruction: input.instruction,
@@ -595,18 +540,14 @@ export async function dispatchAgent(db: Db, input: AgentDispatchInput): Promise<
 
   // The handling event is stored before anything can fail downstream.
   const eventId = randomUUID();
-  const promptDir = agentDispatchPromptDir();
-  const promptPath = path.join(promptDir, `${eventId}.md`);
+  const promptPath = path.join(agentDispatchPromptDir(), `${eventId}.md`);
   db.transaction(() => {
     db.prepare(
       `INSERT INTO agent_dispatch_events (
-         id, subject_kind, issue_id,
-         incident_id, incident_telemetry_sha256,
+         id, subject_kind, issue_id, incident_id, incident_telemetry_sha256,
          actor_user_id, provider, instruction, cwd, prompt_path, prompt_sha256,
-         status, session_handle, session_id, attach_command, error,
-         created_at, settled_at
-       ) VALUES (?, ?, ?, ?, ?, ?, 'claude', ?, ?, ?, ?, 'dispatching',
-                 NULL, NULL, NULL, NULL, ?, NULL)`,
+         status, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'dispatching', ?)`,
     ).run(
       eventId,
       plan.subject_kind,
@@ -614,6 +555,7 @@ export async function dispatchAgent(db: Db, input: AgentDispatchInput): Promise<
       plan.incident_id,
       plan.incident_telemetry_sha256,
       input.actorUserId,
+      provider,
       plan.instruction,
       plan.cwd,
       promptPath,
@@ -631,43 +573,17 @@ export async function dispatchAgent(db: Db, input: AgentDispatchInput): Promise<
     }
   })();
 
-  // Step 3 — materialize the prompt, then spawn.
-  let result: AgentDispatchSpawnResult;
-  try {
-    fs.mkdirSync(promptDir, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(promptPath, plan.prompt, { mode: 0o600 });
-    result = await spawnClaudeSession(db, { cwd: plan.cwd, promptPath, label: plan.label });
-  } catch (error) {
-    result = {
-      ok: false,
-      handle: null,
-      session_id: null,
-      attach_command: null,
-      error: error instanceof Error ? error.message : String(error),
-    };
-  }
-
-  // Step 4 — settle the event exactly once, success or failure.
-  db.prepare(
-    `UPDATE agent_dispatch_events
-        SET status = ?, session_handle = ?, session_id = ?, attach_command = ?,
-            error = ?, settled_at = ?
-      WHERE id = ? AND status = 'dispatching'`,
-  ).run(
-    result.ok ? "dispatched" : "failed",
-    result.handle,
-    result.session_id,
-    result.attach_command,
-    result.error,
-    Date.now(),
-    eventId,
-  );
+  const written = writePromptFile(promptPath, plan.prompt);
+  const result: Result<StartedSession, DispatchFailure> = written.ok
+    ? await start({ provider, cwd: plan.cwd, prompt: briefingFilePrompt(promptPath) })
+    : written;
+  settleEvent(db, eventId, result);
 
   let incident: OperationalIncidentProjection | null = null;
   if (plan.subject_kind === "incident" && plan.incident_id) {
     incident = result.ok
       ? getOperationalIncident(db, plan.incident_id)
-      : rollBackFailedAgentDispatch(db, plan.incident_id, eventId, result.error);
+      : rollBackFailedAgentDispatch(db, plan.incident_id, eventId, startFailureText(result.error));
   }
 
   return { ok: result.ok, plan, event: readEvent(db, eventId), incident };

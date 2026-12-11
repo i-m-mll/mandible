@@ -4943,14 +4943,24 @@ export type AgentDispatchEvent = {
   comment_id: string | null;
   issue_id: string | null;
   incident_id: string | null;
+  provider: AgentDispatchProvider;
   instruction: string;
   cwd: string;
-  status: 'dispatching' | 'dispatched' | 'failed';
-  session_handle: string | null;
-  attach_command: string | null;
+  /** `started`: the Codex app runs the thread. `composed`: the Claude app has the prompt in a new session's composer. */
+  status: 'dispatching' | 'started' | 'composed' | 'failed';
+  /** The Codex thread started, also when a later step of its start failed. */
+  session_id: string | null;
   error: string | null;
   created_at: number | null;
 };
+
+/** The providers whose desktop app a dispatch can start a session in. */
+export type AgentDispatchProvider = 'codex' | 'claude';
+
+/** Opens a Codex thread in the Codex app. */
+export function codexThreadLink(threadId: string): string {
+  return `codex://threads/${threadId}`;
+}
 
 type AgentDispatchResult = {
   ok: boolean;
@@ -5003,12 +5013,12 @@ function normalizeAgentDispatchEvent(value: unknown): AgentDispatchEvent {
     comment_id: briefingOptionalString(row.comment_id),
     issue_id: briefingOptionalString(row.issue_id),
     incident_id: briefingOptionalString(row.incident_id),
+    provider: row.provider === 'codex' ? 'codex' : 'claude',
     instruction: briefingString(row.instruction),
     cwd: briefingString(row.cwd),
     // An unrecognized status is reported as unsettled rather than as success.
-    status: status === 'dispatched' || status === 'failed' ? status : 'dispatching',
-    session_handle: briefingOptionalString(row.session_handle),
-    attach_command: briefingOptionalString(row.attach_command),
+    status: status === 'started' || status === 'composed' || status === 'failed' ? status : 'dispatching',
+    session_id: briefingOptionalString(row.session_id),
     error: briefingOptionalString(row.error),
     created_at: briefingOptionalNumber(row.created_at),
   };
@@ -5035,7 +5045,7 @@ export async function previewAgentDispatch(
 }
 
 /**
- * Execute a confirmed dispatch. A spawn failure comes back as `ok: false` with
+ * Execute a confirmed dispatch. A start that failed comes back as `ok: false` with
  * the recorded event, not as a thrown error: the handling event exists either
  * way and the UI must show which happened.
  *
