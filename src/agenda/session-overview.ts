@@ -1,5 +1,5 @@
 import { exactAgentRef, parseExactAgentRef } from "../ambient-provider-identity.js";
-import type { SessionOverview, SessionOverviewApproval, SessionOverviewIssue } from "../contracts.js";
+import type { ManagedReminder, SessionOverview, SessionOverviewApproval, SessionOverviewIssue } from "../contracts.js";
 import type { Db } from "../db.js";
 import { resolveSessionRef, shortRefs } from "../entity-refs.js";
 import { issueProgressByIssue } from "../ledger/issue-work-state.js";
@@ -22,7 +22,7 @@ import { agendaItems } from "./items.js";
  * The family's ids and the prefixes of its Claude sessions' exact refs. A Claude subagent's ref extends its session's
  * prefix, so the family holds what any of its subagents holds, including one whose transcript is not yet indexed.
  */
-type Family = { ids: readonly string[]; prefixes: readonly string[] };
+export type Family = { ids: readonly string[]; prefixes: readonly string[] };
 
 function overviewFamily(ids: readonly string[]): Family {
   const prefixes = ids.flatMap((id) => {
@@ -79,8 +79,8 @@ function sessionOverviewIssues(db: Db, family: Family): SessionOverviewIssue[] {
   }));
 }
 
-/** Requests awaiting the user's approval whose responsible agent is one of `family`, oldest first. */
-function sessionOverviewApprovals(db: Db, family: Family): SessionOverviewApproval[] {
+/** Requests awaiting the user's approval whose responsible agent is one of `family`, or anyone's without one, oldest first. */
+export function awaitingApprovals(db: Db, family: Family | null): SessionOverviewApproval[] {
   const rows = db.prepare(`
     SELECT * FROM (
       SELECT r.id AS request_id, r.type, r.title, r.created_at,
@@ -90,11 +90,25 @@ function sessionOverviewApprovals(db: Db, family: Family): SessionOverviewApprov
         LEFT JOIN work_units w ON w.id = r.custody_work_unit_id
         LEFT JOIN request_responsibility rr ON rr.request_id = r.id
        WHERE r.status = 'pending' AND COALESCE(r.approval_required, 1) = 1
-    ) WHERE ${heldByFamily("holder")}
+    ) WHERE ${family ? heldByFamily("holder") : "1"}
      ORDER BY created_at, request_id
-  `).all(...familyParams(family)) as Array<Omit<SessionOverviewApproval, "short_id" | "responsibility_session_id"> & { holder: string }>;
+  `).all(...(family ? familyParams(family) : [])) as Array<Omit<SessionOverviewApproval, "short_id" | "responsibility_session_id"> & { holder: string }>;
   const shorts = shortRefs(db, "request", rows.map((row) => ({ id: row.request_id })));
   return rows.map(({ holder, ...row }, index) => ({ ...row, short_id: shorts[index], responsibility_session_id: holder }));
+}
+
+/** Armed reminders created by one of `family`, or anyone's without one. */
+export function armedReminders(db: Db, family: Family | null): ManagedReminder[] {
+  return armedRemindersCreatedBy(db, (origin) => {
+    if (!family) return true;
+    const ref = exactAgentRef(origin);
+    return ref !== null && familyHolds(family, ref);
+  });
+}
+
+/** The session and its descendants, by every id their rows are held under. */
+export function sessionFamily(db: Db, resolution: SessionAliasResolution): Family {
+  return overviewFamily(sessionFamilyAliasIds(resolution, sessionDescendants(db, summarizeResolvedSession(db, resolution)).items));
 }
 
 /** The agenda session of a resolved session, when it is of a provider agendas are kept for. */
@@ -126,11 +140,8 @@ export function sessionOverview(db: Db, resolution: SessionAliasResolution, publ
     url: sessionOverviewUrl(db, publicOrigin, resolution, resolution.provider_session_id ?? session.id),
     agenda: agendaId ? agendaView(db, agendaId) : null,
     items: agendaId ? agendaItems(db, agendaId) : [],
-    approvals: sessionOverviewApprovals(db, family),
-    reminders: armedRemindersCreatedBy(db, (origin) => {
-      const ref = exactAgentRef(origin);
-      return ref !== null && familyHolds(family, ref);
-    }),
+    approvals: awaitingApprovals(db, family),
+    reminders: armedReminders(db, family),
     children: {
       items: children.items,
       truncated: children.truncated,

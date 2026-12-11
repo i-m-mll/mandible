@@ -1750,6 +1750,8 @@ function App(): JSX.Element {
     tab: 'overview',
     label: 'Session',
     title: VIEW_TITLES.overview,
+    badge: badges.agenda,
+    badgeLabel: (count) => `${count} waiting on you`,
     icon: 'sessionOverview',
   };
   const showSessionOverviewNav = agentPageBinding !== null || visitedTabs.has('overview');

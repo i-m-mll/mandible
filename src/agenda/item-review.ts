@@ -83,10 +83,12 @@ export function agendaItemReview(db: Db, item: ItemVersion, reviewer: string | n
 /** Every submission on the item's rounds, oldest first, with the answers and annotations each froze. */
 export function agendaItemSubmissions(db: Db, item: ItemVersion): AgendaItemSubmissionDetail[] {
   const current = agendaItemReviewRound(item).id;
-  const rows = db.prepare(`SELECT s.id AS submission_id, s.round_id, s.ordinal, s.created_at
+  const rows = db.prepare(`SELECT s.id AS submission_id, s.round_id, s.ordinal, s.created_at,
+      EXISTS (SELECT 1 FROM agenda_submission_notices l JOIN notifications n ON n.id = l.notification_id
+        WHERE l.submission_id = s.id AND n.delivered_at IS NOT NULL) AS received
     FROM review_rounds r JOIN briefing_submissions s ON s.round_id = r.id
     WHERE r.agenda_item_id = ? ORDER BY s.created_at, s.rowid`).all(item.id) as Array<{
-      submission_id: string; round_id: string; ordinal: number; created_at: number;
+      submission_id: string; round_id: string; ordinal: number; created_at: number; received: number;
     }>;
   const answers = db.prepare(`SELECT substr(e.directive_instance_id, length(e.document_binding_id) + 2) AS key, e.value_json
     FROM briefing_submission_answers a JOIN briefing_response_events e ON e.id = a.response_event_id
@@ -96,6 +98,7 @@ export function agendaItemSubmissions(db: Db, item: ItemVersion): AgendaItemSubm
     WHERE a.submission_id = ? ORDER BY a.position`);
   return rows.map((row) => ({
     ...row,
+    received: row.received === 1,
     current_version: row.round_id === current,
     answers: (answers.all(row.submission_id) as Array<{ key: string; value_json: string }>)
       .map(({ key, value_json }) => ({ key, value: JSON.parse(value_json) as FeedbackResponseValue })),

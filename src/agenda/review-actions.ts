@@ -1,31 +1,23 @@
-import { randomUUID } from "node:crypto";
 import { canonicalJson } from "../canonical-json.js";
 import {
-  DOMAIN_EVENTS, type AgendaItem, type AgendaItemAnnotationRequest, type AgendaItemAnswerRequest, type AgendaItemError,
-  type AgendaItemEditRequest, type AgendaReviewPending, type AgendaRuleAddRequest, type AgendaSession, type AgendaSubmitResponse, type FeedbackResponseValue,
+  type AgendaItem, type AgendaItemAnnotationRequest, type AgendaItemAnswerRequest, type AgendaItemError,
+  type AgendaItemEditRequest, type AgendaReviewPending, type AgendaRuleAddRequest, type AgendaSession, type AgendaSubmitResponse,
 } from "../contracts.js";
 import type { Db } from "../db.js";
-import type { NotificationSubjectKind } from "../notices/contract.js";
-import type { BriefingDirective } from "../feedback/briefing-directives.js";
 import { BriefingStoreError } from "../feedback/briefing-errors.js";
 import { appendDirectiveAnswer } from "../feedback/review-answers.js";
 import {
   appendReviewAnnotation, commitReviewSubmission, createReviewRound, prepareReviewSubmission, type ReviewActor,
 } from "../feedback/review-store.js";
-import { broadcast } from "../sse.js";
 import type { Result } from "../tags/tag.js";
-import { agendaHolder, agendaSessionRef, ensureSessionAgenda } from "./agendas.js";
+import { ensureSessionAgenda } from "./agendas.js";
+import { AGENDA_NOTICE_KINDS, answerText, linkSubmissions, quoted, raiseHolderNotice } from "./delivery.js";
 import { itemRoundStates, pendingMembers, storedItemRounds, type ItemRoundState } from "./item-review.js";
 import {
   checkDirectives, closeAgendaItem, editAgendaItem, insertAgendaItem, itemRowById, reopenAgendaItem, writableItem, type ItemRow,
 } from "./items.js";
 import { ruleText } from "./rules.js";
 import { agendaItemReviewRound, reviewTextDirectives, type AgendaItemReviewRound } from "./review.js";
-
-/** Subject kinds of the session notices the user's agenda actions raise; a submission wakes the session. */
-export const AGENDA_NOTICE_KINDS = {
-  submission: "agenda_submission", close: "agenda_close", reopen: "agenda_reopen", rule: "agenda_rule",
-} as const satisfies Record<string, NotificationSubjectKind>;
 
 /** The outcome recorded when the user closes an item. */
 export const USER_CLOSE_OUTCOME = "Closed by the user.";
@@ -103,22 +95,6 @@ export function answerAgendaItem(db: Db, ref: string, reviewer: string,
   }).immediate();
 }
 
-const QUOTE_LIMIT = 160;
-
-function quoted(text: string): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return `"${flat.length > QUOTE_LIMIT ? `${flat.slice(0, QUOTE_LIMIT - 1)}…` : flat}"`;
-}
-
-function answerText(value: FeedbackResponseValue, directive: BriefingDirective | undefined): string {
-  const label = (key: string) => directive?.options.find((option) => option.key === key)?.label ?? key;
-  if ("verdict" in value) return value.verdict;
-  if ("option_key" in value) return label(value.option_key);
-  if ("option_keys" in value) return value.option_keys.map(label).join(", ");
-  if ("rating" in value) return `${value.rating} of 5`;
-  return quoted(value.text);
-}
-
 /** What one round's submission tells the agent: answers and annotations new since the round's last submission, and withdrawals. */
 function roundLines(state: ItemRoundState, earlier: boolean): string[] {
   const sent = state.latest?.members ?? new Set<string>();
@@ -134,19 +110,6 @@ function roundLines(state: ItemRoundState, earlier: boolean): string[] {
   const withdrawn = [...sent].filter((id) => !kept.has(id)).length;
   if (withdrawn > 0) lines.push(`withdrew ${withdrawn} earlier ${withdrawn === 1 ? "answer or annotation" : "answers or annotations"}`);
   return lines.map((line) => `- ${earlier ? "(on an earlier version) " : ""}${line}`);
-}
-
-/** Raises a session notice to the holder of the item's agenda; an agenda no session holds gets none. */
-function raiseHolderNotice(db: Db, agendaId: string, kind: NotificationSubjectKind, subjectId: string, text: string,
-  now: number): AgendaSession | null {
-  const holder = agendaHolder(db, agendaId);
-  if (!holder) return null;
-  const id = randomUUID();
-  db.prepare(`INSERT INTO notifications (id, subject_kind, subject_id, recipient_kind, recipient_provider, recipient_id,
-    responsible_agent_ref, raised_at, text) VALUES (?, ?, ?, 'session', ?, ?, ?, ?, ?)`)
-    .run(id, kind, subjectId, holder.provider, holder.provider_session_id, agendaSessionRef(holder), now, text);
-  db.afterCommit(() => broadcast(DOMAIN_EVENTS.NOTIFICATION_CHANGED, { id }));
-  return holder;
 }
 
 const pendingKey = (pending: readonly AgendaReviewPending[]) =>
@@ -185,7 +148,7 @@ export function submitAgendaReview(db: Db, reviewer: string, expected: readonly 
     const actual = work.flatMap(({ states }) => states.map(({ state, members }) => ({ round_id: state.round.id, members })));
     if (pendingKey(actual) !== pendingKey(expected)) return conflict("The review changed since it was shown. Look again before sending.");
     const submissions: AgendaSubmitResponse["submissions"] = [];
-    const agendas = new Map<string, { first: string; sections: string[] }>();
+    const agendas = new Map<string, { carried: string[]; sections: string[] }>();
     for (const { row, states } of work) {
       const current = agendaItemReviewRound(row).id;
       const start = submissions.length;
@@ -207,18 +170,21 @@ export function submitAgendaReview(db: Db, reviewer: string, expected: readonly 
           ordinal: committed.submission.ordinal });
         lines.push(...roundLines(state, state.round.id !== current));
       }
-      const agenda = agendas.get(row.agenda_id) ?? { first: submissions[start].submission_id, sections: [] };
+      const agenda = agendas.get(row.agenda_id) ?? { carried: [], sections: [] };
+      agenda.carried.push(...submissions.slice(start).map((submission) => submission.submission_id));
       agenda.sections.push([`Item ${row.ordinal}, ${quoted(row.title)}${row.closed_at === null ? "" : " (closed)"}:`, ...lines].join("\n"));
       agendas.set(row.agenda_id, agenda);
     }
-    const holders = [...agendas].flatMap(([agendaId, { first, sections }]) => {
+    const holders = [...agendas].flatMap(([agendaId, { carried, sections }]) => {
       const text = [
         "Mandible: the user sent a review of this session's agenda items. It is a reply, not an approval.",
         ...sections,
         "Run `mandible agenda show <n>` for an item and its submissions.",
       ].join("\n\n");
-      const holder = raiseHolderNotice(db, agendaId, AGENDA_NOTICE_KINDS.submission, first, text, now);
-      return holder ? [holder] : [];
+      const notice = raiseHolderNotice(db, agendaId, AGENDA_NOTICE_KINDS.submission, carried[0], text, now);
+      if (!notice) return [];
+      linkSubmissions(db, notice.id, carried);
+      return [notice.holder];
     });
     return { ok: true, value: { response: { submissions }, holders } };
   }).immediate();

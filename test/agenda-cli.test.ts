@@ -62,8 +62,9 @@ describe("mandible agenda add --kind rule", () => {
 
 describe("mandible agenda and show", () => {
   const rule = { id: "rule-1", ordinal: 2, kind: "rule", title: "Suite first", body: "always run the suite",
-    author: { kind: "agent", agent_ref: "agent:claude:s1:s1" }, created_at: 0, updated_at: 0, pinned_at: null, state: { status: "open" } };
-  const note = { ...rule, id: "note-1", ordinal: 3, kind: "note", title: "Port 4100", body: "", author: { kind: "user" }, pinned_at: 0 };
+    author: { kind: "agent", agent_ref: "agent:claude:s1:s1" }, created_at: 0, updated_at: 0, pinned_at: null, state: { status: "open" }, position: "rules" };
+  const note = { ...rule, id: "note-1", ordinal: 3, kind: "note", title: "Port 4100", body: "", author: { kind: "user" }, pinned_at: 0,
+    position: "notes" };
 
   it("prints each rule in full and marked until the user confirms it, apart from the other open items", async () => {
     const daemon = await startStubDaemon((request) => ({ body: request.url === "/api/agenda/review"
@@ -72,7 +73,7 @@ describe("mandible agenda and show", () => {
     try {
       const agenda = await runCli(["agenda"], { env: daemon.env });
       expect(agenda.status, agenda.stderr).toBe(0);
-      expect(agenda.stdout).toMatch(/^https:\/\/mandible\.test\/overview\n\nRules:\nrule 2: Suite first \(quoted by agent:claude:s1:s1; not confirmed by the user\)\n {2}always run the suite\n\nOpen items:\n {2}3\tnote\tPort 4100\t\S+\tpinned\n$/);
+      expect(agenda.stdout).toMatch(/^https:\/\/mandible\.test\/overview\n\nRules:\nrule 2: Suite first \(quoted by agent:claude:s1:s1; not confirmed by the user\)\n {2}always run the suite\n\nOpen items:\n {2}3\tnote\tnotes\tPort 4100\t\S+\tpinned\n$/);
       const shown = await runCli(["agenda", "show", "2"], { env: daemon.env });
       expect(shown.status, shown.stderr).toBe(0);
       expect(shown.stdout).toContain("added by: agent:claude:s1:s1, ");

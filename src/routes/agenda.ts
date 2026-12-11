@@ -65,9 +65,10 @@ function sendItem(res: ResponseLike, result: Result<AgendaItem, AgendaItemError>
   sendJson(res, status, { item: result.value });
 }
 
-function sendTransfer(res: ResponseLike, result: Result<AgendaTransfer, AgendaItemError>): void {
+function sendTransfer(res: ResponseLike, result: Result<AgendaTransfer, AgendaItemError>, wake: AgendaWake): void {
   if (!result.ok) { refuse(res, result.error); return; }
-  const { changed: events, ...response } = result.value;
+  const { changed: events, notified, ...response } = result.value;
+  for (const holder of notified) void wake(holder);
   for (const key of new Set(events.map((event) => JSON.stringify([event.agenda_id, event.item_id])))) {
     const [agendaId, itemId] = JSON.parse(key) as [string, string | null];
     changed(agendaId, itemId);
@@ -108,6 +109,19 @@ export function registerAgendaRoutes(
     params: overviewParams,
     settled: (reply) => { if (reply.status === 200) turns.reviewed(currentRequestOrigin()!); },
   }, { operation: { id: "post:/api/agenda/review", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+
+  // Items across agendas with where each stands: open items, or with `closed=1` the closed ones; `session=<ref>` narrows to the agendas it held.
+  reads.get("/api/agenda/items", {
+    read: "agenda_items",
+    params: (req) => {
+      const closed = req.query?.closed;
+      const session = req.query?.session;
+      if (closed !== undefined && closed !== "0" && closed !== "1") {
+        return { ok: false, status: 400, body: { code: "invalid_request", error: "closed is 0 or 1" } };
+      }
+      return { ok: true, value: { closed: closed === "1", session: typeof session === "string" && session.trim() ? session.trim() : null } };
+    },
+  }, { operation: { id: "get:/api/agenda/items", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   server.post("/api/agenda/items", (req, res) => {
     const self = caller();
@@ -172,7 +186,7 @@ export function registerAgendaRoutes(
     if (!self.ok) { refuse(res, self.error); return; }
     const body = AGENDA_TAKE_REQUEST.safeParse(readBody(req));
     if (!body.success) { invalid(res, body.error); return; }
-    sendTransfer(res, takeAgenda(db, self.value.session, { kind: "agent", agent_ref: self.value.agent_ref }, body.data, Date.now()));
+    sendTransfer(res, takeAgenda(db, self.value.session, { kind: "agent", agent_ref: self.value.agent_ref }, body.data, Date.now()), wake);
   }, { operation: { id: "post:/api/agenda/take", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
 
   server.post("/api/agenda/hand", (req, res) => {
@@ -180,7 +194,7 @@ export function registerAgendaRoutes(
     if (!self.ok) { refuse(res, self.error); return; }
     const body = AGENDA_HAND_REQUEST.safeParse(readBody(req));
     if (!body.success) { invalid(res, body.error); return; }
-    sendTransfer(res, handAgenda(db, self.value.session, { kind: "agent", agent_ref: self.value.agent_ref }, body.data, Date.now()));
+    sendTransfer(res, handAgenda(db, self.value.session, { kind: "agent", agent_ref: self.value.agent_ref }, body.data, Date.now()), wake);
   }, { operation: { id: "post:/api/agenda/hand", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
 
   registerAgendaUserRoutes(server, db, wake);

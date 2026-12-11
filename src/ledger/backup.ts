@@ -193,6 +193,8 @@ export const METADATA_BACKUP_TABLES = [
   "briefing_submission_answers",
   "briefing_submission_annotations",
   "review_submission_targets",
+  // Which notices carried which agenda item submissions; after both.
+  "agenda_submission_notices",
   "briefing_legacy_audit",
   "briefing_legacy_custody",
   "briefing_creation_overrides",
