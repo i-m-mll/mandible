@@ -4,7 +4,8 @@ import { appPath } from '../../../src/app-routes';
 import type { AgendaItemResponse, AgendaListedItem } from '../../../src/contracts';
 import { AppOperationalNoticeOutlet, useLiveLoad, useRegisterAppRightSidebar, type AppRightSidebarDescriptor } from '../app-shell';
 import {
-  ApiError, getAgendaItem, getAgendaItems, getSessions, handAgendaItems, invalidateApiGetCache, closeAgendaItem, editAgendaRule, pinAgendaItem,
+  ApiError, codexThreadLink, dispatchAgendaItems, getAgendaItem, getAgendaItems, getSessions, handAgendaItems, listAgentDispatchProviders,
+  type AgendaItemsDispatchResult, type AgentDispatchProvider, invalidateApiGetCache, closeAgendaItem, editAgendaRule, pinAgendaItem,
   reopenAgendaItem,
 } from '../api';
 import { ViewSidebar } from '../components/ViewSidebar';
@@ -12,6 +13,7 @@ import { Icon } from '../components/icons/Icon';
 import { IdentityEvidenceMark } from '../components/shared/DetailHeaderIdentity';
 import { submissionEvidence } from '../components/shared/SignedAction';
 import { DetailPaneHeader, type DetailPaneHeaderVersions } from '../components/shared/DetailPaneHeader';
+import { appTip } from '../components/shared/AppHoverTips';
 import { DetailPaneIconAction } from '../components/shared/DetailPaneIconAction';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { DetailPaneReadingColumn, DetailPaneShell } from '../components/shared/DetailPaneShell';
@@ -126,26 +128,51 @@ function sessionLabel(session: SessionRecord): string {
   return session.task || session.intent || [session.app, place].filter(Boolean).join(' · ') || session.id || 'Session';
 }
 
-/** The ellipsis commands of an item: pin, close or reopen, and hand to a running session. */
-function itemCommands(item: AgendaListedItem, review: AgendaReview, running: readonly SessionRecord[]): CommandMenuEntry[] {
+/** A hand-over to a new session: the provider's result for the item, which only a started Codex thread or a failure shows. */
+type Dispatched = { itemId: string; event: AgendaItemsDispatchResult['event'] };
+
+const PROVIDER_TITLE: Record<AgentDispatchProvider, string> = { claude: 'New Claude session', codex: 'New Codex thread' };
+
+/** The ellipsis commands of an item: pin, close or reopen, and hand to a running session or a new one. */
+function itemCommands(item: AgendaListedItem, review: AgendaReview, hand: HandTargets): CommandMenuEntry[] {
   const closed = item.state.status === 'closed';
   const pinned = item.pinned_at !== null;
-  const run = (work: () => Promise<void>) => () => void review.act(work).catch(() => undefined);
+  const run = (work: () => Promise<unknown>) => () => void review.act(work).catch(() => undefined);
   const holder = item.holder?.session.provider_session_id;
-  const targets = running.filter(session => session.id && session.id !== holder);
+  const targets = hand.running.filter(session => session.id && session.id !== holder);
+  const groups = [
+    ...targets.length > 0 ? [{ commands: targets.map(session => ({
+      id: `agenda-item:hand:${session.id}`, title: sessionLabel(session), enabled: true as const,
+      run: run(() => handAgendaItems(session.id!, [item.id])),
+    })) }] : [],
+    ...hand.providers.length > 0 ? [{ commands: hand.providers.map(provider => ({
+      id: `agenda-item:dispatch:${provider}`, title: PROVIDER_TITLE[provider], enabled: true as const,
+      run: run(async () => hand.onDispatched({ itemId: item.id, event: (await dispatchAgendaItems([`agenda-item:${item.id}`], provider)).event })),
+    })) }] : [],
+  ];
   return [
     ...closed ? [] : [{ id: `agenda-item:pin`, title: pinned ? 'Unpin' : 'Pin', enabled: true as const, run: run(() => pinAgendaItem(item.id, !pinned)) }],
     closed
       ? { id: 'agenda-item:reopen', title: item.kind === 'rule' ? 'Reinstate rule' : 'Reopen item', enabled: true as const, run: run(() => reopenAgendaItem(item.id)) }
       : { id: 'agenda-item:close', title: item.kind === 'rule' ? 'Withdraw rule' : 'Close item', enabled: true as const, run: run(() => closeAgendaItem(item.id)) },
     ...closed ? [] : [{
-      id: 'agenda-item:hand', title: 'Hand to session', reason: targets.length === 0 ? 'No other session is running' : undefined,
-      submenu: [{ commands: targets.map(session => ({
-        id: `agenda-item:hand:${session.id}`, title: sessionLabel(session), enabled: true as const,
-        run: run(() => handAgendaItems(session.id!, [item.id])),
-      })) }],
+      id: 'agenda-item:hand', title: 'Hand to session', reason: groups.length === 0 ? 'No session to hand to' : undefined, submenu: groups,
     }],
   ];
+}
+
+/** Where an item can be handed: the running sessions, the providers that can start a new one, and what a start reported. */
+type HandTargets = { running: readonly SessionRecord[]; providers: readonly AgentDispatchProvider[]; onDispatched(result: Dispatched): void };
+
+/** The providers whose app can start a new session for handed items. */
+function useDispatchProviders(): AgentDispatchProvider[] {
+  const [providers, setProviders] = useState<AgentDispatchProvider[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    listAgentDispatchProviders().then(list => { if (!cancelled) setProviders(list); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+  return providers;
 }
 
 function moveText(move: NonNullable<AgendaItemResponse['moves']>[number]): string {
@@ -218,9 +245,13 @@ function Submissions({ detail }: { detail: AgendaItemResponse }): JSX.Element | 
 }
 
 /** One item, alone: its versions in the header, its text with the review of the shown version, and its submissions. */
-function AgendaItemDetail({ item, version, review, running }: {
-  item: AgendaListedItem; version: string | null; review: AgendaReview; running: readonly SessionRecord[];
+function AgendaItemDetail({ item, version, review, onDispatched, dispatched }: {
+  item: AgendaListedItem; version: string | null; review: AgendaReview; onDispatched(result: Dispatched): void; dispatched: Dispatched | null;
 }): JSX.Element {
+  const running = useRunningSessions();
+  const providers = useDispatchProviders();
+  const hand = useMemo((): HandTargets => ({ running, providers, onDispatched }), [onDispatched, providers, running]);
+  const event = dispatched?.itemId === item.id ? dispatched.event : null;
   const detail = useAgendaItemDetail(item.id);
   const [editing, setEditing] = useState(false);
   const versions = detail?.versions ?? [];
@@ -256,8 +287,13 @@ function AgendaItemDetail({ item, version, review, running }: {
           title={item.title}
           state={{ entry: agendaItemState(item.kind, item.state.status) }}
           versions={header}
-          menu={{ commands: itemCommands(item, review, running), metadata: itemMetadata(item, detail) }}
+          menu={{ commands: itemCommands(item, review, hand), metadata: itemMetadata(item, detail) }}
           actions={<>
+            {event?.status === 'started' && event.session_id && (
+              <a className="detail-pane-menu-trigger" href={codexThreadLink(event.session_id)} aria-label="Open the new thread" {...appTip('Open the new thread')}>
+                <Icon name="openLink" />
+              </a>
+            )}
             {rule && <DetailPaneIconAction label="Edit rule" aria-pressed={editing} onClick={() => setEditing(current => !current)}><Icon name="toolEdit" /></DetailPaneIconAction>}
             {rule && item.author.kind === 'agent' && (
               <DetailPaneIconAction label="Confirm rule" onClick={() => void review.act(() => editAgendaRule(item.id, { title: item.title, body: item.body })).catch(() => undefined)}>
@@ -271,6 +307,9 @@ function AgendaItemDetail({ item, version, review, running }: {
     >
       <DetailPaneReadingColumn>
         <AgendaReviewNotices review={review} />
+        {event?.status === 'failed' && (
+          <DetailPaneNotice severity="error" density="compact" placement="inline" title="The new session did not start">{event.error}</DetailPaneNotice>
+        )}
         <span className="session-list__meta"><UnconfirmedRuleMark item={item} />{shown.kind === 'current' && <EarlierVersionMarker item={item} />}</span>
         {closed && <AgendaItemOutcome outcome={closed.outcome} />}
         {editing && rule ? <RuleEditor item={item} review={review} onDone={() => setEditing(false)} /> : (
@@ -343,7 +382,7 @@ export function AgendaView({ itemRef = null, session, version, sidebarHidden = f
     : selectedRow ? [selectedRow] : ordered;
   const shownItems = shownRows.flatMap(row => row.kind === 'item' ? [row.item] : []);
   const review = useAgendaReview('agenda', shownItems);
-  const running = useRunningSessions();
+  const [dispatched, setDispatched] = useState<Dispatched | null>(null);
   const ruleTarget: RuleTarget | null = session ? { session } : null;
 
   const common = sharedSession(shownRows);
@@ -367,7 +406,7 @@ export function AgendaView({ itemRef = null, session, version, sidebarHidden = f
   const main = (() => {
     if (itemRef && isUnopenedEntityRoute(itemRoute)) return <EntityRouteState kind="agenda-item" resolution={itemRoute} />;
     if (together.length <= 1 && selectedRow?.kind === 'item') {
-      return <AgendaItemDetail key={selectedRow.id} item={selectedRow.item} version={version} review={review} running={running} />;
+      return <AgendaItemDetail key={selectedRow.id} item={selectedRow.item} version={version} review={review} onDispatched={setDispatched} dispatched={dispatched} />;
     }
     const title = together.length > 1 ? `${together.length} selected` : 'Agenda';
     return (

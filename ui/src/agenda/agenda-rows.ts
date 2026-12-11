@@ -59,9 +59,9 @@ export function agendaRows(open: AgendaItemsListing | null, closed: AgendaItemsL
 
 const ATTENTION = new Set<AgendaPosition>(AGENDA_ATTENTION_POSITIONS);
 
-/** The open items that wait on the user, as the nav counts them. */
+/** The rows that wait on the user: open items in an attention position, and requests awaiting approval. */
 export function attentionCount(rows: readonly AgendaRow[]): number {
-  return rows.filter((row) => row.kind === 'item' && ATTENTION.has(row.item.position)).length;
+  return rows.filter((row) => ATTENTION.has(rowPosition(row))).length;
 }
 
 /** The session holding an item's agenda, by the short form of its provider session id. */

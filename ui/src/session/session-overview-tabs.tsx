@@ -40,7 +40,13 @@ export type SessionOverviewTabsOptions = {
 };
 
 /** The agenda items of the agendas a session held, with the review and fold of the Agenda tab that shows them. */
-export type SessionAgenda = { session: string; load: AgendaListingLoad; review: AgendaReview; fold: SidebarFold };
+export type SessionAgenda = {
+  /** The session filter, once the overview has resolved the session; null before. */
+  session: string | null;
+  load: AgendaListingLoad;
+  review: AgendaReview;
+  fold: SidebarFold;
+};
 
 /** The session filter of an overview: the `session` parameter of its own agenda link. */
 function overviewAgendaSession(load: SessionOverviewLoad): string | null {
@@ -48,13 +54,13 @@ function overviewAgendaSession(load: SessionOverviewLoad): string | null {
 }
 
 /** The agenda of the overview's session, read live once the overview has resolved which session that is. */
-export function useSessionAgenda(load: SessionOverviewLoad): SessionAgenda | undefined {
+export function useSessionAgenda(load: SessionOverviewLoad): SessionAgenda {
   const session = overviewAgendaSession(load);
   const fold = useAgendaSequenceFold();
   const listing = useAgendaListing(session ?? '', session !== null && closedUnfolded(fold), session !== null);
   const items = useMemo(() => listing.rows.flatMap(row => row.kind === 'item' ? [row.item] : []), [listing.rows]);
   const review = useAgendaReview(`agenda:${session ?? ''}`, items);
-  return useMemo(() => session === null ? undefined : { session, load: listing, review, fold }, [fold, listing, review, session]);
+  return useMemo(() => ({ session, load: listing, review, fold }), [fold, listing, review, session]);
 }
 
 function TabBody({ load, presentation, links, children }: Pick<SessionOverviewTabsOptions, 'load' | 'presentation' | 'links'> & {
@@ -105,8 +111,11 @@ function overviewTab(load: SessionOverviewLoad, shown: (overview: SessionOvervie
 }
 
 /** The Agenda tab: the session's items in sequence, answerable in place, counted by those that wait on the user. */
-function agendaTab(agenda: SessionAgenda, body: (children: (overview: SessionOverview) => ReactNode) => ReactNode): AppRightSidebarTab {
+function agendaTab(agenda: SessionAgenda, overview: SessionOverviewLoad,
+  body: (children: (overview: SessionOverview) => ReactNode) => ReactNode): AppRightSidebarTab {
   const frame = { id: 'agenda', label: 'Agenda', icon: 'sessionOverview' as const, scrollOwner: 'detail' as const };
+  const { session } = agenda;
+  if (session === null) return overview.state.kind === 'loading' ? { ...frame, pending: true, content: null } : { ...frame, empty: true };
   if (!agenda.load.settled) return { ...frame, pending: true, content: body(() => null) };
   if (agenda.load.rows.length === 0 && !agenda.load.error) return { ...frame, empty: true };
   const attention = attentionCount(agenda.load.rows);
@@ -118,7 +127,7 @@ function agendaTab(agenda: SessionAgenda, body: (children: (overview: SessionOve
         <DetailPaneNotice severity="error" density="compact" placement="inline" title="Agenda unavailable">{agenda.load.error}</DetailPaneNotice>
       )}
       <AgendaSequence rows={agenda.load.rows} review={agenda.review} fold={agenda.fold} closedLoaded={agenda.load.closedLoaded}
-        ruleTarget={{ session: agenda.session }} withSend />
+        ruleTarget={{ session }} withSend />
     </>)),
   };
 }
@@ -130,7 +139,7 @@ export function sessionOverviewTabs(options: SessionOverviewTabsOptions): AppRig
   const { load, runs = [], onOpenRun, onOpenConversation } = options;
   const body = (children: (overview: SessionOverview) => ReactNode) => <TabBody {...options}>{children}</TabBody>;
   return [
-    ...options.agenda ? [agendaTab(options.agenda, body)] : [],
+    ...options.agenda ? [agendaTab(options.agenda, load, body)] : [],
     overviewTab(load, (overview) => counted(overview.issues.items.length), {
       id: 'issues',
       label: 'Issues',
