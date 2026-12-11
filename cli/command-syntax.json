@@ -2771,8 +2771,8 @@
         ]
       }
     },
-    "overview": {
-      "route": ["overview"],
+    "agenda": {
+      "route": ["agenda"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -2780,41 +2780,44 @@
         ]
       }
     },
-    "overview.url": {
-      "route": ["overview", "url"],
+    "agenda.url": {
+      "route": ["agenda", "url"],
       "grammar": {
         "kind": "sequence",
         "items": []
       }
     },
-    "overview.add": {
-      "route": ["overview", "add"],
+    "agenda.add": {
+      "route": ["agenda", "add"],
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "option","names": ["--kind"],"values": [{"kind": "argument","name": "kind","value": {"type": "enum","values": ["ask","wait","note"]}}]},
+          {"kind": "option","names": ["--kind"],"values": [{"kind": "argument","name": "kind","value": {"type": "enum","values": ["ask","wait","note","rule"]}}]},
           {"kind": "option","names": ["--title"],"values": [{"kind": "argument","name": "title","value": {"type": "string"}}]},
-          {"kind": "optional","item": {"kind": "option","hint": "the body, as Markdown; without -m it is read from stdin","names": ["-m","--message"],"values": [{"kind": "argument","name": "markdown","value": {"type": "string"}}]}},
+          {"kind": "optional","item": {"kind": "choice","items": [
+            {"kind": "option","hint": "the body, as Markdown; without -m it is read from stdin","names": ["-m","--message"],"values": [{"kind": "argument","name": "markdown","value": {"type": "string"}}]},
+            {"kind": "option","hint": "required for --kind rule, as its body: the user's own words, copied, not paraphrased","names": ["--quote"],"values": [{"kind": "argument","name": "text","value": {"type": "string"}}]}
+          ]}},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
         ]
       }
     },
-    "overview.show": {
-      "route": ["overview", "show"],
+    "agenda.show": {
+      "route": ["agenda", "show"],
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "argument","name": "n","value": {"type": "integer","min": 1}},
+          {"kind": "argument","hint": "a number in this session's agenda, or agenda-item:<id>","name": "item","value": {"type": "string"}},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
         ]
       }
     },
-    "overview.edit": {
-      "route": ["overview", "edit"],
+    "agenda.edit": {
+      "route": ["agenda", "edit"],
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "argument","name": "n","value": {"type": "integer","min": 1}},
+          {"kind": "argument","hint": "a number in this session's agenda, or agenda-item:<id>","name": "item","value": {"type": "string"}},
           {"kind": "optional","item": {"kind": "option","names": ["--kind"],"values": [{"kind": "argument","name": "kind","value": {"type": "enum","values": ["ask","wait","note"]}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--title"],"values": [{"kind": "argument","name": "title","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","hint": "the new body, as Markdown","names": ["-m","--message"],"values": [{"kind": "argument","name": "markdown","value": {"type": "string"}}]}},
@@ -2822,33 +2825,70 @@
         ]
       }
     },
-    "overview.close": {
-      "route": ["overview", "close"],
+    "agenda.close": {
+      "route": ["agenda", "close"],
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "argument","name": "n","value": {"type": "integer","min": 1}},
+          {"kind": "argument","hint": "a number in this session's agenda, or agenda-item:<id>","name": "item","value": {"type": "string"}},
           {"kind": "option","names": ["--outcome"],"values": [{"kind": "argument","name": "text","value": {"type": "string"}}]},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
         ]
       }
     },
-    "overview.move": {
-      "route": ["overview", "move"],
+    "agenda.reopen": {
+      "route": ["agenda", "reopen"],
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "option","names": ["--to"],"values": [{"kind": "argument","name": "agent-ref","value": {"type": "string"}}]},
+          {"kind": "argument","hint": "a number in this session's agenda, or agenda-item:<id>","name": "item","value": {"type": "string"}},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
         ]
       }
     },
-    "overview.reopen": {
-      "route": ["overview", "reopen"],
+    "agenda.pin": {
+      "route": ["agenda", "pin"],
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "argument","name": "n","value": {"type": "integer","min": 1}},
+          {"kind": "argument","hint": "a number in this session's agenda, or agenda-item:<id>","name": "item","value": {"type": "string"}},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
+    "agenda.unpin": {
+      "route": ["agenda", "unpin"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "argument","hint": "a number in this session's agenda, or agenda-item:<id>","name": "item","value": {"type": "string"}},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
+    "agenda.take": {
+      "route": ["agenda", "take"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "choice","items": [
+            {"kind": "repeat","min": 1,"item": {"kind": "argument","hint": "a session ref, an agenda's name, or agenda-item:<id>","name": "target","value": {"type": "string"}}},
+            {"kind": "sequence","items": [
+              {"kind": "option","hint": "take the agenda of this name, creating it on first use","names": ["--named"],"values": [{"kind": "argument","name": "name","value": {"type": "string"}}]},
+              {"kind": "optional","item": {"kind": "option","hint": "create the agenda signed: it accepts only answers the user signs with Touch ID","names": ["--signed"],"values": []}}
+            ]}
+          ]},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
+    "agenda.hand": {
+      "route": ["agenda", "hand"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "option","hint": "the session that receives, by exact agent ref","names": ["--to"],"values": [{"kind": "argument","name": "agent-ref","value": {"type": "string"}}]},
+          {"kind": "repeat","min": 0,"item": {"kind": "argument","hint": "a number in this session's agenda, or agenda-item:<id>","name": "item","value": {"type": "string"}}},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
         ]
       }

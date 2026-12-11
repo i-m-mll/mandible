@@ -4,12 +4,12 @@
  * app path. Query parameters are view state and are not part of a route.
  */
 
-export const ENTITY_KINDS = ["issue", "request", "artifact", "briefing"] as const;
+export const ENTITY_KINDS = ["issue", "request", "artifact", "briefing", "agenda-item"] as const;
 export type EntityKind = (typeof ENTITY_KINDS)[number];
 
 export const VIEW_TABS = [
   "issues", "requests", "artifacts", "briefing",
-  "spaces", "console", "projects", "settings", "notifications", "logs", "graph", "timeline", "overview", "tasks",
+  "spaces", "console", "projects", "settings", "notifications", "logs", "graph", "timeline", "agenda", "tasks",
 ] as const;
 export type ViewTab = (typeof VIEW_TABS)[number];
 
@@ -19,6 +19,7 @@ export const ENTITY_TAB: Readonly<Record<EntityKind, ViewTab>> = {
   request: "requests",
   artifact: "artifacts",
   briefing: "briefing",
+  "agenda-item": "agenda",
 };
 
 export type AppRoute =

@@ -316,3 +316,12 @@
   font-size: calc(12px + var(--chrome-text-increment, 0px));
   outline: none;
 }
+
+.sidebar-search-filter__time-input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.sidebar-search-filter__field-input[aria-invalid='true'] {
+  border-color: var(--status-danger-fg);
+}

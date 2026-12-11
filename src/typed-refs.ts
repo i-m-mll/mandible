@@ -17,6 +17,7 @@ export const TYPED_REF_KINDS = [
   "artifact-series",
   "artifact-version",
   "artifact-blob",
+  "agenda-item",
 ] as const;
 
 export type TypedRefKind = (typeof TYPED_REF_KINDS)[number];

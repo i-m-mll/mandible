@@ -24,7 +24,7 @@ import { TAG_UPDATED_SSE, TAGGED_KIND_READS, tagEventKinds, tagKeys } from './qu
 import { LIST_ENVELOPE_KEYS } from '../../src/contracts';
 import { INTERFACE_NOTE_CHANGED_EVENT } from "../../src/interface-notes/contract";
 import type {
-  OverviewItemAnnotationRequest, OverviewItemAnswerRequest, OverviewReviewPending, ResolveRefResponse, SessionOverview, SessionOverviewAmbiguous,
+  AgendaItemAnnotationRequest, AgendaItemAnswerRequest, AgendaItemResponse, AgendaItemsListing, AgendaReviewPending, AgendaRuleAddRequest, ResolveRefResponse, SessionOverview, SessionOverviewAmbiguous,
 } from '../../src/contracts';
 import type { DiffFilePair, GitChangeFile } from '../../src/contracts';
 import type { RequestReviewDraft, ReviewDraftMutation, ReviewDraftStamp } from "../../src/feedback/request-draft-types";
@@ -864,37 +864,76 @@ export async function getSessionOverview(
   );
 }
 
-const overviewPath = (sessionRef: string) => `/api/sessions/${encodeURIComponent(sessionRef)}/overview`;
+const agendaItemPath = (itemId: string) => `/api/agenda/items/${encodeURIComponent(`agenda-item:${itemId}`)}`;
 
-/** The user's comment on a version of an overview item, or its edit or withdrawal; the result is the new event's id. */
-export async function annotateOverviewItem(sessionRef: string, ordinal: number,
-  body: OverviewItemAnnotationRequest): Promise<string> {
-  const response = await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/annotations`, body);
+/** The path of the cross-session agenda read: open items, or closed ones; every session's, or those of the agendas `session` held. */
+export function agendaItemsPath(query: { closed: boolean; session: string | null }): string {
+  const params = new URLSearchParams();
+  if (query.closed) params.set('closed', '1');
+  if (query.session) params.set('session', query.session);
+  const search = params.toString();
+  return `/api/agenda/items${search ? `?${search}` : ''}`;
+}
+
+/** Items across agendas with where each stands, and the derived rows; see `agendaItemsPath`. */
+export async function getAgendaItems(query: { closed: boolean; session: string | null }, read: CachedRead<AgendaItemsListing> = {}): Promise<AgendaItemsListing> {
+  return cachedApiGetJson<AgendaItemsListing>(agendaItemsPath(query), { ...WARMED_ROUTE_GET_OPTIONS, ...read });
+}
+
+/** One agenda item with its submissions, moves and reviewed versions. */
+export async function getAgendaItem(itemId: string, read: CachedRead<AgendaItemResponse> = {}): Promise<AgendaItemResponse> {
+  return cachedApiGetJson<AgendaItemResponse>(agendaItemPath(itemId), { ...WARMED_ROUTE_GET_OPTIONS, ...read });
+}
+
+/** The user edits a rule's text; saving it unchanged confirms a rule an agent quoted. */
+export async function editAgendaRule(itemId: string, text: { title: string; body: string }): Promise<void> {
+  await apiPatch(agendaItemPath(itemId), text);
+}
+
+/** The user hands items to a running session, whose agenda they move to. */
+export async function handAgendaItems(to: string, itemIds: readonly string[]): Promise<void> {
+  await apiPost('/api/agenda/hand', { to, items: itemIds.map((id) => `agenda-item:${id}`) });
+}
+
+/** The user's comment on a version of an agenda item, or its edit or withdrawal; the result is the new event's id. */
+export async function annotateAgendaItem(itemId: string, body: AgendaItemAnnotationRequest): Promise<string> {
+  const response = await apiPost(`${agendaItemPath(itemId)}/annotations`, body);
   const root = await parseMaybeJson(response) as { event_id?: unknown } | null;
   if (typeof root?.event_id !== 'string') throw new Error('The annotation response is invalid.');
   return root.event_id;
 }
 
-/** The user's answer to, or retraction from, a field of an overview item's current version. */
-export async function answerOverviewItem(sessionRef: string, ordinal: number,
-  body: OverviewItemAnswerRequest): Promise<void> {
-  await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/answers`, body);
+/** The user's answer to, or retraction from, a field of an agenda item's current version. */
+export async function answerAgendaItem(itemId: string, body: AgendaItemAnswerRequest): Promise<void> {
+  await apiPost(`${agendaItemPath(itemId)}/answers`, body);
 }
 
-/** Sends everything unsent across the session's items, as the overview showed it. */
-export async function submitOverviewReview(sessionRef: string,
-  pending: readonly OverviewReviewPending[]): Promise<void> {
-  await apiPost(`${overviewPath(sessionRef)}/submit`, { pending });
+/**
+ * Sends everything unsent on the items whose rounds `pending` names, as the view showed it. When any of them is on a
+ * signed agenda the daemon signs the send with one Touch ID match; aborting `signal` closes the sheet.
+ */
+export async function submitAgendaReview(pending: readonly AgendaReviewPending[], signal?: AbortSignal): Promise<void> {
+  await apiPost('/api/agenda/submit', { pending }, signal);
 }
 
-/** The user closes an overview item. */
-export async function closeOverviewItem(sessionRef: string, ordinal: number): Promise<void> {
-  await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/close`, {});
+/** The user closes an agenda item. */
+export async function closeAgendaItem(itemId: string): Promise<void> {
+  await apiPost(`${agendaItemPath(itemId)}/close`, {});
 }
 
-/** The user reopens a closed overview item. */
-export async function reopenOverviewItem(sessionRef: string, ordinal: number): Promise<void> {
-  await apiPost(`${overviewPath(sessionRef)}/items/${ordinal}/reopen`, {});
+/** The user reopens a closed agenda item. */
+export async function reopenAgendaItem(itemId: string): Promise<void> {
+  await apiPost(`${agendaItemPath(itemId)}/reopen`, {});
+}
+
+/** The user adds a rule to an agenda. */
+export async function addAgendaRule(body: AgendaRuleAddRequest): Promise<void> {
+  await apiPost('/api/agenda/rules', body);
+}
+
+/** The user pins or unpins an agenda item. */
+export async function pinAgendaItem(itemId: string, pinned: boolean): Promise<void> {
+  await apiPost(`${agendaItemPath(itemId)}/${pinned ? 'pin' : 'unpin'}`, {});
 }
 
 /** The last overview of the session read in this page load, however old, without a request. */
@@ -4887,6 +4926,7 @@ export async function postBriefingSubmission(
 //   POST /api/agent-dispatch/preview    (human-only; writes NOTHING)
 //   POST /api/agent-dispatch/dispatch   (human-only; the confirmed act)
 //   GET  /api/agent-dispatch/events     (read-only audit chain)
+//   GET  /api/agent-dispatch/providers  (human-only; apps a session can start in)
 //
 // The two-call shape is the whole point: `previewAgentDispatch` renders exactly
 // the prompt the worker would receive, so the confirmation dialog shows the
@@ -4897,7 +4937,7 @@ export async function postBriefingSubmission(
 // an explicitly untrusted block. The dialog MUST render it as plain text.
 // ===========================================================================
 
-export type AgentDispatchSubjectKind = 'issue' | 'incident';
+export type AgentDispatchSubjectKind = 'issue' | 'incident' | 'agenda_items';
 
 export type AgentDispatchSubject =
   | { kind: 'issue'; issue_ref: string }
@@ -4936,14 +4976,27 @@ export type AgentDispatchEvent = {
   comment_id: string | null;
   issue_id: string | null;
   incident_id: string | null;
-  instruction: string;
+  /** The items handed over; agenda item subjects only. */
+  agenda_item_ids: string[] | null;
+  provider: AgentDispatchProvider;
+  /** Agenda item subjects have none. */
+  instruction: string | null;
   cwd: string;
-  status: 'dispatching' | 'dispatched' | 'failed';
-  session_handle: string | null;
-  attach_command: string | null;
+  /** `started`: the Codex app runs the thread. `composed`: the Claude app has the prompt in a new session's composer. */
+  status: 'dispatching' | 'started' | 'composed' | 'failed';
+  /** The Codex thread started, also when a later step of its start failed. */
+  session_id: string | null;
   error: string | null;
   created_at: number | null;
 };
+
+/** The providers whose desktop app a dispatch can start a session in. */
+export type AgentDispatchProvider = 'codex' | 'claude';
+
+/** Opens a Codex thread in the Codex app. */
+export function codexThreadLink(threadId: string): string {
+  return `codex://threads/${threadId}`;
+}
 
 type AgentDispatchResult = {
   ok: boolean;
@@ -4969,6 +5022,7 @@ type AgentDispatchConfirmation = {
 function normalizeAgentDispatchSubjectKind(value: unknown): AgentDispatchSubjectKind {
   if (value === 'issue') return 'issue';
   if (value === 'incident') return 'incident';
+  if (value === 'agenda_items') return 'agenda_items';
   return 'issue';
 }
 
@@ -4996,12 +5050,13 @@ function normalizeAgentDispatchEvent(value: unknown): AgentDispatchEvent {
     comment_id: briefingOptionalString(row.comment_id),
     issue_id: briefingOptionalString(row.issue_id),
     incident_id: briefingOptionalString(row.incident_id),
-    instruction: briefingString(row.instruction),
+    agenda_item_ids: Array.isArray(row.agenda_item_ids) ? briefingStringArray(row.agenda_item_ids) : null,
+    provider: row.provider === 'codex' ? 'codex' : 'claude',
+    instruction: briefingOptionalString(row.instruction),
     cwd: briefingString(row.cwd),
     // An unrecognized status is reported as unsettled rather than as success.
-    status: status === 'dispatched' || status === 'failed' ? status : 'dispatching',
-    session_handle: briefingOptionalString(row.session_handle),
-    attach_command: briefingOptionalString(row.attach_command),
+    status: status === 'started' || status === 'composed' || status === 'failed' ? status : 'dispatching',
+    session_id: briefingOptionalString(row.session_id),
     error: briefingOptionalString(row.error),
     created_at: briefingOptionalNumber(row.created_at),
   };
@@ -5028,7 +5083,7 @@ export async function previewAgentDispatch(
 }
 
 /**
- * Execute a confirmed dispatch. A spawn failure comes back as `ok: false` with
+ * Execute a confirmed dispatch. A start that failed comes back as `ok: false` with
  * the recorded event, not as a thrown error: the handling event exists either
  * way and the UI must show which happened.
  *
@@ -5062,6 +5117,42 @@ export async function dispatchAgent(
       }
       : null,
   };
+}
+
+/** The result of handing agenda items to a new session. The items stay with their holder whatever the outcome. */
+export type AgendaItemsDispatchResult = {
+  ok: boolean;
+  /**
+   * `started`: the Codex app runs the thread; open it with `codexThreadLink(event.session_id)`.
+   * `composed`: the Claude app is in front with the prompt in a new session's composer.
+   * `failed`: `event.error` names the failing step.
+   */
+  event: AgentDispatchEvent;
+};
+
+/** The providers whose desktop app is installed, in the order the hand-over control offers them. */
+export async function listAgentDispatchProviders(): Promise<AgentDispatchProvider[]> {
+  const response = await apiGet('/api/agent-dispatch/providers');
+  const payload = briefingRecord(await parseMaybeJson(response));
+  return briefingStringArray(payload.providers)
+    .filter((provider): provider is AgentDispatchProvider => provider === 'codex' || provider === 'claude');
+}
+
+/**
+ * Hand agenda items to a new session in the provider's app. The session takes
+ * them with `mandible agenda take`; there is no preview and no instruction.
+ * `itemRefs` are agenda-item refs (`agenda-item:<id>`).
+ */
+export async function dispatchAgendaItems(
+  itemRefs: readonly string[],
+  provider: AgentDispatchProvider,
+): Promise<AgendaItemsDispatchResult> {
+  const response = await apiPost('/api/agent-dispatch/dispatch', {
+    subject: { kind: 'agenda_items', item_refs: itemRefs },
+    provider,
+  });
+  const payload = briefingRecord(await parseMaybeJson(response));
+  return { ok: payload.ok === true, event: normalizeAgentDispatchEvent(payload.event) };
 }
 
 // ===========================================================================

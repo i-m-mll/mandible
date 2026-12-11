@@ -1,5 +1,6 @@
 import type { StatusTable } from '@window-shell/react/indicators';
-import { REQUEST_STATUSES, REQUEST_TYPES, SPACE_RENDERERS, type Space } from '../../../src/contracts';
+import { AGENDA_ITEM_KINDS, AGENDA_POSITIONS, REQUEST_STATUSES, REQUEST_TYPES, SPACE_RENDERERS, type AgendaListedItem, type Space } from '../../../src/contracts';
+import { holderRef, POSITION_TITLES } from '../agenda/agenda-items';
 import { CONVERSATION_SOURCES } from '../../../src/parsers/types';
 import type { TaggedRow } from '../../../src/tags/tag';
 import { NOTIFICATION_SUBJECT_KINDS } from '../../../src/notices/contract';
@@ -9,6 +10,7 @@ import { STATES } from '../components/shared/status';
 import { BRANCH_STATUSES, type BranchStatus } from '../views/projects/projects-model';
 import type { MandibleRequest } from '../views/request';
 import { VOCABULARY } from '../components/shared/vocabulary';
+import { typedRef, type EntityRef } from '../identity-refs';
 import { spaceTypeLabel } from '../views/spaces/SpaceTypeIndicator';
 import type { FeedbackCollection } from '../views/feedback/collection-model';
 import type { IssueRepoSummary, IssueSummary } from '../views/issues';
@@ -110,7 +112,7 @@ export type EntityField<Row> =
 
 export type EntityKind =
   | 'issue' | 'approval' | 'briefing' | 'briefing-group' | 'conversation' | 'artifact' | 'space' | 'task' | 'branch'
-  | 'notification';
+  | 'notification' | 'agenda-item';
 
 /** How a list names several entities of a kind. */
 export const ENTITY_PLURALS: Record<EntityKind, string> = {
@@ -124,6 +126,7 @@ export const ENTITY_PLURALS: Record<EntityKind, string> = {
   task: 'tasks',
   branch: 'branches',
   notification: 'notifications',
+  'agenda-item': 'agenda items',
 };
 
 export type EntityDeclaration<Row> = {
@@ -136,6 +139,11 @@ export type EntityDeclaration<Row> = {
    * none, and offers neither a `project:` token nor Group by Project.
    */
   projects?: (row: Row) => readonly string[];
+  /**
+   * The authored reference a row is copied as, such as `[issue:<id>]`; null for a row of a kind without one. A list
+   * whose declaration has none cannot select several rows.
+   */
+  reference?: (row: Row) => string | null;
   /** The name of the order a view gives its rows itself, where it has one; it is then a Sort choice. */
   naturalOrder?: string;
   defaultSort: EntitySort;
@@ -146,6 +154,11 @@ export type EntityDeclaration<Row> = {
 /** The declaration of an entity kept in projects. */
 export type ProjectEntityDeclaration<Row> = EntityDeclaration<Row> & Required<Pick<EntityDeclaration<Row>, 'projects'>>;
 
+/** An entity's authored Markdown reference, `[<kind>:<short id>]`. */
+export function authoredRef(ref: EntityRef): string {
+  return `[${typedRef(ref)}]`;
+}
+
 function epochMs(value: string | number | null | undefined): number | null {
   if (value == null) return null;
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
@@ -154,6 +167,9 @@ function epochMs(value: string | number | null | undefined): number | null {
 }
 
 const SORT_ONLY: FieldUses = { filter: false, group: false, sort: true };
+
+/** Every timestamp sorts, and filters by relative and absolute bounds. */
+const TIMESTAMP_USES: FieldUses = { filter: true, group: false, sort: true };
 
 function pathBasename(value: string | null | undefined): string {
   if (typeof value !== 'string') return '';
@@ -198,13 +214,14 @@ export const ISSUE_DECLARATION: ProjectEntityDeclaration<IssueRow> = {
     },
     tagField(({ issue }) => issue.tags),
     { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: ({ issue }) => issue.title },
-    { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: ({ issue }) => epochMs(issue.created_at) },
+    { key: 'created', label: 'Created', type: 'timestamp', ...TIMESTAMP_USES, value: ({ issue }) => epochMs(issue.created_at) },
   ],
   search: ({ issue, repo }) => [
     repo.project_key, repo.repo_id, repo.repo_name, repo.repo_root, pathBasename(repo.repo_root),
     issue.title, issue.id,
   ],
   projects: ({ repo }) => (repo.project_id ? [repo.project_id] : []),
+  reference: ({ issue }) => authoredRef({ kind: 'issue', id: issue.id }),
   defaultSort: 'created:desc',
 };
 
@@ -247,15 +264,19 @@ export const APPROVAL_DECLARATION: ProjectEntityDeclaration<MandibleRequest> = {
     { key: 'branch', label: 'Branch', type: 'text', filter: true, group: true, sort: false, value: (request) => request.head_branch ?? request.head ?? null },
     tagField((request) => request.tags ?? []),
     { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: (request) => request.title ?? null },
-    { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: (request) => epochMs(request.created_at) },
-    { key: 'updated', label: 'Updated', type: 'timestamp', ...SORT_ONLY, value: (request) => epochMs(request.updated_at) },
-    { key: 'resolved', label: 'Resolved', type: 'timestamp', ...SORT_ONLY, value: (request) => epochMs(request.resolved_at) },
+    { key: 'created', label: 'Created', type: 'timestamp', ...TIMESTAMP_USES, value: (request) => epochMs(request.created_at) },
+    { key: 'updated', label: 'Updated', type: 'timestamp', ...TIMESTAMP_USES, value: (request) => epochMs(request.updated_at) },
+    { key: 'resolved', label: 'Resolved', type: 'timestamp', ...TIMESTAMP_USES, value: (request) => epochMs(request.resolved_at) },
   ],
   search: (request) => [
     request.id ?? request.request_id, request.title, request.status ?? request.state, request.type,
     request.repo, request.head_branch ?? request.head, request.base_branch ?? request.base, request.commit_message,
   ],
   projects: (request) => request.project_ids ?? [],
+  reference: (request) => {
+    const id = request.id || request.request_id;
+    return id ? authoredRef({ kind: 'request', id }) : null;
+  },
   naturalOrder: 'Queue',
   defaultSort: 'natural',
 };
@@ -285,11 +306,12 @@ export const BRIEFING_DECLARATION: ProjectEntityDeclaration<FeedbackCollection> 
     tagField((briefing) => briefing.tags),
     { key: 'unanswered', label: 'Unanswered', type: 'number', ...SORT_ONLY, value: (briefing) => briefing.unansweredDirectiveCount },
     { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: (briefing) => briefing.label },
-    { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: (briefing) => epochMs(briefing.createdAt) },
-    { key: 'updated', label: 'Updated', type: 'timestamp', ...SORT_ONLY, value: (briefing) => epochMs(briefing.updatedAt) },
+    { key: 'created', label: 'Created', type: 'timestamp', ...TIMESTAMP_USES, value: (briefing) => epochMs(briefing.createdAt) },
+    { key: 'updated', label: 'Updated', type: 'timestamp', ...TIMESTAMP_USES, value: (briefing) => epochMs(briefing.updatedAt) },
   ],
   search: (briefing) => [briefing.label, briefing.description, briefing.collectionId],
   projects: (briefing) => briefing.projectIds,
+  reference: (briefing) => authoredRef({ kind: 'briefing', id: briefing.id }),
   naturalOrder: 'Activity',
   defaultSort: 'natural',
 };
@@ -309,8 +331,8 @@ export const BRIEFING_GROUP_DECLARATION: ProjectEntityDeclaration<BriefingGroup>
   fields: [
     lifecycleField((group) => group.archivedAt, { any: 'all' }),
     { key: 'title', label: 'Name', type: 'text', ...SORT_ONLY, value: (group) => group.name },
-    { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: (group) => epochMs(group.createdAt) },
-    { key: 'updated', label: 'Updated', type: 'timestamp', ...SORT_ONLY, value: (group) => epochMs(group.updatedAt) },
+    { key: 'created', label: 'Created', type: 'timestamp', ...TIMESTAMP_USES, value: (group) => epochMs(group.createdAt) },
+    { key: 'updated', label: 'Updated', type: 'timestamp', ...TIMESTAMP_USES, value: (group) => epochMs(group.updatedAt) },
   ],
   search: (group) => [group.name, group.key],
   projects: briefingGroupProjects,
@@ -349,7 +371,7 @@ export const CONVERSATION_DECLARATION: ProjectEntityDeclaration<ChatSidebarConve
     tagField((conversation) => conversation.tags),
     { key: 'owner', label: 'Owner', type: 'text', filter: true, group: true, sort: false, value: (conversation) => conversation.owner?.display_name ?? null },
     { key: 'title', label: 'Title', type: 'text', filter: false, group: false, sort: false, value: (conversation) => conversation.title },
-    { key: 'started', label: 'Started', type: 'timestamp', ...SORT_ONLY, value: (conversation) => epochMs(conversation.started_at) },
+    { key: 'started', label: 'Started', type: 'timestamp', ...TIMESTAMP_USES, value: (conversation) => epochMs(conversation.started_at) },
     { key: 'blocks', label: 'Blocks', type: 'number', ...SORT_ONLY, value: (conversation) => conversation.block_count },
   ],
   search: (conversation) => [conversation.title, conversation.summary, conversation.id],
@@ -393,11 +415,12 @@ export const ARTIFACT_DECLARATION: ProjectEntityDeclaration<ArtifactSeriesSummar
     },
     { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: (artifact) => artifact.title ?? artifact.logical_name },
     { key: 'versions', label: 'Versions', type: 'number', ...SORT_ONLY, value: (artifact) => artifact.version_count },
-    { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: (artifact) => epochMs(artifact.created_at) },
-    { key: 'updated', label: 'Updated', type: 'timestamp', ...SORT_ONLY, value: (artifact) => epochMs(artifact.updated_at) },
+    { key: 'created', label: 'Created', type: 'timestamp', ...TIMESTAMP_USES, value: (artifact) => epochMs(artifact.created_at) },
+    { key: 'updated', label: 'Updated', type: 'timestamp', ...TIMESTAMP_USES, value: (artifact) => epochMs(artifact.updated_at) },
   ],
   search: (artifact) => [artifact.title, artifact.logical_name, artifact.ref, artifact.series_key],
   projects: (artifact) => artifact.project_ids,
+  reference: (artifact) => authoredRef({ kind: 'artifact-series', id: artifact.ref || artifact.id }),
   defaultSort: 'updated:desc',
 };
 
@@ -411,8 +434,8 @@ export const SPACE_DECLARATION: ProjectEntityDeclaration<Space & TaggedRow> = {
     },
     tagField((space) => space.tags),
     { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: (space) => space.title },
-    { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: (space) => space.created_at },
-    { key: 'updated', label: 'Updated', type: 'timestamp', ...SORT_ONLY, value: (space) => space.updated_at },
+    { key: 'created', label: 'Created', type: 'timestamp', ...TIMESTAMP_USES, value: (space) => space.created_at },
+    { key: 'updated', label: 'Updated', type: 'timestamp', ...TIMESTAMP_USES, value: (space) => space.updated_at },
   ],
   search: (space) => [space.title, space.description, space.id],
   projects: (space) => (space.project_id ? [space.project_id] : []),
@@ -497,7 +520,7 @@ export const BRANCH_DECLARATION: ProjectEntityDeclaration<BranchRow> = {
       value: (row) => (row.excluded ? 'yes' : 'no'),
     },
     { key: 'name', label: 'Name', type: 'text', ...SORT_ONLY, value: (row) => row.branch },
-    { key: 'activity', label: 'Last activity', type: 'timestamp', ...SORT_ONLY, value: (row) => row.activity || null },
+    { key: 'activity', label: 'Last activity', type: 'timestamp', ...TIMESTAMP_USES, value: (row) => row.activity || null },
     { key: 'ahead', label: 'Ahead', type: 'number', ...SORT_ONLY, value: (row) => row.ahead },
   ],
   search: (row) => [row.branch, row.repoTitle, row.repoPath, ...row.issues.flatMap((issue) => [issue.id, issue.title])],
@@ -508,7 +531,7 @@ export const BRANCH_DECLARATION: ProjectEntityDeclaration<BranchRow> = {
 const NOTIFICATION_KIND_LABELS = {
   request: 'Request', reminder: 'Reminder', credential_leak: 'Credential leak',
   convergence_failure: 'Convergence failure', message: 'Message',
-  overview_submission: 'Overview review', overview_close: 'Overview item closed', overview_reopen: 'Overview item reopened',
+  agenda_submission: 'Agenda review', agenda_close: 'Agenda item closed', agenda_reopen: 'Agenda item reopened', agenda_rule: 'Agenda rule changed', agenda_hand: 'Agenda items handed over',
 } as const;
 
 /** Whether a row is a notification for the user that the user has not read. */
@@ -555,3 +578,38 @@ export function notificationRecipients(rows: readonly NotificationListItem[]): V
   }
   return { values: Object.keys(labels), valueLabels: labels };
 }
+
+const AGENDA_ITEM_KIND_LABELS = { ask: 'Ask', wait: 'Wait', note: 'Note', rule: 'Rule' } as const;
+
+/** The key of the agenda's session field, which the view's `session` route parameter sets rather than its query. */
+export const AGENDA_SESSION_FIELD_KEY = 'session';
+
+/** Agenda items across sessions. */
+export const AGENDA_DECLARATION: EntityDeclaration<AgendaListedItem> = {
+  entity: 'agenda-item',
+  fields: [
+    {
+      key: 'position', label: 'Position', type: 'enum', ...vocabulary(AGENDA_POSITIONS, POSITION_TITLES), select: 'many',
+      filter: true, group: true, sort: false,
+      value: (item) => item.position,
+    },
+    {
+      key: 'kind', label: 'Kind', type: 'enum', ...vocabulary(AGENDA_ITEM_KINDS, AGENDA_ITEM_KIND_LABELS), select: 'many',
+      filter: true, group: true, sort: false,
+      value: (item) => item.kind,
+    },
+    {
+      key: AGENDA_SESSION_FIELD_KEY, label: 'Session', type: 'text', select: 'one', filter: true, group: true, sort: false,
+      value: holderRef,
+    },
+    { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: (item) => item.title },
+    { key: 'created', label: 'Created', type: 'timestamp', ...TIMESTAMP_USES, value: (item) => item.created_at },
+    { key: 'updated', label: 'Updated', type: 'timestamp', ...TIMESTAMP_USES, value: (item) => item.updated_at },
+  ],
+  search: (item) => [item.title, item.body, item.short_id, item.agenda.name, item.holder?.agent_ref],
+  projects: (item) => (item.project ? [item.project.id] : []),
+  reference: (item) => `[agenda-item:${item.short_id}]`,
+  naturalOrder: 'Agenda',
+  defaultSort: 'natural',
+  defaultGroupBy: 'field:position',
+};

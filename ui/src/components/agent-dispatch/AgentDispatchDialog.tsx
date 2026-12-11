@@ -17,12 +17,13 @@
 //    ever interpreted as markup here.
 //
 // After confirmation the dialog stays open and reports the outcome, including
-// an honest failure: a spawn that could not start is shown as a failure with
+// an honest failure: a session that could not start is shown as a failure with
 // the daemon's reason, never as a silent close.
 import { useEffect, useState } from 'react';
 import { DetailPaneNotice } from '../shared/DetailPaneNotice';
 
 import {
+  codexThreadLink,
   dispatchAgent,
   previewAgentDispatch,
   type AgentDispatchEvent,
@@ -138,20 +139,14 @@ export function AgentDispatchDialog({
 
         {phase === 'done' && event ? (
           <section className="agent-dispatch-dialog__section" data-testid="agent-dispatch-outcome">
-            {event.status === 'dispatched' && event.session_handle ? (
+            {event.status === 'started' || event.status === 'composed' ? (
               <>
                 <h4>Agent started</h4>
-                <p className="agent-dispatch-dialog__handle">{event.session_handle}</p>
-                {event.attach_command ? (
-                  <>
-                    <p>Attach with:</p>
-                    <pre className="agent-dispatch-dialog__attach">{event.attach_command}</pre>
-                  </>
+                {event.status === 'started' && event.provider === 'codex' && event.session_id ? (
+                  <a className="agent-dispatch-dialog__handle" href={codexThreadLink(event.session_id)}>
+                    {codexThreadLink(event.session_id)}
+                  </a>
                 ) : null}
-                <p className="agent-dispatch-dialog__note">
-                  This session is external to Mandible. It keeps running until you attach and end
-                  it; Mandible has recorded the handle and your instruction.
-                </p>
               </>
             ) : (
               <>

@@ -106,6 +106,27 @@ it('matches issues on every field constraint and on title, id, or repo text', ()
   expect(matches('timeline', closedBug)).toBe(false);
 });
 
+it('bounds a timestamp field by a signed duration from now and by a local day, every bound at once', () => {
+  const now = new Date(2026, 11, 10, 12).getTime();
+  const day = 86_400_000;
+  const matches = (query: string, created: number | null) => matchesEntityFilter(
+    ISSUES, parseEntityFilter(ISSUES, query), issueRow({ created_at: created === null ? null : new Date(created).toISOString() } as never), now,
+  );
+  expect(matches('created:<-7d', now - 8 * day)).toBe(true);
+  expect(matches('created:<-7d', now - 6 * day)).toBe(false);
+  expect(matches('created:>-1w', now - 6 * day)).toBe(true);
+  expect(matches('created:>-1w', now - 8 * day)).toBe(false);
+  expect(matches('created:<+1d', now + 2 * 3_600_000)).toBe(true);
+  expect(matches('created:<-7d', null)).toBe(false);
+  const noonDec1 = new Date(2026, 11, 1, 12).getTime();
+  expect(matches('created:<2026-12-01', noonDec1)).toBe(false);
+  expect(matches('created:>2026-12-01', noonDec1)).toBe(false);
+  expect(matches('created:>2026-11-30,<2026-12-02', noonDec1)).toBe(true);
+  expect(matches('created:<2026-12-02', noonDec1)).toBe(true);
+  expect(parseEntityFilter(ISSUES, 'created:<7d,>2026-02-30 created:<-12H').values).toEqual({ created: ['<-12h'] });
+  expect(formatEntityFilter(ISSUES, parseEntityFilter(ISSUES, 'x created:<-7d,>2026-11-01'))).toBe('x created:<-7d,>2026-11-01');
+});
+
 /** Every entity a sidebar lists, with a row that belongs to project `p-alpha`, named "Alpha Project". */
 const PROJECT_ROWS: Array<[string, EntityDeclaration<never>, unknown]> = [
   ['issue', ISSUE_DECLARATION as never, issueRow({}, { project_id: 'p-alpha' })],
@@ -158,4 +179,10 @@ it('sorts rows by a declared field in either direction, keeping rows without a v
   expect(normalizeEntitySort(ISSUE_DECLARATION, 'natural')).toBe(ISSUE_DECLARATION.defaultSort);
   expect(normalizeEntitySort(APPROVAL_DECLARATION, 'natural')).toBe('natural');
   expect(normalizeEntitySort(ISSUE_DECLARATION, 'bogus:asc')).toBe(ISSUE_DECLARATION.defaultSort);
+});
+
+it('copies a row as its kind\'s authored reference with a short id', () => {
+  expect(ISSUE_DECLARATION.reference!(issueRow({ id: '1559d2fe633399c354f51a15fff56b3a187063434be5881e06c0402e528cd809' }))).toBe('[issue:1559d2f]');
+  expect(APPROVAL_DECLARATION.reference!({ id: 'bb4c2119d0e1f2a3b4c5d6e7f8091a2b' })).toBe('[request:bb4c211]');
+  expect(BRIEFING_DECLARATION.reference!(briefing('ac214a95', []))).toBe('[briefing:ac214a95]');
 });

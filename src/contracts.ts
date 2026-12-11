@@ -11,6 +11,7 @@ import type { BlockType, ConversationSource, Role } from "./parsers/types.js";
 import type { LedgerIssueResolution, LedgerIssueStatus } from "./ledger/types.js";
 import type { TaggedRow } from "./tags/tag.js";
 import type { BriefingDirective } from "./feedback/briefing-directives.js";
+import type { SubmissionAttestationView } from "./feedback/review-attestation.js";
 
 export type { BlockType, ConversationSource, Role };
 
@@ -101,7 +102,7 @@ export const DOMAIN_EVENTS = Object.freeze({
   SESSION_REGISTERED: "session:registered",
   SESSION_UPDATED: "session:updated",
   SESSION_EXECUTION_UPDATED: "session:execution-updated",
-  SESSION_OVERVIEW_CHANGED: "session:overview-changed",
+  AGENDA_CHANGED: "agenda:changed",
   WEBHOOK_DELIVERED: "webhook:delivered",
   WEBHOOK_DISMISSED: "webhook:dismissed",
   WEBHOOK_RECEIVED: "webhook:received",
@@ -148,14 +149,19 @@ export const DASHBOARD_BADGE_COUNTS = z.object({
   incidents: BADGE_COUNT,
   /** Distinct deployment-invalidated task/execution-hash conditions still active. */
   tasks: BADGE_COUNT,
+  /** Open agenda items that wait on the user: `AGENDA_ATTENTION_POSITIONS`. */
+  agenda: BADGE_COUNT,
 }).strict();
 export type DashboardBadgeCounts = z.infer<typeof DASHBOARD_BADGE_COUNTS>;
 
-/** An item of a session's overview was added, edited, closed or reopened; a move emits one per item in each session. */
-export const SESSION_OVERVIEW_CHANGED_PAYLOAD = z.object({
-  provider: z.string().min(1), provider_session_id: z.string().min(1), item_id: z.string().min(1), ordinal: z.number().int().positive(),
+/**
+ * An agenda changed: one of its items was added, edited, closed, reopened or
+ * moved (`item_id`; a move emits one per agenda), or a session took it (`item_id` null).
+ */
+export const AGENDA_CHANGED_PAYLOAD = z.object({
+  agenda_id: z.string().min(1), item_id: z.string().min(1).nullable(),
 }).strict();
-export type SessionOverviewChanged = z.infer<typeof SESSION_OVERVIEW_CHANGED_PAYLOAD>;
+export type AgendaChanged = z.infer<typeof AGENDA_CHANGED_PAYLOAD>;
 
 /** A notification-log row was raised, delivered or read. */
 export const NOTIFICATION_CHANGED_PAYLOAD = z.object({ id: z.string().min(1) }).strict();
@@ -172,7 +178,7 @@ export type EventPayload<E extends MandibleEventType> =
   : E extends typeof DOMAIN_EVENTS.REPOS_SCAN_COMPLETED ? RepoScanSummary
   : E extends typeof DOMAIN_EVENTS.DASHBOARD_BADGES ? DashboardBadgeCounts
   : E extends typeof DOMAIN_EVENTS.NOTIFICATION_CHANGED ? NotificationChanged
-  : E extends typeof DOMAIN_EVENTS.SESSION_OVERVIEW_CHANGED ? SessionOverviewChanged
+  : E extends typeof DOMAIN_EVENTS.AGENDA_CHANGED ? AgendaChanged
   : E extends typeof DOMAIN_EVENTS.INTERFACE_NOTE_CHANGED ? InterfaceNoteChangedPayload
   : E extends typeof DOMAIN_EVENTS.REPOS_REPO_SCANNED ? RepoScan
   : E extends `briefing:group-${string}` ? { group_id: string; [key: string]: unknown }
@@ -258,7 +264,7 @@ export type UserSettingUpdatedEvent = {
 };
 
 /** The views whose sidebar lists entities a user can pin. */
-export const SIDEBAR_PIN_VIEWS = ["chat", "issues", "approvals", "briefings", "artifacts", "spaces", "tasks", "projects", "notifications"] as const;
+export const SIDEBAR_PIN_VIEWS = ["chat", "issues", "approvals", "briefings", "artifacts", "spaces", "tasks", "projects", "notifications", "agenda"] as const;
 export type SidebarPinView = (typeof SIDEBAR_PIN_VIEWS)[number];
 
 /** A section the user made in one view's sidebar, holding the items they placed in it, in their order. */
@@ -908,49 +914,103 @@ export type SessionOverviewFork = {
   provider: string;
 };
 
-/** `ask`: the user's move; `wait`: the agent waits on something Mandible does not track; `note`: for the user to keep in mind. */
-export const OVERVIEW_ITEM_KINDS = ["ask", "wait", "note"] as const;
-export type OverviewItemKind = (typeof OVERVIEW_ITEM_KINDS)[number];
+/**
+ * `ask`: the user's move; `wait`: the agent waits on something Mandible does not track; `note`: for the user to keep in
+ * mind; `rule`: the user's instruction for the work, in the user's words, in force until the user withdraws it.
+ */
+export const AGENDA_ITEM_KINDS = ["ask", "wait", "note", "rule"] as const;
+export type AgendaItemKind = (typeof AGENDA_ITEM_KINDS)[number];
 
-/** Who closed an overview item: an agent, by its exact ref, or the user. */
-export type OverviewItemCloser = { kind: "agent"; agent_ref: string } | { kind: "user" };
+export const AGENDA_PROVIDERS = ["claude", "codex", "antigravity"] as const;
 
-export type OverviewItemState =
-  | { status: "open" }
-  | { status: "closed"; outcome: string; closed_at: number; closed_by: OverviewItemCloser };
+/** The session that writes to an agenda: a provider session, which a Claude subagent shares with its main thread. */
+export type AgendaSession = { provider: (typeof AGENDA_PROVIDERS)[number]; provider_session_id: string };
 
-/** A frozen review submission on one of an item's rounds. */
-export type OverviewItemSubmission = { submission_id: string; round_id: string; ordinal: number; created_at: number };
+/** Who acted on an agenda item: an agent, by its exact ref, or the user. */
+export type AgendaActor = { kind: "agent"; agent_ref: string } | { kind: "user" };
+
+/** A name an agenda is taken by: lowercase letters, digits, `.`, `_` and `-`, starting with a letter or digit. */
+export const AGENDA_NAME = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "an agenda name is lowercase letters, digits, '.', '_' or '-'");
 
 /**
- * An entry a session's agent authors in its overview, keyed on the session's
- * provider session id and numbered within it. The row holds only the current
- * text; each reviewed version is held by its review round.
+ * The container agenda items belong to. A session writes to the agenda of its
+ * latest attachment; the holder is the session whose latest attachment names
+ * the agenda, most recent first, and is null when every session that took it
+ * has since taken another. A named agenda outlives the runs that take it. A
+ * signed agenda, which is named, accepts only submissions the user signed; the
+ * property is fixed when the agenda is created.
  */
-export type OverviewItem = {
+export type Agenda = {
   id: string;
+  name: string | null;
+  signed: boolean;
+  holder: AgendaSession | null;
+  created_at: number;
+};
+
+export type AgendaItemState =
+  | { status: "open" }
+  | { status: "closed"; outcome: string; closed_at: number; closed_by: AgendaActor };
+
+/** A frozen review submission on one of an item's rounds. */
+export type AgendaItemSubmission = { submission_id: string; round_id: string; ordinal: number; created_at: number };
+
+/**
+ * Where an item stands. An open item takes the first that applies: `rules`, a
+ * rule; `orphaned`, its agenda has no name and no holder, or a holder that has
+ * ended or is archived; `not_received`, a submission on it that no session has
+ * received, or a hand-over to its holder that the holder has not received; `your_move`, an ask whose current text has no submission;
+ * `waiting`, a wait, or an ask whose answer was received; `notes`, a note. A
+ * closed item is `closed`.
+ */
+export const AGENDA_POSITIONS = ["rules", "orphaned", "not_received", "your_move", "waiting", "notes", "closed"] as const;
+export type AgendaPosition = (typeof AGENDA_POSITIONS)[number];
+
+/** The positions of open items that wait on the user, which the nav and the Chat tab count. */
+export const AGENDA_ATTENTION_POSITIONS = ["orphaned", "not_received", "your_move"] as const satisfies readonly AgendaPosition[];
+
+/** A place an item stood: an agenda and its number there. */
+export type AgendaPlace = { agenda_id: string; ordinal: number };
+
+/** One move of an item between agendas. */
+export type AgendaItemMove = { item_id: string; from: AgendaPlace; to: AgendaPlace; moved_by: AgendaActor; moved_at: number };
+
+/**
+ * An entry an agent authors in an agenda, numbered within it. A move gives it
+ * the next number of the agenda it moves to and keeps its id, text, author,
+ * review rounds and submissions. The row holds only the current text; each
+ * reviewed version is held by its review round.
+ */
+export type AgendaItem = {
+  id: string;
+  /** The shortest unique prefix of the id, at least 8 characters; `agenda-item:<short_id>` names the item. */
+  short_id: string;
+  agenda_id: string;
   ordinal: number;
-  kind: OverviewItemKind;
+  kind: AgendaItemKind;
   title: string;
   /** Markdown; an `ask` body may hold `mandible-briefing.v2` answer directives. */
   body: string;
-  /** The body's answer directives, with offsets into the item's reviewed text (`overviewItemReviewText`). */
+  /** The body's answer directives, with offsets into the item's reviewed text (`agendaItemReviewText`). */
   directives: BriefingDirective[];
-  /** The exact agent ref that added the item. */
-  author_agent_ref: string;
+  /** Who added the item: an agent, by its exact ref, or the user, who adds only rules. */
+  author: AgendaActor;
   created_at: number;
   updated_at: number;
-  state: OverviewItemState;
+  /** When the item was pinned, by the user or an agent; a pinned item comes first within its group. */
+  pinned_at: number | null;
+  state: AgendaItemState;
   /** The review round of the current title and body; it is stored once the user first reviews this version. */
   round_id: string;
   /** The latest submission on any of the item's rounds. */
-  latest_submission: OverviewItemSubmission | null;
+  latest_submission: AgendaItemSubmission | null;
+  position: AgendaPosition;
   /** The user's review of the item across its versions. */
-  review: OverviewItemReview;
+  review: AgendaItemReview;
 };
 
 /** A comment or suggested replacement the user made on the current version of an item. */
-export type OverviewItemAnnotation = {
+export type AgendaItemAnnotation = {
   annotation_event_id: string;
   kind: "comment" | "suggest_replacement";
   /** Its range in the current reviewed text. */
@@ -965,32 +1025,51 @@ export type OverviewItemAnnotation = {
 };
 
 /** The user's current answer to one answer field of the item's current version. */
-export type OverviewItemAnswer = { key: string; response_event_id: string; value: FeedbackResponseValue; sent: boolean };
+export type AgendaItemAnswer = { key: string; response_event_id: string; value: FeedbackResponseValue; sent: boolean };
 
 /** A round whose effective annotations and answers differ from its latest submission: what a submit would send for it. */
-export type OverviewReviewPending = { round_id: string; members: string[] };
+export type AgendaReviewPending = { round_id: string; members: string[] };
 
-export type OverviewItemReview = {
+export type AgendaItemReview = {
   /** The document binding of the current version's round. */
   binding_id: string;
   /** Annotations in effect on the current version, oldest first; an annotation is shown only on the text it was made on. */
-  annotations: OverviewItemAnnotation[];
-  answers: OverviewItemAnswer[];
-  pending: OverviewReviewPending[];
+  annotations: AgendaItemAnnotation[];
+  answers: AgendaItemAnswer[];
+  pending: AgendaReviewPending[];
+  /** The earlier versions holding annotations in effect, oldest first, which the current text does not show. */
+  earlier: Array<{ round_id: string; annotations: number }>;
 };
 
-/** One frozen submission on an item, with what it held. */
-export type OverviewItemSubmissionDetail = OverviewItemSubmission & {
+/** One reviewed version of an item: a stored round's text, with the user's review of it. */
+export type AgendaItemVersion = {
+  round_id: string;
+  /** The reviewed text, `# <title>\n\n<body>`. */
+  text: string;
+  /** Whether it is the item's current text. */
+  current: boolean;
+  annotations: AgendaItemAnnotation[];
+  answers: AgendaItemAnswer[];
+  /** When its latest submission was sent; null when none was. */
+  submitted_at: number | null;
+};
+
+/** One frozen submission on an item, with what it held and how it is attested. */
+export type AgendaItemSubmissionDetail = AgendaItemSubmission & {
   /** Whether the round is the item's current version. */
   current_version: boolean;
+  /** Whether a session notice that carried it was delivered. */
+  received: boolean;
+  /** `signed` by the user's approval key, `unattested` (an unsigned checkpoint), or `invalid`; verified when read. */
+  attestation: SubmissionAttestationView;
   answers: Array<{ key: string; value: FeedbackResponseValue }>;
-  annotations: Array<Pick<OverviewItemAnnotation, "annotation_event_id" | "kind" | "quote" | "body" | "replacement_text">>;
+  annotations: Array<Pick<AgendaItemAnnotation, "annotation_event_id" | "kind" | "quote" | "body" | "replacement_text">>;
 };
 
 const REVIEW_RANGE = { start_offset: z.number().int().nonnegative(), end_offset: z.number().int().positive(), quote: z.string().min(1) };
 
-/** `POST /api/sessions/:id/overview/items/:ordinal/annotations`: the user annotates a version of an item. */
-export const OVERVIEW_ITEM_ANNOTATION_REQUEST = z.object({
+/** `POST /api/agenda/items/:item/annotations`: the user annotates a version of an item. */
+export const AGENDA_ITEM_ANNOTATION_REQUEST = z.object({
   round_id: z.string().min(1),
   mutation: z.union([
     z.object({ operation: z.literal("retract"), annotation_event_id: z.string().min(1) }).strict(),
@@ -1001,10 +1080,10 @@ export const OVERVIEW_ITEM_ANNOTATION_REQUEST = z.object({
   ]),
 }).strict();
 
-export type OverviewItemAnnotationRequest = z.infer<typeof OVERVIEW_ITEM_ANNOTATION_REQUEST>;
+export type AgendaItemAnnotationRequest = z.infer<typeof AGENDA_ITEM_ANNOTATION_REQUEST>;
 
-/** `POST /api/sessions/:id/overview/items/:ordinal/answers`: the user answers a field of the item's current version. */
-export const OVERVIEW_ITEM_ANSWER_REQUEST = z.object({
+/** `POST /api/agenda/items/:item/answers`: the user answers a field of the item's current version. */
+export const AGENDA_ITEM_ANSWER_REQUEST = z.object({
   round_id: z.string().min(1),
   key: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/),
   mutation: z.discriminatedUnion("operation", [
@@ -1013,70 +1092,150 @@ export const OVERVIEW_ITEM_ANSWER_REQUEST = z.object({
   ]),
 }).strict();
 
-export type OverviewItemAnswerRequest = z.infer<typeof OVERVIEW_ITEM_ANSWER_REQUEST>;
+export type AgendaItemAnswerRequest = z.infer<typeof AGENDA_ITEM_ANSWER_REQUEST>;
 
-/** `POST /api/sessions/:id/overview/submit`: send every pending round, as the overview showed them. */
-export const OVERVIEW_SUBMIT_REQUEST = z.object({
+/**
+ * `POST /api/agenda/submit`: send every pending round, as the view showed them.
+ * The rounds name their items; each item's holder gets one notice.
+ */
+export const AGENDA_SUBMIT_REQUEST = z.object({
   pending: z.array(z.object({ round_id: z.string().min(1), members: z.array(z.string().min(1)) }).strict()).min(1),
 }).strict();
 
-export type OverviewSubmitResponse = {
-  submissions: Array<{ item_ordinal: number; round_id: string; submission_id: string; ordinal: number }>;
+export type AgendaSubmitResponse = {
+  submissions: Array<{ item_id: string; round_id: string; submission_id: string; ordinal: number }>;
 };
 
-export const OVERVIEW_ITEM_TITLE_MAX = 200;
-export const OVERVIEW_ITEM_BODY_MAX = 64 * 1024;
-const OVERVIEW_ITEM_TITLE = z.string().trim().min(1).max(OVERVIEW_ITEM_TITLE_MAX).refine((value) => !/[\r\n]/.test(value), "a title is one line");
-const OVERVIEW_ITEM_BODY = z.string().max(OVERVIEW_ITEM_BODY_MAX);
+export const AGENDA_ITEM_TITLE_MAX = 200;
+export const AGENDA_ITEM_BODY_MAX = 64 * 1024;
+const AGENDA_ITEM_TITLE = z.string().trim().min(1).max(AGENDA_ITEM_TITLE_MAX).refine((value) => !/[\r\n]/.test(value), "a title is one line");
+const AGENDA_ITEM_BODY = z.string().max(AGENDA_ITEM_BODY_MAX);
 
-/** `POST /api/overview/items`, to the caller's own session. */
-export const OVERVIEW_ITEM_ADD_REQUEST = z.object({
-  kind: z.enum(OVERVIEW_ITEM_KINDS),
-  title: OVERVIEW_ITEM_TITLE,
-  body: OVERVIEW_ITEM_BODY,
-}).strict();
-export type OverviewItemAddRequest = z.infer<typeof OVERVIEW_ITEM_ADD_REQUEST>;
+const AGENDA_RULE_TEXT = z.string().trim().min(1).max(AGENDA_ITEM_BODY_MAX);
 
-/** `PATCH /api/overview/items/:ordinal`: the fields to replace, at least one. */
-export const OVERVIEW_ITEM_EDIT_REQUEST = z.object({
-  kind: z.enum(OVERVIEW_ITEM_KINDS).optional(),
-  title: OVERVIEW_ITEM_TITLE.optional(),
-  body: OVERVIEW_ITEM_BODY.optional(),
+/**
+ * `POST /api/agenda/items`, to the caller's agenda. An agent adds a rule only
+ * by quoting the user: `quote` is the user's words, which become its body.
+ */
+export const AGENDA_ITEM_ADD_REQUEST = z.union([
+  z.object({ kind: z.enum(["ask", "wait", "note"]), title: AGENDA_ITEM_TITLE, body: AGENDA_ITEM_BODY }).strict(),
+  z.object({ kind: z.literal("rule"), title: AGENDA_ITEM_TITLE, quote: AGENDA_RULE_TEXT }).strict(),
+]);
+export type AgendaItemAddRequest = z.infer<typeof AGENDA_ITEM_ADD_REQUEST>;
+
+/**
+ * `POST /api/agenda/rules`: the user adds a rule to an agenda, named by its id
+ * or by a session, whose agenda is created when it has none.
+ */
+export const AGENDA_RULE_ADD_REQUEST = z.union([
+  z.object({ agenda_id: z.string().min(1), title: AGENDA_ITEM_TITLE, body: AGENDA_ITEM_BODY }).strict(),
+  z.object({ session: z.string().trim().min(1), title: AGENDA_ITEM_TITLE, body: AGENDA_ITEM_BODY }).strict(),
+]);
+export type AgendaRuleAddRequest = z.infer<typeof AGENDA_RULE_ADD_REQUEST>;
+
+/**
+ * `PATCH /api/agenda/items/:item`: the fields to replace, at least one. An
+ * agent edits only its own kinds, never a rule nor into one; the user edits
+ * only a rule's title and body.
+ */
+export const AGENDA_ITEM_EDIT_REQUEST = z.object({
+  kind: z.enum(AGENDA_ITEM_KINDS).optional(),
+  title: AGENDA_ITEM_TITLE.optional(),
+  body: AGENDA_ITEM_BODY.optional(),
 }).strict().refine((edit) => edit.kind !== undefined || edit.title !== undefined || edit.body !== undefined, "an edit names a field");
-export type OverviewItemEditRequest = z.infer<typeof OVERVIEW_ITEM_EDIT_REQUEST>;
+export type AgendaItemEditRequest = z.infer<typeof AGENDA_ITEM_EDIT_REQUEST>;
 
-/** `POST /api/overview/items/:ordinal/close`. */
-export const OVERVIEW_ITEM_CLOSE_REQUEST = z.object({
-  outcome: z.string().trim().min(1).max(OVERVIEW_ITEM_TITLE_MAX * 5),
+/** `POST /api/agenda/items/:item/close`: an agent gives the outcome; the user's close records a fixed one. */
+export const AGENDA_ITEM_CLOSE_REQUEST = z.object({
+  outcome: z.string().trim().min(1).max(AGENDA_ITEM_TITLE_MAX * 5).optional(),
 }).strict();
 
-/** `POST /api/overview/move`: hands the caller's open items to the session of an exact agent ref. */
-export const OVERVIEW_MOVE_REQUEST = z.object({ to: z.string().trim().min(1) }).strict();
-export type OverviewMoveRequest = z.infer<typeof OVERVIEW_MOVE_REQUEST>;
+/**
+ * `POST /api/agenda/take`: take an agenda, or move items into the caller's
+ * agenda. Each target is an item ref (`agenda-item:<id>`), an agenda's name, or a
+ * session ref, whose agenda is taken; `named` takes the agenda of that name,
+ * creating it on first use, signed when `signed` is set. `signed` on an
+ * existing agenda that is not signed is refused.
+ */
+export const AGENDA_TAKE_REQUEST = z.union([
+  z.object({ targets: z.array(z.string().trim().min(1)).min(1) }).strict(),
+  z.object({ named: AGENDA_NAME, signed: z.boolean().optional() }).strict(),
+]);
+export type AgendaTakeRequest = z.infer<typeof AGENDA_TAKE_REQUEST>;
 
-/** Refusals of an overview item write. */
-export type OverviewItemError =
+/**
+ * `POST /api/agenda/hand`: with items (numbers in the caller's agenda, or item
+ * refs), move them to the agenda of the session `to`; without, make that
+ * session the holder of the caller's agenda. The user hands items of any
+ * agenda, by ref, and the session is woken with them.
+ */
+export const AGENDA_HAND_REQUEST = z.object({
+  to: z.string().trim().min(1),
+  items: z.array(z.string().trim().min(1)),
+}).strict();
+export type AgendaHandRequest = z.infer<typeof AGENDA_HAND_REQUEST>;
+
+/** An item a take or hand moved: where it stood, and the item where it stands now. */
+export type AgendaMovedItem = { from: AgendaPlace; item: AgendaItem };
+
+/**
+ * A take's or hand's result: the agenda the session now writes to, the agenda
+ * a whole-agenda take or hand made it the holder of, and the items moved,
+ * including the open items the taking session brought from the agenda it held.
+ */
+export type AgendaTransferResponse = {
+  session: AgendaSession;
+  agenda: Agenda;
+  moved: AgendaMovedItem[];
+  /** The rules in force on the agenda the session now writes to, which a take prints in full. */
+  rules: AgendaItem[];
+};
+
+/** Refusals of an agenda write. */
+export type AgendaItemError =
   | { code: "agent_identity_required"; error: string }
   | { code: "invalid_target"; error: string }
+  | { code: "agenda_not_found"; error: string }
   | { code: "item_not_found"; error: string }
+  | { code: "other_agenda"; error: string }
   | { code: "invalid_directives"; error: string }
   | { code: "item_state_conflict"; error: string }
   | { code: "user_required"; error: string }
   | { code: "invalid_answer"; error: string }
   | { code: "review_conflict"; error: string };
 
-/** `{ item }` for every item route; `GET` of one item adds its submissions, oldest first. */
-export type OverviewItemResponse = { item: OverviewItem; submissions?: OverviewItemSubmissionDetail[] };
+/**
+ * `{ item }` for every item route; `GET` of one item adds its submissions and its moves, oldest first, and its reviewed
+ * versions in the order they were first reviewed.
+ */
+export type AgendaItemResponse = {
+  item: AgendaItem; submissions?: AgendaItemSubmissionDetail[]; moves?: AgendaItemMove[]; versions?: AgendaItemVersion[];
+};
+
+/** The session holding an item's agenda; `gone` when it has ended or its conversation is archived. */
+export type AgendaHolderPresence = { session: AgendaSession; agent_ref: string; gone: boolean };
+
+/** A project an agenda item is derived to belong to. */
+export type AgendaItemProject = { id: string; project_key: string; display_name: string };
+
+/** An item in the cross-session read, with where it stands. */
+export type AgendaListedItem = AgendaItem & {
+  agenda: { id: string; name: string | null; signed: boolean };
+  holder: AgendaHolderPresence | null;
+  /** The project of the latest session to take the item's agenda, from that session's conversation. */
+  project: AgendaItemProject | null;
+};
 
 /**
- * A move's result: the successor session, by its main agent's ref, and per
- * moved item its former number and the item it is now there. The moved item
- * is a new item with no review history; the source item is closed, and keeps
- * its rounds and submissions.
+ * `GET /api/agenda/items`: items across agendas, open items unless `closed=1`
+ * asks for the closed ones instead. With `session=<ref>`, the items of every
+ * agenda the session held.
  */
-export type OverviewMoveResponse = {
-  to: string;
-  moved: Array<{ from_ordinal: number; item: OverviewItem }>;
+export type AgendaItemsListing = {
+  as_of: number;
+  items: AgendaListedItem[];
+  /** The number of closed items in the same scope, so a reader can count them without loading them. */
+  closed_count: number;
 };
 
 /** A request awaiting the user's approval, held by the session or a descendant. */
@@ -1097,8 +1256,10 @@ export type SessionOverview = {
   session: SessionSummary;
   /** The overview page of this session. */
   url: string;
-  /** Every item of the session, open first, each group by ordinal. */
-  items: OverviewItem[];
+  /** The agenda the session writes to; null before its first item or take. */
+  agenda: Agenda | null;
+  /** Every item of the session's agenda, open first, each group by ordinal. */
+  items: AgendaItem[];
   /** Requests awaiting the user's approval that the session or a descendant answers for, oldest first. */
   approvals: SessionOverviewApproval[];
   /** Armed reminders the session or a descendant created, oldest first. */
@@ -1109,6 +1270,38 @@ export type SessionOverview = {
   /** Conversations forked from this session that it did not spawn, oldest first. */
   forks: { items: SessionOverviewFork[] };
 };
+
+/**
+ * Where a session's agenda stands on screen, from the pages connected to the daemon: `on_screen` when one shows
+ * `/agenda` filtered to exactly that session (or Chat's Agenda tab for it) and is visible, `hidden` when one has it
+ * open but is not visible, `absent` when none has it open.
+ */
+export type AgendaScreen = "on_screen" | "hidden" | "absent";
+
+/** A session's agenda that holds items the user has not been shown: the items by ordinal, the page to show, and where it stands. */
+export type AgendaNeedsShowing = {
+  items: number[];
+  url: string;
+  screen: Exclude<AgendaScreen, "on_screen">;
+  /** The line `mandible agenda` and the turn-end check print. */
+  line: string;
+};
+
+/** `GET /api/agenda` and `POST /api/agenda/review`: the caller's overview, and whether its agenda needs showing; null for a subagent. */
+export type AgendaReview = SessionOverview & { needs_showing: AgendaNeedsShowing | null };
+
+/**
+ * What a page reports over `/api/agenda/presence`, at connect and whenever either changes: the session refs, as the
+ * `session` route parameter gives them, whose agenda it shows, and whether the document is visible.
+ */
+export const AGENDA_PRESENCE_REPORT = z.object({
+  sessions: z.array(z.string().trim().min(1)).max(8),
+  visible: z.boolean(),
+}).strict();
+export type AgendaPresenceReport = z.infer<typeof AGENDA_PRESENCE_REPORT>;
+
+/** The path of the WebSocket a page reports its agenda presence over. */
+export const AGENDA_PRESENCE_PATH = "/api/agenda/presence";
 
 /** `GET /api/sessions/:id/overview` for a prefix naming several sessions. */
 export type SessionOverviewAmbiguous = {
@@ -1983,7 +2176,7 @@ export interface IssueStateFacts {
 
 // --- unified ref resolver ---------------------------------------------------
 
-export type ResolverRefKind = 'issue' | 'comment' | 'request' | 'briefing' | 'artifact' | 'mandible' | 'repo' | 'submission' | 'unknown';
+export type ResolverRefKind = 'issue' | 'comment' | 'request' | 'briefing' | 'artifact' | 'agenda-item' | 'mandible' | 'repo' | 'submission' | 'unknown';
 
 /** One candidate of an ambiguous ref: its shortest unambiguous ref, which opens it at `/<kind>/<ref>`. */
 /**
@@ -1995,6 +2188,7 @@ export type ResolverMatch = { ref: string; title: string | null; updated_at: num
   | { kind: "request"; repo: string | null; type: string | null; status: string }
   | { kind: "artifact"; role: string | null }
   | { kind: "briefing" }
+  | { kind: "agenda-item"; item_kind: AgendaItemKind; status: AgendaItemState["status"] }
 );
 
 export const RESOLVER_MATCH_LIMIT = 50;
@@ -3033,7 +3227,7 @@ const eventPayloadSchemas = new Map<MandibleEventType, z.ZodType>([
   [DOMAIN_EVENTS.REPOS_SCAN_COMPLETED, REPOS_SCAN_PAYLOAD],
   [DOMAIN_EVENTS.DASHBOARD_BADGES, DASHBOARD_BADGE_COUNTS],
   [DOMAIN_EVENTS.NOTIFICATION_CHANGED, NOTIFICATION_CHANGED_PAYLOAD],
-  [DOMAIN_EVENTS.SESSION_OVERVIEW_CHANGED, SESSION_OVERVIEW_CHANGED_PAYLOAD],
+  [DOMAIN_EVENTS.AGENDA_CHANGED, AGENDA_CHANGED_PAYLOAD],
   // A source instance of an earlier build sends no `app`; null stands for any app.
   [DOMAIN_EVENTS.INTERFACE_NOTE_CHANGED, z.object({ ids: z.array(z.string().min(1)), app: z.string().min(1).nullable().optional(), issue_id: z.string().min(1).nullable() }).strict()],
   [DOMAIN_EVENTS.REPOS_REPO_SCANNED, REPO_SCAN_PAYLOAD],

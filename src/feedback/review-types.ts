@@ -13,8 +13,8 @@ export type RequestReviewNarrative = { kind: "request_narrative"; request_id: st
 /** A request's authored review text: its Description, and for a merge its Verification and Caveats. */
 export type RequestReviewText = { kind: "request_description" | "request_verification" | "request_caveats"; text: string };
 
-/** An overview item's text as reviewed: its title as a heading, then its body. */
-export type OverviewItemReviewText = { kind: "overview_item_text"; text: string };
+/** An agenda item's text as reviewed: its title as a heading, then its body. */
+export type AgendaItemReviewText = { kind: "agenda_item_text"; text: string };
 
 export type RequestReviewFile = {
   kind: "request_file";
@@ -29,7 +29,7 @@ export type RequestReviewFile = {
 export type SpaceReviewDocument = { kind: "space_saved_source"; history_id: string; generation: number };
 
 export type ReviewDocumentReference = ArtifactReviewDocument | GitReviewDocument | RequestReviewText
-  | RequestReviewNarrative | RequestReviewFile | SpaceReviewDocument | OverviewItemReviewText;
+  | RequestReviewNarrative | RequestReviewFile | SpaceReviewDocument | AgendaItemReviewText;
 
 export type ReviewDocumentBinding = {
   id: string;

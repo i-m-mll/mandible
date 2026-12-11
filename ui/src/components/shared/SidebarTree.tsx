@@ -117,6 +117,7 @@ export function SidebarTree<T>({
   renderRow,
   rowAttributes,
   activate,
+  extend,
   className,
   testId,
   containerAttributes,
@@ -130,6 +131,8 @@ export function SidebarTree<T>({
   rowAttributes?(row: SidebarTreeRow<T>): HTMLAttributes<HTMLDivElement> | undefined;
   /** What moving onto `row` with the keyboard does besides focusing it, such as selecting its item. */
   activate(row: SidebarTreeRow<T>): void;
+  /** What Shift with Up or Down does on reaching `row`, in place of activating it: extend a selection to it. */
+  extend?(row: SidebarTreeRow<T>): void;
   className?: string;
   testId?: string;
   containerAttributes?: HTMLAttributes<HTMLDivElement>;
@@ -266,11 +269,12 @@ export function SidebarTree<T>({
     element.focus({ preventScroll: true });
   });
 
-  const moveTo = (index: number) => {
+  const moveTo = (index: number, extending = false) => {
     const row = rows[index];
     if (!row) return;
     setActiveKey(row.key);
-    activate(row);
+    if (extending) extend?.(row);
+    else activate(row);
     virtualizer.scrollToIndex(index, { align: 'auto' });
     const element = primaryAt(index);
     if (element) element.focus({ preventScroll: true });
@@ -285,12 +289,20 @@ export function SidebarTree<T>({
   };
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    containerAttributes?.onKeyDown?.(event);
+    const extending = event.shiftKey && extend !== undefined && (event.key === 'ArrowDown' || event.key === 'ArrowUp');
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || (event.shiftKey && !extending)) return;
     const target = event.target as HTMLElement;
     if (!target.matches('[data-sidebar-tree-primary]')) return;
     const index = Number(target.closest<HTMLElement>('[data-tree-index]')?.dataset.treeIndex);
     const row = rows[index];
     if (!row) return;
+    if (extending) {
+      event.preventDefault();
+      const next = step(index, event.key === 'ArrowDown' ? 1 : -1);
+      if (next !== index) moveTo(next, true);
+      return;
+    }
     let next: number | null = null;
     if (event.key === 'ArrowDown') next = step(index, 1);
     else if (event.key === 'ArrowUp') next = step(index, -1);
@@ -358,10 +370,10 @@ export function SidebarTree<T>({
       className={`sidebar-tree${className ? ` ${className}` : ''}`}
       data-testid={testId}
       onScroll={onScroll}
-      onKeyDown={onKeyDown}
       onClickCapture={markGesture}
       onKeyDownCapture={markGesture}
       {...containerAttributes}
+      onKeyDown={onKeyDown}
     >
       {children}
       <div

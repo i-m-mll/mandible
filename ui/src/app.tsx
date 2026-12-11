@@ -219,7 +219,7 @@ async function warmRouteModule(
 }
 
 const RENDERABLE_TABS: RenderableTab[] = [
-  'overview',
+  'agenda',
   'requests',
   'artifacts',
   'projects',
@@ -257,8 +257,8 @@ const loadTimelineView = () =>
   import('./views/timeline').then((module) => ({ default: module.TimelineView }));
 const loadSpacesTab = () =>
   import('./views/spaces/SpacesTab').then((module) => ({ default: module.SpacesTab }));
-const loadSessionOverviewView = () =>
-  import('./views/session-overview').then((module) => ({ default: module.SessionOverviewView }));
+const loadAgendaView = () =>
+  import('./views/agenda').then((module) => ({ default: module.AgendaView }));
 const loadBriefingView = () =>
   import('./views/briefing').then((module) => ({ default: module.BriefingView }));
 const loadTasksView = () =>
@@ -275,7 +275,7 @@ const LazyLogsView = lazy(loadLogsView);
 const LazyGraphView = lazy(loadGraphView);
 const LazyTimelineView = lazy(loadTimelineView);
 const LazySpacesTab = lazy(loadSpacesTab);
-const LazySessionOverviewView = lazy(loadSessionOverviewView);
+const LazyAgendaView = lazy(loadAgendaView);
 const LazyBriefingView = lazy(loadBriefingView);
 const LazyTasksView = lazy(loadTasksView);
 
@@ -291,7 +291,7 @@ const ROUTE_CHUNK_LOADERS: Partial<Record<RenderableTab, () => Promise<unknown>>
   graph: loadGraphView,
   timeline: loadTimelineView,
   spaces: loadSpacesTab,
-  overview: loadSessionOverviewView,
+  agenda: loadAgendaView,
   briefing: loadBriefingView,
   tasks: loadTasksView,
 };
@@ -302,7 +302,7 @@ const ROUTE_INITIAL_DATA_WARMERS: Partial<Record<RenderableTab, RouteInitialData
   briefing: async (params, context) => warmRouteModule(await import('./views/briefing'), params, context),
   logs: async (params, context) => warmRouteModule(await import('./views/logs'), params, context),
   notifications: async (params, context) => warmRouteModule(await import('./views/notifications'), params, context),
-  overview: async (params, context) => warmRouteModule(await import('./views/session-overview'), params, context),
+  agenda: async (params, context) => warmRouteModule(await import('./views/agenda'), params, context),
   tasks: async (params, context) => warmRouteModule(await import('./views/tasks'), params, context),
   spaces: async (params, context) => warmRouteModule(await import('./views/spaces/SpacesTab'), params, context),
   timeline: async (params, context) => warmRouteModule(await import('./views/timeline'), params, context),
@@ -1743,25 +1743,21 @@ function App(): JSX.Element {
     }
   }, [navigate]);
 
-  // Issue 037fa85 — first conditional nav item: the Session Overview shortcut
-  // appears when a page-local agent_session binding was delivered, or once the
-  // view has been opened in this tab (it is otherwise reached only by links).
-  const sessionOverviewNavItem: NavItem = {
-    tab: 'overview',
-    label: 'Session',
-    title: VIEW_TITLES.overview,
-    icon: 'sessionOverview',
-  };
-  const showSessionOverviewNav = agentPageBinding !== null || visitedTabs.has('overview');
-
   const primaryNavItems: NavItem[] = [
-    ...(showSessionOverviewNav ? [sessionOverviewNavItem] : []),
     {
       tab: 'console',
       label: 'Chat',
       title: VIEW_TITLES.console,
       badge: badges.console,
       icon: 'chat',
+    },
+    {
+      tab: 'agenda',
+      label: 'Agenda',
+      title: VIEW_TITLES.agenda,
+      badge: badges.agenda,
+      badgeLabel: (count) => `${count} waiting on you`,
+      icon: 'sessionOverview',
     },
     {
       tab: 'timeline',
@@ -2487,13 +2483,14 @@ function App(): JSX.Element {
             />
           );
         })())}
-        {renderTabPanel('overview', (() => {
-          const tabRoute = routeForTab('overview', route, tabRouteSnapshots);
+        {renderTabPanel('agenda', (() => {
+          const tabRoute = routeForTab('agenda', route, tabRouteSnapshots);
           return (
-            <LazySessionOverviewView
-              initialSessionId={tabRoute.params.session ?? null}
-              shownTab={tabRoute.params.show ?? null}
-              agentBinding={agentPageBinding}
+            <LazyAgendaView
+              itemRef={tabRoute.entity?.kind === 'agenda-item' ? tabRoute.entity.ref : null}
+              session={tabRoute.params.session?.trim() || null}
+              version={tabRoute.params.version ?? null}
+              sidebarHidden={hiddenViewSidebars.has('agenda')}
             />
           );
         })())}

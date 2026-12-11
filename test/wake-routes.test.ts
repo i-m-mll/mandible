@@ -14,8 +14,8 @@ import { latestWakeAttempt, unansweredWakeTask, WakeReconciler, wakeState, WAKE_
 import { openDaemonIncident } from "../src/operational-incidents.js";
 import { WakeRouteStore } from "../src/notices/wake/routes.js";
 import type { RegisteredRoute, Result, WakeExecutor, WakeFailure, WakeProvider, WakeTarget } from "../src/notices/wake/types.js";
+import { agendaState } from "./helpers/agenda-state.js";
 import { registerNoticeRoutes } from "../src/routes/notices.js";
-import { OverviewTurns } from "../src/session-overview/turn-check.js";
 import { PRODUCTION_EFFECTS } from "../src/security/effect-policy.js";
 import { applyExecutionEnvelope, SessionExecutionStore } from "../src/session-execution.js";
 import { Router } from "../src/server.js";
@@ -56,7 +56,7 @@ function setup(sendWaitMs = 0): void {
       credential_id: null, effect_ceiling: PRODUCTION_EFFECTS }), mode: () => "strict", recordUnattributedWrite: () => undefined },
     registerWakeRoute: (identity, route) => reconciler.registerFromCommand(identity, route),
   });
-  registerNoticeRoutes(router, queue.notices!, db, { reconciler, send_wait_ms: sendWaitMs }, new OverviewTurns());
+  registerNoticeRoutes(router, queue.notices!, db, { reconciler, send_wait_ms: sendWaitMs }, agendaState(db));
 }
 
 beforeEach(() => { calls = []; answer = { ok: true, value: undefined }; clock = 1_000_000; logs = []; afterWake = null; });

@@ -6,7 +6,7 @@ import { getMessage, listMessages, recipientSession, sendMessage, type MessageEr
 import type { WakeReconciler } from "../notices/wake/reconciler.js";
 import { NOTICE_SEPARATOR, type HookEventClass } from "../parsers/hook-adapters.js";
 import { currentRequestOrigin } from "../request-origin.js";
-import { overviewHookNotice, type OverviewTurns } from "../session-overview/turn-check.js";
+import { agendaHookNotice, type AgendaState } from "../agenda/turn-check.js";
 import type { ResponseLike, RouteRegistrar } from "../server.js";
 import { readBody, sendJson } from "./http.js";
 
@@ -26,16 +26,16 @@ export interface NoticeWakeOptions {
   send_wait_ms?: number;
 }
 
-/** The hook's owed rows, then what the session's overview adds at this event, within one call's size. */
-function collectFor(db: Db, notices: NoticeLog, turns: OverviewTurns, caller: NoticeCaller, event: HookEventClass) {
-  const overview = overviewHookNotice(db, turns, caller, event, Date.now());
-  if (!overview) return notices.collect(caller);
-  const owed = notices.collect(caller, Buffer.byteLength(overview.text, "utf8") + NOTICE_SEPARATOR.length);
-  return [...owed, overview];
+/** The hook's owed rows, then what the session's agenda adds at this event, within one call's size. */
+function collectFor(db: Db, notices: NoticeLog, agenda: AgendaState, caller: NoticeCaller, event: HookEventClass) {
+  const notice = agendaHookNotice(db, agenda, caller, event, Date.now());
+  if (!notice) return notices.collect(caller);
+  const owed = notices.collect(caller, Buffer.byteLength(notice.text, "utf8") + NOTICE_SEPARATOR.length);
+  return [...owed, notice];
 }
 
 /** The hook's two requests, and agent-to-agent messages, whose rows the same hook delivers. */
-export function registerNoticeRoutes(server: RouteRegistrar, notices: NoticeLog, db: Db, wake: NoticeWakeOptions, turns: OverviewTurns): void {
+export function registerNoticeRoutes(server: RouteRegistrar, notices: NoticeLog, db: Db, wake: NoticeWakeOptions, agenda: AgendaState): void {
   const { reconciler, send_wait_ms: sendWait = SEND_REACH_WAIT_MS } = wake;
   server.post("/api/notices/collect", (req, res) => {
     const body = NOTICE_COLLECT_REQUEST.safeParse(readBody(req));
@@ -48,7 +48,7 @@ export function registerNoticeRoutes(server: RouteRegistrar, notices: NoticeLog,
     if (route) reconciler.register(caller.session_id, route, "hook");
     // Mandible records no execution state for Antigravity, so its turn-start hook stands for it.
     if (caller.provider === "antigravity" && event === "turn_start") reconciler.turnStarted(caller.provider, caller.session_id);
-    sendJson(res, 200, { notices: collectFor(db, notices, turns, caller, event) });
+    sendJson(res, 200, { notices: collectFor(db, notices, agenda, caller, event) });
   }, { operation: { id: "post:/api/notices/collect", effects: ["ledger:write"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   server.post("/api/notices/delivered", (req, res) => {

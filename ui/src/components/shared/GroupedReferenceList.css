@@ -83,6 +83,15 @@
 
 .reference-row__hover { gap: 8px; }
 
+/* A wrapping row keeps its hidden hover content's width, so revealing it never rewraps the reference. */
+@media (hover: hover) and (pointer: fine) {
+  .reference-row--wraps.contextual-action-owner:not(:hover, :has(:focus-visible, .contextual-hover [aria-haspopup][aria-expanded='true'])) > .reference-row__hover.contextual-hover {
+    width: auto;
+    padding-inline-start: var(--space-1);
+    overflow: visible;
+  }
+}
+
 .reference-row__trailing {
   display: flex;
   min-height: calc(var(--list-row-line-height) * var(--list-row-text-size));

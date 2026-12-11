@@ -7,7 +7,7 @@ import './GroupedReferenceList.css';
 
 /**
  * One group of references: its heading, an optional state mark before the title, optional icon actions on the heading,
- * its rows in order, and whether it starts folded.
+ * its rows in order, whether it starts folded, and whether it is shown without rows.
  */
 export type ReferenceGroup = {
   key: string;
@@ -16,6 +16,9 @@ export type ReferenceGroup = {
   actions?: ReactNode;
   rows: readonly ReactNode[];
   foldedByDefault?: boolean;
+  keepWhenEmpty?: boolean;
+  /** The count its heading shows: its rows' by default, or the count of rows not loaded yet. */
+  count?: number;
 };
 
 /** Who holds the groups' fold state: by default the list itself, for as long as it is mounted. */
@@ -30,14 +33,14 @@ function useLocalFold(): ReferenceGroupFold {
 }
 
 /**
- * References grouped under headings that fold them and show their count. Empty groups are omitted.
+ * References grouped under headings that fold them and show their count. Empty groups are omitted unless kept.
  */
 export function GroupedReferenceList({ groups, fold }: { groups: readonly ReferenceGroup[]; fold?: ReferenceGroupFold }): JSX.Element {
   const local = useLocalFold();
   const { expanded: isExpanded, toggle: toggleFold } = fold ?? local;
   return (
     <div className="grouped-reference-list">
-      {groups.filter((group) => group.rows.length > 0).map((group) => {
+      {groups.filter((group) => group.rows.length > 0 || group.keepWhenEmpty).map((group) => {
         const byDefault = !group.foldedByDefault;
         const expanded = isExpanded(group.key, byDefault);
         return (
@@ -51,7 +54,7 @@ export function GroupedReferenceList({ groups, fold }: { groups: readonly Refere
               >
                 {group.status}
                 <FadeText className="grouped-reference-list__title">{group.title}</FadeText>
-                <SidebarItemBadge>{group.rows.length}</SidebarItemBadge>
+                <SidebarItemBadge>{group.count ?? group.rows.length}</SidebarItemBadge>
                 <DisclosureChevronIcon expanded={expanded} />
               </button>
               {group.actions ? <span className="grouped-reference-list__actions">{group.actions}</span> : null}
@@ -69,18 +72,23 @@ export function GroupedReferenceList({ groups, fold }: { groups: readonly Refere
  * the row is hovered or focused (icon actions, then hover-only facts), trailing state at the right edge, and an
  * optional detail below. The hover content takes its width from the reference and summary, never from `trailing`; the
  * detail spans the reference and hover columns, so revealing the hover content never reflows it.
+ *
+ * A row whose reference wraps (`wraps`) keeps the hover content's width reserved while it is hidden, transparent and
+ * inert but still focusable, so the reference wraps to one width whether or not the row is hovered. Otherwise the
+ * hidden hover content takes no width and the reference gives its width up only while the content shows.
  */
-export function ReferenceRow({ reference, summary, hover, actions, trailing, detail, className, ...rest }: {
+export function ReferenceRow({ reference, summary, hover, actions, trailing, detail, wraps = false, className, ...rest }: {
   reference: ReactNode;
   summary?: ReactNode;
   hover?: ReactNode;
   actions?: ReactNode;
   trailing?: ReactNode;
   detail?: ReactNode;
+  wraps?: boolean;
 } & HTMLAttributes<HTMLDivElement>): JSX.Element {
   const revealed = Boolean(hover || actions);
   return (
-    <div className={`reference-row list-row${revealed ? ' contextual-action-owner' : ''}${className ? ` ${className}` : ''}`} {...rest}>
+    <div className={`reference-row list-row${revealed ? ' contextual-action-owner' : ''}${wraps ? ' reference-row--wraps' : ''}${className ? ` ${className}` : ''}`} {...rest}>
       <div className="reference-row__main">
         <div className="reference-row__top">
           {reference}

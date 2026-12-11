@@ -1,13 +1,16 @@
-import type { FeedbackResponseValue, OverviewItemAnnotation, OverviewItemReview, OverviewItemSubmissionDetail, OverviewReviewPending } from "../contracts.js";
+import type {
+  FeedbackResponseValue, AgendaItemAnnotation, AgendaItemAnswer, AgendaItemReview, AgendaItemSubmissionDetail, AgendaItemVersion, AgendaReviewPending,
+} from "../contracts.js";
 import type { Db } from "../db.js";
-import { overviewItemReviewRound } from "./review.js";
+import { submissionAttestation } from "../feedback/review-attestation.js";
+import { agendaItemReviewRound } from "./review.js";
 
 type ItemVersion = { id: string; title: string; body: string };
 
 /** A stored round of an item: one version's reviewed text and its single binding. */
 export type StoredItemRound = { id: string; binding_id: string; text: string };
 
-type EffectiveAnnotation = Omit<OverviewItemAnnotation, "sent">;
+type EffectiveAnnotation = Omit<AgendaItemAnnotation, "sent">;
 type EffectiveAnswer = { response_event_id: string; directive_instance_id: string; key: string; value: FeedbackResponseValue };
 
 /** What the reviewer holds in effect on one stored round of an item, beside the round's latest submission. */
@@ -22,7 +25,7 @@ export type ItemRoundState = {
 export function storedItemRounds(db: Db, itemId: string): StoredItemRound[] {
   return db.prepare(`SELECT r.id, b.id AS binding_id, json_extract(b.source_json, '$.text') AS text
     FROM review_rounds r JOIN review_document_bindings b ON b.round_id = r.id
-    WHERE r.overview_item_id = ? ORDER BY r.rowid`).all(itemId) as StoredItemRound[];
+    WHERE r.agenda_item_id = ? ORDER BY r.rowid`).all(itemId) as StoredItemRound[];
 }
 
 const EFFECTIVE = (table: string) => `e.round_id = ? AND e.actor_user_id = ? AND e.operation = 'set'
@@ -62,31 +65,57 @@ export function pendingMembers(state: ItemRoundState): string[] | null {
   return members.length === sent.size && members.every((id) => sent.has(id)) ? null : members;
 }
 
+/** A round's annotations and answers as the reviewer holds them, each marked sent when its latest submission holds it. */
+function reviewedState(state: ItemRoundState | undefined): { annotations: AgendaItemAnnotation[]; answers: AgendaItemAnswer[] } {
+  const sent = (id: string) => state?.latest?.members.has(id) ?? false;
+  return {
+    annotations: (state?.annotations ?? []).map((note): AgendaItemAnnotation => ({ ...note, sent: sent(note.annotation_event_id) })),
+    answers: (state?.answers ?? []).map(({ key, response_event_id, value }) => ({ key, response_event_id, value, sent: sent(response_event_id) })),
+  };
+}
+
 /** The reviewer's review of an item: the current version's annotations and answers, and what a submit would send on any version. */
-export function overviewItemReview(db: Db, item: ItemVersion, reviewer: string | null): OverviewItemReview {
-  const current = overviewItemReviewRound(item);
+export function agendaItemReview(db: Db, item: ItemVersion, reviewer: string | null): AgendaItemReview {
+  const current = agendaItemReviewRound(item);
   const states = itemRoundStates(db, item.id, reviewer);
-  const currentState = states.find(({ round }) => round.id === current.id);
-  const sent = (id: string) => currentState?.latest?.members.has(id) ?? false;
-  const pending = states.flatMap(({ round, ...state }): OverviewReviewPending[] => {
+  const pending = states.flatMap(({ round, ...state }): AgendaReviewPending[] => {
     const members = pendingMembers({ round, ...state });
     return members ? [{ round_id: round.id, members }] : [];
   });
   return {
     binding_id: current.binding.id,
-    annotations: (currentState?.annotations ?? []).map((note): OverviewItemAnnotation => ({ ...note, sent: sent(note.annotation_event_id) })),
-    answers: (currentState?.answers ?? []).map(({ key, response_event_id, value }) => ({ key, response_event_id, value, sent: sent(response_event_id) })),
+    ...reviewedState(states.find(({ round }) => round.id === current.id)),
     pending,
+    earlier: states.flatMap(({ round, annotations }) => round.id === current.id || annotations.length === 0
+      ? [] : [{ round_id: round.id, annotations: annotations.length }]),
   };
 }
 
+/** The item's reviewed versions, in the order they were first reviewed, each with the reviewer's review of it. */
+export function agendaItemVersions(db: Db, item: ItemVersion, reviewer: string | null): AgendaItemVersion[] {
+  const current = agendaItemReviewRound(item).id;
+  const submitted = db.prepare("SELECT max(created_at) AS at FROM briefing_submissions WHERE round_id = ?");
+  return itemRoundStates(db, item.id, reviewer).map((state) => ({
+    round_id: state.round.id,
+    text: state.round.text,
+    current: state.round.id === current,
+    ...reviewedState(state),
+    submitted_at: (submitted.get(state.round.id) as { at: number | null }).at,
+  }));
+}
+
+/** A submission on an item as its rows hold it, before its attestation is verified. */
+export type AgendaItemSubmissionRecord = Omit<AgendaItemSubmissionDetail, "attestation">;
+
 /** Every submission on the item's rounds, oldest first, with the answers and annotations each froze. */
-export function overviewItemSubmissions(db: Db, item: ItemVersion): OverviewItemSubmissionDetail[] {
-  const current = overviewItemReviewRound(item).id;
-  const rows = db.prepare(`SELECT s.id AS submission_id, s.round_id, s.ordinal, s.created_at
+export function agendaItemSubmissions(db: Db, item: ItemVersion): AgendaItemSubmissionRecord[] {
+  const current = agendaItemReviewRound(item).id;
+  const rows = db.prepare(`SELECT s.id AS submission_id, s.round_id, s.ordinal, s.created_at,
+      EXISTS (SELECT 1 FROM agenda_submission_notices l JOIN notifications n ON n.id = l.notification_id
+        WHERE l.submission_id = s.id AND n.delivered_at IS NOT NULL) AS received
     FROM review_rounds r JOIN briefing_submissions s ON s.round_id = r.id
-    WHERE r.overview_item_id = ? ORDER BY s.created_at, s.rowid`).all(item.id) as Array<{
-      submission_id: string; round_id: string; ordinal: number; created_at: number;
+    WHERE r.agenda_item_id = ? ORDER BY s.created_at, s.rowid`).all(item.id) as Array<{
+      submission_id: string; round_id: string; ordinal: number; created_at: number; received: number;
     }>;
   const answers = db.prepare(`SELECT substr(e.directive_instance_id, length(e.document_binding_id) + 2) AS key, e.value_json
     FROM briefing_submission_answers a JOIN briefing_response_events e ON e.id = a.response_event_id
@@ -96,9 +125,15 @@ export function overviewItemSubmissions(db: Db, item: ItemVersion): OverviewItem
     WHERE a.submission_id = ? ORDER BY a.position`);
   return rows.map((row) => ({
     ...row,
+    received: row.received === 1,
     current_version: row.round_id === current,
     answers: (answers.all(row.submission_id) as Array<{ key: string; value_json: string }>)
       .map(({ key, value_json }) => ({ key, value: JSON.parse(value_json) as FeedbackResponseValue })),
-    annotations: annotations.all(row.submission_id) as OverviewItemSubmissionDetail["annotations"],
+    annotations: annotations.all(row.submission_id) as AgendaItemSubmissionDetail["annotations"],
   }));
+}
+
+/** Every submission on the item's rounds, as `agendaItemSubmissions`, each with its verified attestation. */
+export async function attestedAgendaItemSubmissions(db: Db, item: ItemVersion): Promise<AgendaItemSubmissionDetail[]> {
+  return Promise.all(agendaItemSubmissions(db, item).map(async (record) => ({ ...record, attestation: await submissionAttestation(db, record.submission_id) })));
 }

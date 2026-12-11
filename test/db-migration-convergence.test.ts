@@ -481,8 +481,8 @@ describe("v287 review rounds gain the overview item owner", () => {
       db.prepare(`INSERT INTO review_document_bindings (id, round_id, position, document_key, source_json)
         VALUES ('binding-1', 'round-1', 0, 'doc', '{"kind":"request_description","text":"x"}')`).run();
       migrate(db);
-      expect(db.prepare("SELECT id, owner_kind, standing_document_key, overview_item_id FROM review_rounds").all())
-        .toEqual([{ id: "round-1", owner_kind: "standing_document", standing_document_key: "doc", overview_item_id: null }]);
+      expect(db.prepare("SELECT id, owner_kind, standing_document_key, agenda_item_id FROM review_rounds").all())
+        .toEqual([{ id: "round-1", owner_kind: "standing_document", standing_document_key: "doc", agenda_item_id: null }]);
       expect(db.prepare("SELECT id, round_id FROM review_document_bindings").all()).toEqual([{ id: "binding-1", round_id: "round-1" }]);
       expect(db.pragma("foreign_key_check")).toEqual([]);
       expect(() => db.prepare("DELETE FROM review_rounds").run()).toThrow(/immutable/);
@@ -755,6 +755,69 @@ describe("v294 session wakes record sent and answered", () => {
         { id: "failed", outcome: "entry_point_failed", error: "exited 1", finished_at: 7, answered_at: null },
         { id: "in-flight", outcome: null, error: null, finished_at: null, answered_at: null },
       ]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("v295 agendas", () => {
+  it("gives each session with items one agenda that keeps its numbers, item ids, rounds and notices", () => {
+    const db = migrateFixtureThrough(294);
+    try {
+      const item = db.prepare(`INSERT INTO session_overview_items (id, provider, provider_session_id, ordinal, kind, title, body,
+        author_agent_ref, created_at, updated_at, closed_at, outcome, closed_by_kind) VALUES (?, ?, ?, ?, ?, ?, '', 'agent:claude:s:s', ?, ?, ?, ?, ?)`);
+      item.run("item-a1", "claude", "session-a", 1, "ask", "First", 10, 10, null, null, null);
+      item.run("item-a3", "claude", "session-a", 3, "note", "Third", 30, 31, 32, "done", "user");
+      item.run("item-b1", "codex", "session-b", 1, "wait", "Theirs", 20, 20, null, null, null);
+      db.prepare("INSERT INTO review_rounds (id, owner_kind, overview_item_id) VALUES ('round-a1', 'overview_item', 'item-a1')").run();
+      db.prepare(`INSERT INTO review_document_bindings (id, round_id, position, document_key, source_json)
+        VALUES ('round-a1:0', 'round-a1', 0, 'item', '{"kind":"overview_item_text","text":"# First"}')`).run();
+      db.prepare(`INSERT INTO notifications (id, subject_kind, subject_id, recipient_kind, recipient_provider, recipient_id,
+        responsible_agent_ref, raised_at, text) VALUES ('notice-1', 'overview_close', 'item-a3', 'session', 'claude', 'session-a',
+        'agent:claude:session-a:session-a', 1, 'closed')`).run();
+      migrate(db);
+
+      const agendas = db.prepare(`SELECT a.provider, a.provider_session_id, a.since, g.name, g.last_ordinal, g.created_at
+        FROM agenda_attachments a JOIN agendas g ON g.id = a.agenda_id ORDER BY a.seq`).all();
+      expect(agendas).toEqual([
+        { provider: "claude", provider_session_id: "session-a", since: 10, name: null, last_ordinal: 3, created_at: 10 },
+        { provider: "codex", provider_session_id: "session-b", since: 20, name: null, last_ordinal: 1, created_at: 20 },
+      ]);
+      expect(db.prepare(`SELECT i.id, a.provider_session_id, i.ordinal, i.outcome FROM agenda_items i
+        JOIN agenda_attachments a ON a.agenda_id = i.agenda_id ORDER BY i.id`).all()).toEqual([
+        { id: "item-a1", provider_session_id: "session-a", ordinal: 1, outcome: null },
+        { id: "item-a3", provider_session_id: "session-a", ordinal: 3, outcome: "done" },
+        { id: "item-b1", provider_session_id: "session-b", ordinal: 1, outcome: null },
+      ]);
+      expect(db.prepare("SELECT id, owner_kind, agenda_item_id FROM review_rounds").all())
+        .toEqual([{ id: "round-a1", owner_kind: "agenda_item", agenda_item_id: "item-a1" }]);
+      expect(db.prepare("SELECT source_json FROM review_document_bindings WHERE round_id = 'round-a1'").all())
+        .toEqual([{ source_json: '{"kind":"agenda_item_text","text":"# First"}' }]);
+      expect(() => db.prepare("UPDATE review_document_bindings SET position = 0").run()).toThrow(/immutable/);
+      expect(db.prepare("SELECT subject_kind FROM notifications").all()).toEqual([{ subject_kind: "agenda_close" }]);
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'session_overview_items'").all()).toEqual([]);
+      expect(db.pragma("foreign_key_check")).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("v296 agenda rules and pins", () => {
+  it("keeps every item an agent's, unpinned, with its review round", () => {
+    const db = migrateFixtureThrough(295);
+    try {
+      db.prepare("INSERT INTO agendas (id, name, last_ordinal, created_at) VALUES ('agenda-a', NULL, 1, 1)").run();
+      db.prepare(`INSERT INTO agenda_items (id, agenda_id, ordinal, kind, title, body, author_agent_ref, created_at, updated_at)
+        VALUES ('item-a1', 'agenda-a', 1, 'ask', 'First', '', 'agent:claude:s:s', 1, 2)`).run();
+      db.prepare("INSERT INTO review_rounds (id, owner_kind, agenda_item_id) VALUES ('round-a1', 'agenda_item', 'item-a1')").run();
+      migrate(db);
+
+      expect(db.prepare("SELECT id, title, author_kind, author_agent_ref, pinned_at, updated_at FROM agenda_items").all())
+        .toEqual([{ id: "item-a1", title: "First", author_kind: "agent", author_agent_ref: "agent:claude:s:s", pinned_at: null, updated_at: 2 }]);
+      expect(db.prepare("SELECT agenda_item_id FROM review_rounds").all()).toEqual([{ agenda_item_id: "item-a1" }]);
+      expect(db.pragma("foreign_key_check")).toEqual([]);
     } finally {
       db.close();
     }

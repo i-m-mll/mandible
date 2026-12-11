@@ -425,7 +425,7 @@ interface Route { route: string; count: number; run: (agent: http.Agent, n: numb
  * with their counts there, and landed-open triage, which took 5–40 s there.
  * Health is the probe's. Left out: the session
  * children writes (they need live session rows), and `POST
- * /api/overview/review`, which needs a caller identity; the session overview
+ * /api/agenda/review`, which needs a caller identity; the session overview
  * read stands for it. `POST /api/requests/check` is refused without
  * `maintenance:shared`.
  */

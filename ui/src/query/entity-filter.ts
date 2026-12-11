@@ -4,7 +4,7 @@ import type { EntityDeclaration, EntityField } from '../types/entity-metadata';
  * A field a list's query can constrain with `key:value[,value]` tokens. Closed fields take only their declared
  * values; open fields take any value the rows hold.
  */
-export type QueryField<Row> = {
+export type ValueQueryField<Row> = {
   key: string;
   label: string;
   domain: 'closed' | 'open';
@@ -21,6 +21,55 @@ export type QueryField<Row> = {
   contains: boolean;
   value(row: Row): readonly string[];
 };
+
+/**
+ * A timestamp field a query bounds with `key:<bound[,bound]>` tokens, every bound holding at once. A bound is `<` (before)
+ * or `>` (after) an instant: a signed duration from now, `-<n>h`, `-<n>d` or `-<n>w` in the past and `+` in the future, or a
+ * local calendar day, `YYYY-MM-DD`. Before a day is before its start; after a day is from the start of the next.
+ * `updated:<-7d` holds for a row not updated for a week. An unsigned duration is not a bound.
+ */
+export type TimeQueryField<Row> = {
+  key: string;
+  label: string;
+  domain: 'time';
+  time(row: Row): number | null;
+};
+
+export type QueryField<Row> = ValueQueryField<Row> | TimeQueryField<Row>;
+
+export type TimeBound = { side: '<' | '>'; at: { offset: number } | { day: string } };
+
+const DURATION_MS = { h: 3_600_000, d: 86_400_000, w: 604_800_000 } as const;
+const BOUND = /^([<>])(?:([+-])(\d+)([hdw])|(\d{4})-(\d{2})-(\d{2}))$/i;
+
+/** A bound as a query spells it, or null when it is not one. */
+export function parseTimeBound(text: string): TimeBound | null {
+  const match = text.trim().match(BOUND);
+  if (!match) return null;
+  const side = match[1] as '<' | '>';
+  if (match[2] !== undefined) {
+    const length = Number(match[3]) * DURATION_MS[match[4]!.toLowerCase() as keyof typeof DURATION_MS];
+    return { side, at: { offset: match[2] === '-' ? -length : length } };
+  }
+  const [year, month, day] = [Number(match[5]), Number(match[6]), Number(match[7])];
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+  return { side, at: { day: `${match[5]}-${match[6]}-${match[7]}` } };
+}
+
+function dayStart(day: string, offset: number): number {
+  const [year, month, date] = day.split('-').map(Number);
+  return new Date(year!, month! - 1, date! + offset).getTime();
+}
+
+/** Whether an instant satisfies a bound, read at `now`. */
+export function timeBoundHolds(bound: TimeBound, time: number, now: number): boolean {
+  if ('offset' in bound.at) {
+    const instant = now + bound.at.offset;
+    return bound.side === '<' ? time < instant : time > instant;
+  }
+  return bound.side === '<' ? time < dayStart(bound.at.day, 0) : time >= dayStart(bound.at.day, 1);
+}
 
 /** A declaration read as a query language: its filterable fields, every entity's `project` field, and its search text. */
 export type EntityQueryModel<Row> = {
@@ -51,6 +100,7 @@ function strings(value: string | number | readonly string[] | null): readonly st
 
 function queryField<Row>(field: EntityField<Row>): QueryField<Row> | null {
   if (!field.filter) return null;
+  if (field.type === 'timestamp') return { key: field.key, label: field.label, domain: 'time', time: field.value };
   const value = (row: Row) => strings(field.value(row) as string | number | readonly string[] | null);
   if (field.type === 'enum') {
     return {
@@ -80,7 +130,7 @@ export function entityQueryModel<Row>(
   };
 }
 
-function closedValue<Row>(field: QueryField<Row>, value: string): string | null {
+function closedValue<Row>(field: ValueQueryField<Row>, value: string): string | null {
   const lower = value.toLowerCase();
   if (field.any !== undefined && field.any.toLowerCase() === lower) return field.any;
   return field.values.find((candidate) => candidate.toLowerCase() === lower) ?? null;
@@ -105,6 +155,11 @@ export function parseEntityFilter<Row>(model: EntityQueryModel<Row>, query: stri
       continue;
     }
     const typed = match[2].split(',').map((part) => part.trim()).filter(Boolean);
+    if (field.domain === 'time') {
+      const bounds = typed.filter((value) => parseTimeBound(value) !== null).map((value) => value.toLowerCase());
+      if (bounds.length > 0) values[field.key] = [...new Set([...(values[field.key] ?? []), ...bounds])];
+      continue;
+    }
     const accepted = field.domain === 'closed'
       ? typed.flatMap((value) => closedValue(field, value) ?? [])
       : typed;
@@ -121,7 +176,7 @@ export function parseEntityFilter<Row>(model: EntityQueryModel<Row>, query: stri
 /** The values a field selects: its token's, else its default. */
 export function selectedValues<Row>(field: QueryField<Row>, filter: EntityFilter): readonly string[] {
   const selected = filter.values[field.key] ?? [];
-  return selected.length > 0 ? selected : field.default === undefined ? [] : [field.default];
+  return selected.length > 0 || field.domain === 'time' || field.default === undefined ? selected : [field.default];
 }
 
 /** The query that parses back to `filter`: its text, then one token per field it constrains, in model order. */
@@ -129,7 +184,7 @@ export function formatEntityFilter<Row>(model: EntityQueryModel<Row>, filter: En
   const tokens = [filter.text.trim()].filter(Boolean);
   for (const field of model.fields) {
     const selected = filter.values[field.key] ?? [];
-    if (selected.length === 0 || (field.select === 'one' && selected[0] === field.default)) continue;
+    if (selected.length === 0 || (field.domain !== 'time' && field.select === 'one' && selected[0] === field.default)) continue;
     tokens.push(`${field.key}:${selected.join(',')}`);
   }
   return tokens.join(' ');
@@ -174,12 +229,20 @@ export function clearEntityFilter<Row>(model: EntityQueryModel<Row>, query: stri
 export function constrainedFieldCount<Row>(model: EntityQueryModel<Row>, filter: EntityFilter): number {
   return model.fields.filter((field) => {
     const selected = selectedValues(field, filter);
-    return selected.length > 0 && selected[0] !== field.default && selected[0] !== field.any;
+    return selected.length > 0 && (field.domain === 'time' || (selected[0] !== field.default && selected[0] !== field.any));
   }).length;
 }
 
-function fieldMatches<Row>(field: QueryField<Row>, selected: readonly string[], row: Row): boolean {
-  if (selected.length === 0 || (field.any !== undefined && selected[0] === field.any)) return true;
+function fieldMatches<Row>(field: QueryField<Row>, selected: readonly string[], row: Row, now: number): boolean {
+  if (selected.length === 0) return true;
+  if (field.domain === 'time') {
+    const time = field.time(row);
+    return time !== null && selected.every((value) => {
+      const bound = parseTimeBound(value);
+      return bound !== null && timeBoundHolds(bound, time, now);
+    });
+  }
+  if (field.any !== undefined && selected[0] === field.any) return true;
   const values = field.value(row);
   if (field.domain === 'closed') return values.some((value) => selected.includes(value));
   const wanted = selected.map((value) => value.toLowerCase());
@@ -189,9 +252,12 @@ function fieldMatches<Row>(field: QueryField<Row>, selected: readonly string[], 
   });
 }
 
-/** Whether a row satisfies every field constraint and contains the free text in one of its search strings. */
-export function matchesEntityFilter<Row>(model: EntityQueryModel<Row>, filter: EntityFilter, row: Row): boolean {
-  if (!model.fields.every((field) => fieldMatches(field, selectedValues(field, filter), row))) return false;
+/**
+ * Whether a row satisfies every field constraint and contains the free text in one of its search strings. Durations
+ * in time bounds count back from `now`.
+ */
+export function matchesEntityFilter<Row>(model: EntityQueryModel<Row>, filter: EntityFilter, row: Row, now = Date.now()): boolean {
+  if (!model.fields.every((field) => fieldMatches(field, selectedValues(field, filter), row, now))) return false;
   const needle = filter.text.trim().toLowerCase();
   return !needle || model.search(row).some((value) => value?.toLowerCase().includes(needle));
 }
@@ -200,6 +266,7 @@ export function matchesEntityFilter<Row>(model: EntityQueryModel<Row>, filter: E
 export function fieldDomains<Row>(model: EntityQueryModel<Row>, rows: readonly Row[]): ReadonlyMap<string, readonly string[]> {
   return new Map(model.fields.map((field) => {
     if (field.domain === 'closed') return [field.key, field.values] as const;
+    if (field.domain === 'time') return [field.key, []] as const;
     const seen = new Set<string>();
     for (const row of rows) field.value(row).forEach((value) => { if (!/\s/.test(value)) seen.add(value); });
     return [field.key, [...seen]] as const;
@@ -239,7 +306,7 @@ export function completeEntityQuery<Row>(
     return options.length > 0 ? { from, to, options } : null;
   }
   const field = model.fields.find((candidate) => candidate.key === token.slice(0, colon).toLowerCase());
-  if (!field) return null;
+  if (!field || field.domain === 'time') return null;
   const valueStart = from + colon + 1;
   const lastComma = token.lastIndexOf(',');
   const partStart = lastComma > colon ? from + lastComma + 1 : valueStart;

@@ -10,6 +10,7 @@ import { ContextualAction } from './ContextualAction';
 import { OfficialProviderMark, type OfficialProviderMarkKind } from './OfficialProviderMark';
 import { SidebarReorderHandle } from './SidebarReorderHandle';
 import { SIDEBAR_TREE_PRIMARY, useSidebarTreeRow } from './SidebarTree';
+import { sidebarSelectionGesture, useSidebarRowSelection } from './sidebar-selection';
 import { badgeToneStyle, vocabularyCue, type BadgeTone, type Vocabulary } from './vocabulary';
 import type { SidebarDragSource, SidebarReorderBinding } from './sidebar-order';
 
@@ -103,11 +104,13 @@ export function SidebarItemRow({
   disclosure,
 }: SidebarItemRowProps): JSX.Element {
   const tree = useSidebarTreeRow();
+  const rowSelection = useSidebarRowSelection();
+  const marked = rowSelection?.selected ?? selected;
 
   return (
     <div
       {...reorder ? reorder.root : drag}
-      className={`sidebar-item-row contextual-action-owner${selected ? ' sidebar-item-row--selected' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${disclosure ? ` sidebar-item-row--disclosure${disclosure.expanded ? ' sidebar-item-row--expanded' : ''}` : ''}${className ? ` ${className}` : ''}`}
+      className={`sidebar-item-row contextual-action-owner${marked ? ' sidebar-item-row--selected' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${disclosure ? ` sidebar-item-row--disclosure${disclosure.expanded ? ' sidebar-item-row--expanded' : ''}` : ''}${className ? ` ${className}` : ''}`}
     >
       <button
         ref={selectRef}
@@ -120,7 +123,11 @@ export function SidebarItemRow({
         aria-pressed={ariaPressed}
         tabIndex={tabIndex ?? tree?.tabIndex}
         {...tree && SIDEBAR_TREE_PRIMARY}
-        onClick={onSelect}
+        onClick={(event) => {
+          const gesture = sidebarSelectionGesture(event);
+          rowSelection?.select(gesture);
+          if (gesture === 'over' || !rowSelection) onSelect();
+        }}
         aria-describedby={reorder?.control['aria-describedby']}
         aria-keyshortcuts={reorder?.control['aria-keyshortcuts']}
         onKeyDown={(event) => {

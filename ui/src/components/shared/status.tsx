@@ -1,6 +1,8 @@
 import type { ColorToken, StatusEntry, StatusTable } from '@window-shell/react/indicators';
 import {
   REQUEST_STATUSES,
+  type AgendaItemKind,
+  type AgendaItemState,
   type RequestActionState,
   type RequestStatus,
   type RequestType,
@@ -87,7 +89,7 @@ export const STATES = {
   workUnit: {
     open: running('Open'),
     committed: state('Committed', 'warning', 'stateCommitted'),
-    resolved: state('Resolved', 'success', 'stateDone'),
+    resolved: state('Resolved', 'success', 'stateMerged'),
     abandoned: state('Abandoned', 'muted', 'stateBlocked'),
   } satisfies StatusTable<WorkUnitState>,
   freshness: {
@@ -124,6 +126,10 @@ export const STATES = {
     undelivered: state('Undelivered', 'waiting', 'stateWaiting'),
     delivered: state('Delivered', 'success', 'stateDone'),
   } satisfies StatusTable<'unread' | 'read' | 'undelivered' | 'delivered'>,
+  agendaItem: {
+    open: state('Open', 'waiting', 'stateWaiting'),
+    closed: state('Closed', 'muted', 'stateDone'),
+  } satisfies StatusTable<AgendaItemState['status']>,
   briefingRound: {
     open: state('Awaiting review', 'waiting', 'stateWaiting'),
     submitted: state('Submitted', 'success', 'stateDone'),
@@ -133,6 +139,12 @@ export const STATES = {
     unsentPrior: state('Unsubmitted annotations on prior versions', 'warning', 'stateUnsent'),
   },
 } as const;
+
+/** An agenda item's state, labelled with its kind, as in "Open ask". */
+export function agendaItemState(kind: AgendaItemKind, status: AgendaItemState['status']): StatusEntry {
+  const entry = STATES.agendaItem[status];
+  return relabel(entry, `${entry.label} ${kind}`);
+}
 
 /** A table entry under a more specific label, such as the step it describes. */
 export function relabel(entry: StatusEntry, label: string): StatusEntry {

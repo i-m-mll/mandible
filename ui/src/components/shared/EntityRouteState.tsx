@@ -6,7 +6,7 @@ import { renderInlineMarkdown } from '../../lib/markdown';
 import { routeWithParams } from '../../routing';
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { badgeToneStyle, VOCABULARY, vocabularyCue } from './vocabulary';
-import { requestState, issueState } from './status';
+import { agendaItemState, requestState, issueState } from './status';
 import { DetailPaneNotice } from './DetailPaneNotice';
 import { SidebarItemBadge } from './SidebarItemRow';
 import { DetailPaneShell } from './DetailPaneShell';
@@ -16,6 +16,7 @@ const KIND_LABEL: Record<EntityKind, string> = {
   request: 'Request',
   artifact: 'Artifact',
   briefing: 'Briefing',
+  'agenda-item': 'Agenda item',
 };
 
 type UnopenedEntityRoute = Extract<EntityRouteResolution, { status: 'resolving' | 'not_found' | 'ambiguous' | 'failed' }>;
@@ -68,6 +69,8 @@ function MatchFacets({ match }: { match: ResolverMatch }): JSX.Element | null {
       return match.role ? <SidebarItemBadge>{match.role}</SidebarItemBadge> : null;
     case 'briefing':
       return null;
+    case 'agenda-item':
+      return <StatusIndicator entry={agendaItemState(match.item_kind, match.status)} display="icon" />;
   }
 }
 

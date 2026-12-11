@@ -11,11 +11,12 @@ import { queryClient } from '../ui/src/query/client';
 import { conversationKeys } from '../ui/src/query/conversationKeys';
 import { CHILD_RETENTION_SETTINGS_SCHEMA, DEFAULT_CHILD_RETENTION_SETTINGS } from '../src/conversations/retention-contract';
 import { StrictUiFixture, jsonFixture, PENDING_RESPONSE, type FixtureHandler } from './helpers/strict-ui-fixture';
+import { listedAgendaItem } from './helpers/agenda-items';
 
 // Route chunks load from the module cache, so idle-time work settles within event-loop turns.
 const viewModules = import.meta.glob('../ui/src/views/**/*.tsx');
 
-type WarmedTab = 'overview' | 'timeline' | 'console' | 'artifacts' | 'graph';
+type WarmedTab = 'agenda' | 'timeline' | 'console' | 'artifacts' | 'graph';
 
 /** Requests every page load makes, whichever view is active. */
 const STARTUP_GLOBALS = new Set([
@@ -88,6 +89,12 @@ const FIXTURES: Array<[string, RegExp, Fixture]> = [
   ['GET', /^\/api\/interface-notes\/embed-grants$/, () => ({ grants: [] })],
   ['GET', /^\/api\/tasks\/commands$/, () => ({ commands: [] })],
   ['GET', /^\/api\/artifacts\/drafts$/, () => ({ draft: null })],
+  ['GET', /^\/api\/agenda\/items$/, (search) => ({
+    as_of: 1,
+    items: search.get('closed') === '1' ? [] : [listedAgendaItem({ id: 'item-warm', title: 'Warm agenda item', holder: null })],
+    approvals: [],
+    reminders: [],
+  })],
   ['GET', /^\/api\/sessions$/, () => [{ id: 'sess-warm-1', status: 'active', app: 'warm-app', task: 'Warm session task' }]],
   ['GET', /^\/api\/system\/logs$/, () => ({
     entries: [{ id: 'log-1', level: 'info', message: 'Warm log line', event: 'warm.event', subsystem: 'warm', time: '2026-10-24T00:00:00.000Z' }],
@@ -261,7 +268,7 @@ function navigate(path: string): void {
 }
 
 const WARM_TEXT: Record<Exclude<WarmedTab,'console'>, string> = {
-  overview: 'sess-warm-1',
+  agenda: 'Warm agenda item',
   artifacts: 'Warm artifact body',
   timeline: 'Warm timeline issue',
   graph: 'Warm graph node',
@@ -365,7 +372,7 @@ describe('startup route warmup', () => {
     expect(harness.routeRequests(afterWarm)).toEqual([]);
   });
 
-  const cases = (['overview', 'timeline', 'console', 'artifacts', 'graph'] as const)
+  const cases = (['agenda', 'timeline', 'console', 'artifacts', 'graph'] as const)
     .flatMap((tab) => [[tab, 'inside'], [tab, 'after']] as const);
   it.each(cases)('%s shows its warm data when opened %s the freshness window', async (tab, window) => {
     await Promise.all(Object.values(viewModules).map((load) => load()));

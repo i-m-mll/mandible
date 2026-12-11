@@ -53,6 +53,7 @@ interface IdKindSpec {
 const byId = (table: string, typed?: TypedRefKind): IdKindSpec => ({ sources: [{ table, column: "id" }], typed });
 
 const ID_KINDS = {
+  agenda_item: { ...byId("agenda_items", "agenda-item"), minPrefix: 8 },
   artifact: {
     sources: [
       { table: "artifact", column: "id", spell: (key) => `artifact:${key}` },

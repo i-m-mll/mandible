@@ -29,6 +29,8 @@ export function normalizeSidebarGroupBy(value: unknown, options: readonly Sideba
 /** A node produced by grouping: a project, or one value of the grouping field; `value` is the project id or field value. */
 export type SidebarGroupSection<T> = {
   kind: 'group'; key: string; label: string; groupBy: Exclude<SidebarGroupBy, 'none'>; value: string; rows: T[];
+  /** The number of rows the group holds that are not loaded, which its node shows in place of rows. */
+  unloaded?: number;
 };
 
 /**
@@ -108,6 +110,11 @@ export type SidebarArrangementInput<T> = {
   projectLabel(projectId: string): string;
   /** Groups of the current Group-by, project ids or field values, whose node shows even while no row is in them. */
   emptyGroups?: readonly string[];
+  /**
+   * Groups of the current Group-by whose rows are not loaded, with how many they hold: each shows with that count while
+   * none of its rows is loaded, and not at all at zero.
+   */
+  unloadedGroups?: Readonly<Record<string, number>>;
   /** The order of the group nodes: by name, else the project order or the field's declared order. */
   groupOrder?: SidebarGroupOrder | null;
 };
@@ -196,6 +203,8 @@ export function arrangeSidebarItems<T>(input: SidebarArrangementInput<T>): Sideb
     }
   }
   for (const group of input.emptyGroups ?? []) if (!members.has(group)) members.set(group, []);
+  const unloaded = new Map(Object.entries(input.unloadedGroups ?? {}).filter(([group, count]) => count > 0 && !members.has(group)));
+  for (const group of unloaded.keys()) members.set(group, []);
   const present = [...members.keys()];
   const ordered = input.groupBy === 'project'
     ? reconcileSidebarOrder(
@@ -215,6 +224,7 @@ export function arrangeSidebarItems<T>(input: SidebarArrangementInput<T>): Sideb
     groupBy,
     value: group,
     rows: members.get(group)!,
+    ...unloaded.has(group) ? { unloaded: unloaded.get(group)! } : {},
   }));
   if (input.groupOrder) {
     const direction = input.groupOrder === 'name:desc' ? -1 : 1;

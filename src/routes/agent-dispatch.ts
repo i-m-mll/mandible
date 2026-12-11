@@ -17,18 +17,24 @@
 // show the exact prompt the worker would receive. Declining after a preview
 // leaves no comment, no handling event, no prompt file, and no session.
 //
-// `dispatch` answers 200 with `{ok, event}` even when the spawn fails. The
-// request succeeded — Mandible recorded a handling event — and the spawn
+// `dispatch` answers 200 with `{ok, event}` even when the start fails. The
+// request succeeded — Mandible recorded a handling event — and the start's
 // outcome is data on that event, which the UI reports honestly rather than
 // swallowing into a generic error.
 
 import {
   AgentDispatchError,
+  dispatchAgendaItems,
   dispatchAgent,
   listAgentDispatchEvents,
   previewAgentDispatch,
+  type AgentDispatchProvider,
+  type AgendaItemsSubjectInput,
   type AgentDispatchSubjectInput,
 } from "../agent-dispatch.js";
+import {
+  DEFAULT_STARTER_ENVIRONMENT, START_PROVIDERS, offeredProviders, startVisibleSession, type StarterEnvironment, type VisibleSessionStarter,
+} from "../notices/wake/start.js";
 import { requireIdentity, ClientAuthzError } from "../client-auth/authz.js";
 import { OPERATIONAL_INCIDENT_EVENTS } from "../contracts.js";
 import { getDb, type Db } from "../db.js";
@@ -81,6 +87,12 @@ function requireHumanDispatcher(db: Db, req: RequestLike): string {
 
 /** Parse the subject strictly; an unrecognized shape never becomes a default. */
 function parseSubject(value: unknown): AgentDispatchSubjectInput {
+  const subject = parseAnySubject(value);
+  if (subject.kind === "agenda_items") throw new AgentDispatchError("agenda items have no preview; dispatch them directly");
+  return subject;
+}
+
+function parseAnySubject(value: unknown): AgentDispatchSubjectInput | AgendaItemsSubjectInput {
   const row = value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
@@ -90,9 +102,21 @@ function parseSubject(value: unknown): AgentDispatchSubjectInput {
   if (row.kind === "incident" && typeof row.incident_id === "string" && row.incident_id.trim()) {
     return { kind: "incident", incident_id: row.incident_id.trim() };
   }
+  if (row.kind === "agenda_items" && Array.isArray(row.item_refs) && row.item_refs.length > 0
+    && row.item_refs.every((ref) => typeof ref === "string" && ref.trim())) {
+    return { kind: "agenda_items", item_refs: row.item_refs.map((ref: string) => ref.trim()) };
+  }
   throw new AgentDispatchError(
-    "subject must be {kind:'issue',issue_ref} or {kind:'incident',incident_id}",
+    "subject must be {kind:'issue',issue_ref}, {kind:'incident',incident_id} or {kind:'agenda_items',item_refs}",
   );
+}
+
+/** A provider the starters know, or the default when absent. */
+function parseProvider(value: unknown): AgentDispatchProvider | undefined {
+  if (value === undefined || value === null) return undefined;
+  const provider = START_PROVIDERS.find((known) => known === value);
+  if (!provider) throw new AgentDispatchError(`provider must be one of ${START_PROVIDERS.join(", ")}`);
+  return provider;
 }
 
 function requiredSha256(value: unknown, field: string): string {
@@ -102,7 +126,23 @@ function requiredSha256(value: unknown, field: string): string {
   return value;
 }
 
-export function registerAgentDispatchRoutes(server: RouteRegistrar, db: Db = getDb()): void {
+export function registerAgentDispatchRoutes(
+  server: RouteRegistrar,
+  db: Db = getDb(),
+  start: VisibleSessionStarter = startVisibleSession,
+  environment: StarterEnvironment = DEFAULT_STARTER_ENVIRONMENT,
+): void {
+  // The providers a new session can be started in: those whose app is installed.
+  server.get("/api/agent-dispatch/providers", (req, res) => {
+    try {
+      requireHumanDispatcher(db, req);
+      sendJson(res, 200, { providers: offeredProviders(environment) });
+    } catch (error) {
+      handleError(res, error);
+    }
+  }, { operation: { id: "get:/api/agent-dispatch/providers", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny",
+    onLoop: "the caller's user row by id; the rest is two file-existence checks" });
+
   // Confirmation source of truth. No storage, no filesystem, no process.
   server.post("/api/agent-dispatch/preview", (req, res) => {
     try {
@@ -123,11 +163,21 @@ export function registerAgentDispatchRoutes(server: RouteRegistrar, db: Db = get
     try {
       const actorUserId = requireHumanDispatcher(db, req);
       const body = bodyRecord(req);
-      const subject = parseSubject(body.subject);
+      const anySubject = parseAnySubject(body.subject);
+      if (anySubject.kind === "agenda_items") {
+        if (body.instruction !== undefined) throw new AgentDispatchError("agenda items take no instruction");
+        const provider = parseProvider(body.provider);
+        if (!provider) throw new AgentDispatchError(`provider is required: one of ${START_PROVIDERS.join(", ")}`);
+        const outcome = await dispatchAgendaItems(db, { itemRefs: anySubject.item_refs, provider, actorUserId }, start);
+        sendJson(res, 200, { ok: outcome.ok, event: outcome.event });
+        return;
+      }
+      const subject = anySubject;
       const outcome = await dispatchAgent(db, {
         subject,
         instruction: body.instruction,
         actorUserId,
+        provider: parseProvider(body.provider),
         ...(subject.kind === "incident" ? {
           expectedPromptSha256: requiredSha256(
             body.expected_prompt_sha256,
@@ -138,7 +188,7 @@ export function registerAgentDispatchRoutes(server: RouteRegistrar, db: Db = get
             "expected_incident_telemetry_sha256",
           ),
         } : {}),
-      });
+      }, start);
       if (outcome.incident) {
         broadcast(OPERATIONAL_INCIDENT_EVENTS.remediationChanged, { incident_ids: [outcome.incident.id] });
       }

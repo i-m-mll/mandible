@@ -67,9 +67,9 @@ type SidebarGroupNodeProps = SidebarGroupNodeCommonProps & (
   | {
     presentation: 'nested';
     leadingIcon?: never;
-    count?: never;
-    countLabel?: never;
-    countVisibility?: never;
+    count?: number;
+    countLabel?: string;
+    countVisibility?: 'always' | 'interaction';
   }
   | {
     presentation: 'folder';

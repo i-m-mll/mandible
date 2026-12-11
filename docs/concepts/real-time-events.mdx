@@ -72,7 +72,12 @@ exist.
 | `session:child:added` | Child session added to a parent | `{ parent_id, child }` |
 | `session:child:ended` | Child session ended | `{ parent_id, child }` |
 | `session:metadata-warning` | Terminal metadata enrichment issue | `{ session_id, message }` |
-| `session:overview-changed` | An overview item was added, edited, closed or reopened; a move emits one per item in each session | `{ provider, provider_session_id, item_id, ordinal }` |
+
+### `agenda:` --- Agendas
+
+| Event | Description | Data |
+|---|---|---|
+| `agenda:changed` | An agenda item was added, edited, closed, reopened, pinned, unpinned or moved (a move emits one per agenda), or a session took the agenda (`item_id` null) | `{ agenda_id, item_id }` |
 
 ### `request:` --- Approvals queue
 

@@ -73,7 +73,7 @@ export interface TrustChange {
 }
 
 export interface OperatorStatement {
-  kind: "trust_change" | "review_submission";
+  kind: "trust_change" | "review_submission" | "review_submissions";
   content: Record<string, unknown>;
 }
 

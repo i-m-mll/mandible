@@ -12,7 +12,7 @@ import type {
 export type ReviewRoundOwner = { kind: "briefing"; briefing_id: string }
   | { kind: "request_revision"; request_id: string }
   | { kind: "standing_document"; document_key: string }
-  | { kind: "overview_item"; item_id: string };
+  | { kind: "agenda_item"; item_id: string };
 export type ReviewActor = { roundId: string; owner: ReviewRoundOwner; actorUserId: string };
 
 export function createBriefingReviewRound(
@@ -28,12 +28,12 @@ export function createBriefingReviewRound(
 export function createReviewRound(db: Db, roundId: string, owner: ReviewRoundOwner,
   bindings: readonly ReviewDocumentBinding[],
 ): void {
-  db.prepare(`INSERT INTO review_rounds (id, owner_kind, briefing_round_id, request_id, standing_document_key, overview_item_id)
+  db.prepare(`INSERT INTO review_rounds (id, owner_kind, briefing_round_id, request_id, standing_document_key, agenda_item_id)
     VALUES (?, ?, ?, ?, ?, ?)`)
     .run(roundId, owner.kind, owner.kind === "briefing" ? roundId : null,
       owner.kind === "request_revision" ? owner.request_id : null,
       owner.kind === "standing_document" ? owner.document_key : null,
-      owner.kind === "overview_item" ? owner.item_id : null);
+      owner.kind === "agenda_item" ? owner.item_id : null);
   const insert = db.prepare(`INSERT INTO review_document_bindings
     (id, round_id, position, document_key, source_json, comparison_target_json)
     VALUES (?, ?, ?, ?, ?, ?)`);
@@ -234,6 +234,7 @@ export function submittedChangeEdit(db: Db, submissionId: string): ReviewChangeE
 
 export type SubmissionStatementOwner =
   | { kind: "briefing"; briefing_id: string }
+  | { kind: "agenda_item"; item_id: string }
   | { kind: "request_revision"; auth_request_id: string; lifecycle_revision: number; proof_digest: string };
 
 export type SubmissionOutcome = { kind: "submit" } | { kind: "return" } | { kind: "approve"; approval_digest: string };
@@ -275,6 +276,12 @@ export type ReviewSubmissionStatement = SubmissionContent & SubmissionDecision;
 export function reviewSubmissionStatement(content: SubmissionContent, decision: SubmissionDecision): ReviewSubmissionStatement {
   return { ...content, owner: decision.owner, outcome: decision.outcome };
 }
+
+/**
+ * The content of a `review_submissions` operator statement: several
+ * submissions under one signature, each verified by its membership.
+ */
+export type ReviewSubmissionsStatement = { submissions: ReviewSubmissionStatement[] };
 
 /** How a submission is attested. `legacy` marks submissions that predate attestation; no code path records one. */
 export type SubmissionAttestation =
@@ -426,14 +433,20 @@ export function decisionFitsOwner(owner: ReviewRoundOwner, decision: SubmissionD
   if (owner.kind === "briefing") {
     return decision.owner.kind === "briefing" && decision.owner.briefing_id === owner.briefing_id && decision.outcome.kind === "submit";
   }
+  if (owner.kind === "agenda_item") {
+    return decision.owner.kind === "agenda_item" && decision.owner.item_id === owner.item_id && decision.outcome.kind === "submit";
+  }
   return owner.kind === "request_revision" && decision.owner.kind === "request_revision"
     && decision.owner.auth_request_id === owner.request_id && decision.outcome.kind !== "submit";
 }
 
-/** The `review_submission` statement a signature's evidence records, if it records one. */
+/**
+ * The review statement a signature's evidence records, if it records one: a
+ * `review_submission` names one submission, a `review_submissions` several.
+ */
 export function signedReviewStatement(db: Db, evidenceId: string): {
   operator_user_id: string; issued_at: number; credential_id: string | null; details: Record<string, unknown>;
-  statement: string; signature: string; content: ReviewSubmissionStatement;
+  statement: string; signature: string; submissions: ReviewSubmissionStatement[];
 } | null {
   const row = db.prepare("SELECT credential_id, details_json FROM attribution_evidence WHERE id = ? AND evidence_method = 'credential_signature'")
     .get(evidenceId) as { credential_id: string | null; details_json: string } | undefined;
@@ -442,18 +455,30 @@ export function signedReviewStatement(db: Db, evidenceId: string): {
   if (typeof details.statement !== "string" || typeof details.signature !== "string") return null;
   let parsed: { statement?: unknown; kind?: unknown; operator_user_id?: unknown; issued_at?: unknown; content?: unknown };
   try { parsed = JSON.parse(details.statement) as typeof parsed; } catch { return null; }
-  if (parsed.statement !== "mandible-operator-statement@1" || parsed.kind !== "review_submission"
+  if (parsed.statement !== "mandible-operator-statement@1"
       || typeof parsed.operator_user_id !== "string" || typeof parsed.issued_at !== "number"
       || !parsed.content || typeof parsed.content !== "object") return null;
+  let submissions: ReviewSubmissionStatement[];
+  if (parsed.kind === "review_submission") submissions = [parsed.content as ReviewSubmissionStatement];
+  else if (parsed.kind === "review_submissions" && Array.isArray((parsed.content as { submissions?: unknown }).submissions)) {
+    submissions = (parsed.content as ReviewSubmissionsStatement).submissions;
+  } else return null;
   return { operator_user_id: parsed.operator_user_id, issued_at: parsed.issued_at, credential_id: row.credential_id, details,
-    statement: details.statement, signature: details.signature, content: parsed.content as ReviewSubmissionStatement };
+    statement: details.statement, signature: details.signature, submissions };
+}
+
+/** The one statement of `submissions` that names the submission; null when none or several do. */
+export function statementNaming(submissions: readonly ReviewSubmissionStatement[], submissionId: string): ReviewSubmissionStatement | null {
+  const named = submissions.filter((entry) => entry && typeof entry === "object" && entry.submission_id === submissionId);
+  return named.length === 1 ? named[0]! : null;
 }
 
 /**
  * Insert a prepared submission with its attestation, in the owner's write
  * transaction. The content is recomputed from current state and must equal
  * what was prepared (`stale` otherwise); a signed attestation's statement must
- * name exactly that content, by the actor, for this round's owner.
+ * name exactly that content, by the actor, for this round's owner, alone or
+ * among the other submissions it names.
  */
 export function commitReviewSubmission(
   db: Db,
@@ -468,8 +493,9 @@ export function commitReviewSubmission(
   if (canonicalJson(recomputed.content) !== canonicalJson(prepared)) return { ok: false, reason: "stale" };
   if (attestation.kind !== "checkpoint") {
     const signed = signedReviewStatement(db, attestation.evidence_id);
-    if (!signed || signed.operator_user_id !== actor.actorUserId || !decisionFitsOwner(actor.owner, attestation.decision)
-        || canonicalJson(signed.content) !== canonicalJson(reviewSubmissionStatement(prepared, attestation.decision))) {
+    const named = signed && statementNaming(signed.submissions, prepared.submission_id);
+    if (!signed || !named || signed.operator_user_id !== actor.actorUserId || !decisionFitsOwner(actor.owner, attestation.decision)
+        || canonicalJson(named) !== canonicalJson(reviewSubmissionStatement(prepared, attestation.decision))) {
       return { ok: false, reason: "attestation_mismatch" };
     }
   }

@@ -1,5 +1,6 @@
 import { DOMAIN_EVENTS, type DashboardBadgeCounts, type MandibleEventType } from "./contracts.js";
 import { getDb, type Db } from "./db.js";
+import { countAgendaAttention } from "./agenda/position.js";
 import { countOperationalIncidents } from "./operational-incidents.js";
 import { countUnreadUserNotifications } from "./notices/user-notifications.js";
 import type { SseManager } from "./sse.js";
@@ -25,6 +26,7 @@ export function readDashboardBadgeCounts(db: Db = getDb()): DashboardBadgeCounts
     ),
     incidents: countOperationalIncidents(db).active_unacknowledged,
     tasks: countActiveTaskActivationConditions(db),
+    agenda: countAgendaAttention(db),
   };
 }
 
@@ -50,7 +52,7 @@ export const DASHBOARD_BADGE_PUSH_DELAY_MS = 500;
 
 function sameCounts(a: DashboardBadgeCounts, b: DashboardBadgeCounts): boolean {
   return a.request === b.request && a.notifications === b.notifications && a.projects === b.projects
-    && a.briefing === b.briefing && a.incidents === b.incidents && a.tasks === b.tasks;
+    && a.briefing === b.briefing && a.incidents === b.incidents && a.tasks === b.tasks && a.agenda === b.agenda;
 }
 
 /**
