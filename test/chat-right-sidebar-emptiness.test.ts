@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { rightSidebarEmptiness, type AppRightSidebarDescriptor } from '../ui/src/app-shell';
 import type { SessionOverview } from '../ui/src/api';
 import { sessionOverviewTabs, type SessionAgenda } from '../ui/src/session/session-overview-tabs';
-import type { AgendaRow } from '../ui/src/agenda/agenda-rows';
 import type { SidebarFold } from '../ui/src/components/shared/sidebar-fold';
 import type { AgendaListedItem, AgendaPosition, SessionOverviewApproval } from '../src/contracts';
 import type { SessionOverviewState } from '../ui/src/session/useSessionOverview';
@@ -12,10 +11,11 @@ const tabs = (state: SessionOverviewState, agenda?: SessionAgenda) =>
 const emptiness = (state: SessionOverviewState, agenda?: SessionAgenda) =>
   rightSidebarEmptiness({ tabs: tabs(state, agenda) } as unknown as AppRightSidebarDescriptor);
 
-function overview({ issues = 0 }: { issues?: number }): SessionOverview {
+function overview({ issues = 0, approvals = 0 }: { issues?: number; approvals?: number }): SessionOverview {
   return {
     url: 'http://mandible.test/agenda?session=abc12345',
-    items: [], approvals: [], reminders: [],
+    items: [], reminders: [],
+    approvals: Array.from({ length: approvals }, (_, index) => ({ request_id: `req-${index}` }) as SessionOverviewApproval),
     issues: { items: Array.from({ length: issues }, () => ({})) },
     children: { items: [] },
     forks: { items: [] },
@@ -23,14 +23,13 @@ function overview({ issues = 0 }: { issues?: number }): SessionOverview {
 }
 
 type Item = { position: AgendaPosition };
-function agenda({ items = [], approvals = 0, settled = true }: { items?: Item[]; approvals?: number; settled?: boolean }): SessionAgenda {
-  const rows: AgendaRow[] = [
-    ...items.map((item, index): AgendaRow => ({ kind: 'item', id: `item-${index}`, item: { id: `item-${index}`, position: item.position } as AgendaListedItem })),
-    ...Array.from({ length: approvals }, (_, index): AgendaRow => ({ kind: 'approval', id: `request:${index}`, approval: {} as SessionOverviewApproval })),
-  ];
+function agenda({ items = [], settled = true }: { items?: Item[]; settled?: boolean }): SessionAgenda {
   return {
     session: 'abc12345',
-    load: { rows, settled, closedLoaded: false, error: null },
+    load: {
+      items: items.map((item, index) => ({ id: `item-${index}`, position: item.position }) as AgendaListedItem),
+      settled, closedCount: 0, closedLoaded: false, error: null,
+    },
     fold: {} as SidebarFold,
   };
 }
@@ -57,11 +56,16 @@ describe('chat right sidebar emptiness', () => {
 });
 
 describe('agenda tab', () => {
-  const agendaTab = (value: SessionAgenda) => tabs(resolved(overview({})), value).find(tab => tab.id === 'agenda')!;
+  const sessionTabs = (value: SessionAgenda, approvals = 0) => tabs(resolved(overview({ approvals })), value);
+  const agendaTab = (value: SessionAgenda, approvals = 0) => sessionTabs(value, approvals).find(tab => tab.id === 'agenda')!;
 
-  it('counts the rows that are the user\'s move: items in an attention position and requests awaiting approval', () => {
-    const tab = agendaTab(agenda({ approvals: 1, items: [{ position: 'your_move' }, { position: 'not_received' }, { position: 'closed' }, { position: 'waiting' }, { position: 'notes' }] }));
+  it('counts the items that are the user\'s move, leaving requests awaiting approval to the Approvals tab', () => {
+    const items: Item[] = [{ position: 'your_move' }, { position: 'not_received' }, { position: 'orphaned' }, { position: 'closed' }, { position: 'waiting' }, { position: 'notes' }];
+    const tab = agendaTab(agenda({ items }), 2);
     expect(tab.empty ? null : tab.summary?.text).toBe('3');
+    const approvals = sessionTabs(agenda({ items }), 2).find(tab => tab.id === 'approvals')!;
+    expect(approvals.empty ? null : approvals.summary?.text).toBe('2');
+    expect(sessionTabs(agenda({ items })).find(tab => tab.id === 'approvals')!.empty).toBe(true);
   });
 
   it('shows rows without a count when none is the user\'s move, is pending until the agenda loads, and is empty without rows', () => {

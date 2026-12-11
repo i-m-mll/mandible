@@ -1,6 +1,6 @@
 import type { StatusTable } from '@window-shell/react/indicators';
-import { AGENDA_POSITIONS, REQUEST_STATUSES, REQUEST_TYPES, SPACE_RENDERERS, type Space } from '../../../src/contracts';
-import { holderRef, POSITION_TITLES, rowCreatedAt, rowPosition, type AgendaRow } from '../agenda/agenda-rows';
+import { AGENDA_ITEM_KINDS, AGENDA_POSITIONS, REQUEST_STATUSES, REQUEST_TYPES, SPACE_RENDERERS, type AgendaListedItem, type Space } from '../../../src/contracts';
+import { holderRef, POSITION_TITLES } from '../agenda/agenda-items';
 import { CONVERSATION_SOURCES } from '../../../src/parsers/types';
 import type { TaggedRow } from '../../../src/tags/tag';
 import { NOTIFICATION_SUBJECT_KINDS } from '../../../src/notices/contract';
@@ -579,46 +579,37 @@ export function notificationRecipients(rows: readonly NotificationListItem[]): V
   return { values: Object.keys(labels), valueLabels: labels };
 }
 
-const AGENDA_ROW_KINDS = ['ask', 'wait', 'note', 'rule', 'request', 'reminder'] as const;
-const AGENDA_ROW_KIND_LABELS = { ask: 'Ask', wait: 'Wait', note: 'Note', rule: 'Rule', request: 'Request', reminder: 'Reminder' } as const;
+const AGENDA_ITEM_KIND_LABELS = { ask: 'Ask', wait: 'Wait', note: 'Note', rule: 'Rule' } as const;
 
 /** The key of the agenda's session field, which the view's `session` route parameter sets rather than its query. */
 export const AGENDA_SESSION_FIELD_KEY = 'session';
 
-/** Agenda items across sessions, with the requests awaiting approval and the armed reminders they derive. */
-export const AGENDA_DECLARATION: EntityDeclaration<AgendaRow> = {
+/** Agenda items across sessions. */
+export const AGENDA_DECLARATION: EntityDeclaration<AgendaListedItem> = {
   entity: 'agenda-item',
   fields: [
     {
       key: 'position', label: 'Position', type: 'enum', ...vocabulary(AGENDA_POSITIONS, POSITION_TITLES), select: 'many',
       filter: true, group: true, sort: false,
-      value: rowPosition,
+      value: (item) => item.position,
     },
     {
-      key: 'kind', label: 'Kind', type: 'enum', ...vocabulary(AGENDA_ROW_KINDS, AGENDA_ROW_KIND_LABELS), select: 'many',
+      key: 'kind', label: 'Kind', type: 'enum', ...vocabulary(AGENDA_ITEM_KINDS, AGENDA_ITEM_KIND_LABELS), select: 'many',
       filter: true, group: true, sort: false,
-      value: (row) => (row.kind === 'item' ? row.item.kind : row.kind === 'approval' ? 'request' : 'reminder'),
+      value: (item) => item.kind,
     },
     {
       key: AGENDA_SESSION_FIELD_KEY, label: 'Session', type: 'text', select: 'one', filter: true, group: true, sort: false,
-      value: (row) => (row.kind === 'item' ? holderRef(row.item) : null),
+      value: holderRef,
     },
-    { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: (row) => agendaRowTitle(row) },
-    { key: 'created', label: 'Created', type: 'timestamp', ...TIMESTAMP_USES, value: rowCreatedAt },
-    { key: 'updated', label: 'Updated', type: 'timestamp', ...TIMESTAMP_USES, value: (row) => (row.kind === 'item' ? row.item.updated_at : rowCreatedAt(row)) },
+    { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: (item) => item.title },
+    { key: 'created', label: 'Created', type: 'timestamp', ...TIMESTAMP_USES, value: (item) => item.created_at },
+    { key: 'updated', label: 'Updated', type: 'timestamp', ...TIMESTAMP_USES, value: (item) => item.updated_at },
   ],
-  search: (row) => (row.kind === 'item'
-    ? [row.item.title, row.item.body, row.item.short_id, row.item.agenda.name, row.item.holder?.agent_ref]
-    : row.kind === 'approval' ? [row.approval.title, row.approval.short_id] : [row.reminder.revision.payload.message]),
-  projects: (row) => (row.kind === 'item' && row.item.project ? [row.item.project.id] : []),
-  reference: (row) => (row.kind === 'item' ? `[agenda-item:${row.item.short_id}]`
-    : row.kind === 'approval' ? `[request:${row.approval.short_id}]` : null),
+  search: (item) => [item.title, item.body, item.short_id, item.agenda.name, item.holder?.agent_ref],
+  projects: (item) => (item.project ? [item.project.id] : []),
+  reference: (item) => `[agenda-item:${item.short_id}]`,
   naturalOrder: 'Agenda',
   defaultSort: 'natural',
   defaultGroupBy: 'field:position',
 };
-
-/** The title a row is shown and sorted by. */
-export function agendaRowTitle(row: AgendaRow): string {
-  return row.kind === 'item' ? row.item.title : row.kind === 'approval' ? row.approval.title : row.reminder.revision.payload.message;
-}

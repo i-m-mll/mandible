@@ -41,7 +41,7 @@ export function agendaReview(db: Db, { session, presence, publicOrigin }:
   } satisfies AgendaReview);
 }
 
-/** Agenda items across agendas, with where each stands, and the derived rows. */
+/** Agenda items across agendas, with where each stands, and the count of closed items. */
 export function agendaItems(db: Db, query: AgendaListingQuery): ReadReply {
   const listing = agendaListing(db, query);
   if (listing.ok) return reply(200, listing.value);

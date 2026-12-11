@@ -89,7 +89,7 @@ export const STATES = {
   workUnit: {
     open: running('Open'),
     committed: state('Committed', 'warning', 'stateCommitted'),
-    resolved: state('Resolved', 'success', 'stateDone'),
+    resolved: state('Resolved', 'success', 'stateMerged'),
     abandoned: state('Abandoned', 'muted', 'stateBlocked'),
   } satisfies StatusTable<WorkUnitState>,
   freshness: {

@@ -225,12 +225,14 @@ describe("cross-session read and nav count", () => {
       project: { project_key: expect.any(String), display_name: "alpha" } });
     expect(byTitle.get("Waiting on the nightly run")).toMatchObject({ position: "orphaned", holder: { gone: true }, project: null });
     expect(byTitle.get("Apply rule 4?")).toMatchObject({ position: "not_received", agenda: { name: "harness-review" } });
-    expect(open).toMatchObject({ approvals: [], reminders: [] });
+    expect(open.closed_count).toBe(1);
 
     const closed = (await call("GET", "/api/agenda/items?closed=1")).body.items;
     expect(closed.map((entry: AgendaListedItem) => [entry.title, entry.position])).toEqual([["Done already", "closed"]]);
-    expect((await call("GET", `/api/agenda/items?session=${B}`)).body.items.map((entry: AgendaListedItem) => entry.title))
-      .toEqual(["Waiting on the nightly run"]);
+    const ofB = (await call("GET", `/api/agenda/items?session=${B}`)).body;
+    expect(ofB.items.map((entry: AgendaListedItem) => entry.title)).toEqual(["Waiting on the nightly run"]);
+    expect(ofB.closed_count).toBe(0);
+    expect((await call("GET", `/api/agenda/items?session=${A}`)).body.closed_count).toBe(1);
 
     expect(readDashboardBadgeCounts(db).agenda).toBe(3);
     await deliver(C);

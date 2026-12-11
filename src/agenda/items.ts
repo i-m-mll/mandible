@@ -275,6 +275,13 @@ export function itemRowsOf(db: Db, agendaIds: readonly string[] | null, closed: 
     .all(closed ? 1 : 0, agendaIds === null ? null : JSON.stringify(agendaIds)) as ItemRow[];
 }
 
+/** The number of closed items across agendas, or across `agendaIds`. */
+export function closedItemCount(db: Db, agendaIds: readonly string[] | null): number {
+  return (db.prepare(`SELECT COUNT(*) AS count FROM agenda_items WHERE closed_at IS NOT NULL
+    AND (?1 IS NULL OR agenda_id IN (SELECT value FROM json_each(?1)))`)
+    .get(agendaIds === null ? null : JSON.stringify(agendaIds)) as { count: number }).count;
+}
+
 /** The open item rows of the agenda, by ordinal. */
 export function openItemRows(db: Db, agendaId: string): ItemRow[] {
   return db.prepare(`SELECT ${ITEM_COLUMNS} FROM agenda_items WHERE agenda_id = ? AND closed_at IS NULL ORDER BY ordinal`)

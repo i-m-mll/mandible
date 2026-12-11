@@ -3,9 +3,9 @@ import { createCanonicalProjectResolver, type ConversationSidebarRow } from "../
 import type { Db } from "../db.js";
 import { resolveSessionRef } from "../entity-refs.js";
 import { loadSidebarProjects, SIDEBAR_CONVERSATION_FROM } from "../ledger-reads/conversations.js";
-import { itemRowsOf, toItems } from "./items.js";
+import { closedItemCount, itemRowsOf, toItems } from "./items.js";
 import { agendaFacts } from "./position.js";
-import { agendaSessionOfResolution, armedReminders, awaitingApprovals, sessionFamily, type Family } from "./session-overview.js";
+import { agendaSessionOfResolution } from "./session-overview.js";
 
 export type AgendaListingQuery = { closed: boolean; session: string | null };
 
@@ -42,19 +42,17 @@ function agendasHeldBy(db: Db, session: AgendaSession): string[] {
 
 /**
  * Items across agendas, each with its agenda, holder, project and position,
- * and the derived rows: everyone's, or with `session` the items of every
- * agenda it held and its family's derived rows.
+ * and the count of closed items: everyone's, or with `session` those of every
+ * agenda it held.
  */
 export function agendaListing(db: Db, query: AgendaListingQuery): { ok: true; value: AgendaItemsListing } | { ok: false; error: AgendaListingError } {
   let agendaIds: string[] | null = null;
-  let family: Family | null = null;
   if (query.session !== null) {
     const resolved = resolveSessionRef(db, query.session);
     if (resolved.status === "not_found") return { ok: false, error: { code: "session_not_found", error: "Mandible has not recorded this session yet." } };
     if (resolved.status === "ambiguous") return { ok: false, error: { code: "ambiguous_session", error: `${query.session} names more than one session.` } };
     const session = agendaSessionOfResolution(resolved.resolution);
     agendaIds = session ? agendasHeldBy(db, session) : [];
-    family = sessionFamily(db, resolved.resolution);
   }
   const rows = itemRowsOf(db, agendaIds, query.closed);
   const facts = agendaFacts(db, rows.map((row) => row.agenda_id));
@@ -68,5 +66,6 @@ export function agendaListing(db: Db, query: AgendaListingQuery): { ok: true; va
       project: agenda.latest ? projects.get(sessionKey(agenda.latest)) ?? null : null,
     };
   });
-  return { ok: true, value: { as_of: Date.now(), items, approvals: awaitingApprovals(db, family), reminders: armedReminders(db, family) } };
+  const closedCount = query.closed ? items.length : closedItemCount(db, agendaIds);
+  return { ok: true, value: { as_of: Date.now(), items, closed_count: closedCount } };
 }

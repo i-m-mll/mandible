@@ -9,15 +9,17 @@ import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { sessionState, STATES, stepState } from '../components/shared/status';
 import type { TabLineSummary } from '../components/shared/TabLine';
 import { SessionAgentList } from './SessionAgentList';
+import { SessionApprovalList } from './SessionApprovalList';
 import { SessionIssueList } from './SessionIssueList';
+import { SessionReminderList } from './SessionReminderList';
 import type { SessionOverviewLoad } from './useSessionOverview';
-import { attentionCount } from '../agenda/agenda-rows';
+import { attentionCount } from '../agenda/agenda-items';
 import { AgendaSequence, closedUnfolded, useAgendaReview, useAgendaSequenceFold } from '../agenda/AgendaSequence';
 import { useAgendaListing, type AgendaListingLoad } from '../agenda/useAgendaListing';
 import type { SidebarFold } from '../components/shared/sidebar-fold';
 
 /** The tabs of a session's overview, in their default order. */
-export const SESSION_OVERVIEW_TAB_IDS = ['agenda', 'issues', 'agents'] as const;
+export const SESSION_OVERVIEW_TAB_IDS = ['agenda', 'approvals', 'reminders', 'issues', 'agents'] as const;
 export type SessionOverviewTabId = (typeof SESSION_OVERVIEW_TAB_IDS)[number];
 
 /**
@@ -59,11 +61,13 @@ export function useSessionAgenda(load: SessionOverviewLoad): SessionAgenda {
   return useMemo(() => ({ session, load: listing, fold }), [fold, listing, session]);
 }
 
-/** A session's agenda items in sequence, answerable in place, with Send on the Rules heading. */
+/** A session's agenda items in sequence, answerable in place, with Add rule and Send on the Rules heading. */
 function SessionAgendaSequence({ session, load, fold }: { session: string; load: AgendaListingLoad; fold: SidebarFold }): JSX.Element {
-  const items = useMemo(() => load.rows.flatMap(row => row.kind === 'item' ? [row.item] : []), [load.rows]);
-  const review = useAgendaReview(`agenda:${session}`, items);
-  return <AgendaSequence rows={load.rows} review={review} fold={fold} closedLoaded={load.closedLoaded} ruleTarget={{ session }} withSend shownFor={session} />;
+  const review = useAgendaReview(`agenda:${session}`, load.items);
+  return (
+    <AgendaSequence items={load.items} review={review} fold={fold} closed={{ count: load.closedCount, loaded: load.closedLoaded }}
+      actions={{ kind: 'heading', ruleTarget: { session } }} shownFor={session} />
+  );
 }
 
 function TabBody({ load, presentation, links, children }: Pick<SessionOverviewTabsOptions, 'load' | 'presentation' | 'links'> & {
@@ -113,15 +117,15 @@ function overviewTab(load: SessionOverviewLoad, shown: (overview: SessionOvervie
   return { id: tab.id, label: tab.label, icon: tab.icon, scrollOwner: 'detail', empty: true };
 }
 
-/** The Agenda tab: the session's items in sequence, answerable in place, counted by those that wait on the user. */
+/** The Agenda tab: the session's items in sequence, answerable in place, counted by the items that wait on the user. */
 function agendaTab(agenda: SessionAgenda, overview: SessionOverviewLoad,
   body: (children: (overview: SessionOverview) => ReactNode) => ReactNode): AppRightSidebarTab {
   const frame = { id: 'agenda', label: 'Agenda', icon: 'sessionOverview' as const, scrollOwner: 'detail' as const };
   const { session } = agenda;
   if (session === null) return overview.state.kind === 'loading' ? { ...frame, pending: true, content: null } : { ...frame, empty: true };
   if (!agenda.load.settled) return { ...frame, pending: true, content: body(() => null) };
-  if (agenda.load.rows.length === 0 && !agenda.load.error) return { ...frame, empty: true };
-  const attention = attentionCount(agenda.load.rows);
+  if (agenda.load.items.length === 0 && !agenda.load.closedCount && !agenda.load.error) return { ...frame, empty: true };
+  const attention = attentionCount(agenda.load.items);
   return {
     ...frame,
     ...attention === 0 ? {} : { summary: { text: String(attention) } },
@@ -136,12 +140,27 @@ function agendaTab(agenda: SessionAgenda, overview: SessionOverviewLoad,
 
 const counted = (count: number, summary: TabLineSummary = {}) => count === 0 ? null : { summary: { text: String(count), ...summary } };
 
-/** The agenda, issues and agents tabs of a session, as the chat sidebar and the overview page both show them. */
+/**
+ * A session's tabs, one set for every right sidebar that shows a session: approvals, reminders, issues and agents, led by
+ * the Agenda tab where the host has no item sequence of its own (Chat).
+ */
 export function sessionOverviewTabs(options: SessionOverviewTabsOptions): AppRightSidebarTab[] {
   const { load, runs = [], onOpenRun, onOpenConversation } = options;
   const body = (children: (overview: SessionOverview) => ReactNode) => <TabBody {...options}>{children}</TabBody>;
   return [
     ...options.agenda ? [agendaTab(options.agenda, load, body)] : [],
+    overviewTab(load, (overview) => counted(overview.approvals.length), {
+      id: 'approvals',
+      label: 'Approvals',
+      icon: 'request',
+      content: body((overview) => <SessionApprovalList approvals={overview.approvals} />),
+    }),
+    overviewTab(load, (overview) => counted(overview.reminders.length), {
+      id: 'reminders',
+      label: 'Reminders',
+      icon: 'reminderArmed',
+      content: body((overview) => <SessionReminderList reminders={overview.reminders} />),
+    }),
     overviewTab(load, (overview) => counted(overview.issues.items.length), {
       id: 'issues',
       label: 'Issues',

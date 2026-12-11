@@ -504,6 +504,8 @@ type ArrangementOptions<T> = {
   projectLabel(projectId: string): string;
   /** Groups of the current Group-by, project ids or field values, whose node shows even while no row is in them. */
   emptyGroups?: readonly string[];
+  /** Groups of the current Group-by whose rows are not loaded, with how many they hold; see `arrangeSidebarItems`. */
+  unloadedGroups?: Readonly<Record<string, number>>;
   /** Rows that come first in their section whatever the sort, such as a draft. */
   first?(row: T): boolean;
   /**
@@ -567,13 +569,14 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
       projectOrder: order.value.projectOrder,
       projectLabel: options.projectLabel,
       emptyGroups: options.emptyGroups,
+      unloadedGroups: options.unloadedGroups,
       groupOrder: sectionSorts.groupOrder,
     }), options.declaration, sectionSorts.resolve);
     if (!first) return ordered;
     const lead = options.first;
     const rank = (row: T) => (lead?.(row) ? 0 : pin?.pinned(row) ? 1 : 2);
     return mapSidebarSectionRows(ordered, (section) => [0, 1, 2].flatMap((place) => section.rows.filter((row) => rank(row) === place)));
-  }, [first, pin, options.first, groupBy, options.declaration, options.getId, options.projectLabel, options.emptyGroups, options.filtered, options.rows, order.value.projectOrder, pins.ids, categories.list, projects, sectionSorts.resolve, sectionSorts.groupOrder]);
+  }, [first, pin, options.first, groupBy, options.declaration, options.getId, options.projectLabel, options.emptyGroups, options.unloadedGroups, options.filtered, options.rows, order.value.projectOrder, pins.ids, categories.list, projects, sectionSorts.resolve, sectionSorts.groupOrder]);
 
   const pinnedRows = sections.find((section) => section.kind === 'pinned')?.rows ?? [];
   const pinnedIds = pinnedRows.map(options.getId);
@@ -919,6 +922,7 @@ export function SidebarArrangedList<T>({
     } : section.groupBy !== 'project' ? {
       ...common,
       presentation: 'nested',
+      count: section.unloaded,
       overflow: overflow(`Actions for ${label}`, section.groupBy === TAG_GROUP_BY
         ? tagGroupCommands(section.value, (into) => fold.carry(section.key, sidebarGroupKey(TAG_GROUP_BY, into)))
         : []),

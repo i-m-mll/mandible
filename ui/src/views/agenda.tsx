@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
-import { appPath } from '../../../src/app-routes';
 import type { AgendaItemResponse, AgendaListedItem } from '../../../src/contracts';
 import { AppOperationalNoticeOutlet, useLiveLoad, useRegisterAppRightSidebar, type AppRightSidebarDescriptor } from '../app-shell';
 import {
@@ -23,29 +22,28 @@ import { GroupedReferenceList, ReferenceRow } from '../components/shared/Grouped
 import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
 import { SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
-import { sidebarRowSections } from '../components/shared/sidebar-arrangement';
+import { sidebarGroupKey, sidebarRowSections } from '../components/shared/sidebar-arrangement';
 import { useSidebarFold, type SidebarFold } from '../components/shared/sidebar-fold';
-import { agendaItemState, requestState, STATES } from '../components/shared/status';
+import { agendaItemState, STATES } from '../components/shared/status';
 import type { CommandMenuEntry } from '../commands';
 import { useEditedFilter } from '../hooks/useEditedFilter';
 import { useEntityRoute } from '../hooks/useEntityRoute';
 import { formatRelativeTime } from '../lib/format';
 import { refreshAbandoned } from '../lib/coalesced-refresh';
-import { formatEntityFilter, matchesEntityFilter, parseEntityFilter } from '../query/entity-filter';
+import { constrainedFieldCount, entityQueryModel, formatEntityFilter, matchesEntityFilter, parseEntityFilter } from '../query/entity-filter';
 import { useAppRightSidebarState } from '../right-sidebar-state';
 import { currentRoute, navigateTo, replaceRoute, routeWithParams } from '../routing';
 import { useAgendaOnScreen } from '../agenda/agenda-presence';
 import { sessionOverviewTabs } from '../session/session-overview-tabs';
 import { useSessionOverview } from '../session/useSessionOverview';
 import { acquireSharedSse } from '../sse-shared';
-import { AGENDA_DECLARATION, AGENDA_SESSION_FIELD_KEY, agendaRowTitle } from '../types/entity-metadata';
+import { AGENDA_DECLARATION, AGENDA_SESSION_FIELD_KEY } from '../types/entity-metadata';
 import type { SessionRecord } from '../types/session';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import type { PaneLayout } from '../pane-layout';
-import { type AgendaRow } from '../agenda/agenda-rows';
 import {
-  AgendaItemOutcome, AgendaItemReview, AgendaReviewNotices, AgendaSendAction, AgendaSequence, closedUnfolded, EarlierVersionMarker, RuleEditor,
-  UnconfirmedRuleMark, useAgendaReview, useAgendaSequenceFold, versionParam, type AgendaReview, type RuleTarget, type ShownVersion,
+  AddRuleAction, AgendaItemOutcome, AgendaItemReview, AgendaReviewNotices, AgendaSendAction, AgendaSequence, closedUnfolded, EarlierVersionMarker,
+  RuleEditor, UnconfirmedRuleMark, useAgendaReview, useAgendaSequenceFold, useRuleComposer, versionParam, type AgendaReview, type ShownVersion,
 } from '../agenda/AgendaSequence';
 import { useAgendaListing } from '../agenda/useAgendaListing';
 
@@ -63,8 +61,16 @@ export async function warmInitialData(params: Record<string, string>): Promise<v
   await getAgendaItems({ closed: false, session: params.session?.trim() || null });
 }
 
-/** The sidebar's node of closed items, which starts folded and loads its items when unfolded. */
-const CLOSED_NODE = 'position:closed';
+/** The sidebar's node of closed items under the default grouping, which starts folded and loads its items when unfolded. */
+const CLOSED_NODE = sidebarGroupKey('field:position', 'closed');
+
+const QUERY_MODEL = entityQueryModel(AGENDA_DECLARATION);
+
+/** Whether the stored query, which never holds the session, narrows the agenda; closed items then load, so it covers them. */
+function narrows(storedQuery: string): boolean {
+  const filter = parseEntityFilter(QUERY_MODEL, storedQuery);
+  return Boolean(filter.text.trim()) || constrainedFieldCount(QUERY_MODEL, filter) > 0;
+}
 
 /** A fold whose Closed node starts folded. */
 function withClosedFolded(fold: SidebarFold): SidebarFold {
@@ -92,24 +98,16 @@ function openItem(item: AgendaListedItem): void {
   navigateTo(routeWithParams({ kind: 'entity', entity: 'agenda-item', ref: item.short_id }, { version: null }));
 }
 
-function rowLeading(row: AgendaRow): ReactNode {
-  switch (row.kind) {
-    case 'item': return <StatusIndicator entry={agendaItemState(row.item.kind, row.item.state.status)} display="icon" />;
-    case 'approval': return <StatusIndicator entry={requestState('pending', row.approval.type as never)} display="icon" />;
-    case 'reminder': return <StatusIndicator entry={STATES.reminder[row.reminder.lifecycle]} display="icon" />;
-  }
-}
-
-/** The project label of a project id, from the rows that carry it. */
-function useProjectLabel(rows: readonly AgendaRow[]): (projectId: string) => string {
-  const labels = useMemo(() => new Map(rows.flatMap(row => row.kind === 'item' && row.item.project
-    ? [[row.item.project.id, row.item.project.display_name] as const] : [])), [rows]);
+/** The project label of a project id, from the items that carry it. */
+function useProjectLabel(items: readonly AgendaListedItem[]): (projectId: string) => string {
+  const labels = useMemo(() => new Map(items.flatMap(item => item.project
+    ? [[item.project.id, item.project.display_name] as const] : [])), [items]);
   return useCallback((projectId: string) => labels.get(projectId) ?? projectId, [labels]);
 }
 
 /** The one session the items hold in common, by provider session id, or null when they are of several or none. */
-function sharedSession(rows: readonly AgendaRow[]): string | null {
-  const sessions = new Set(rows.flatMap(row => row.kind === 'item' && row.item.holder ? [row.item.holder.session.provider_session_id] : []));
+function sharedSession(items: readonly AgendaListedItem[]): string | null {
+  const sessions = new Set(items.flatMap(item => item.holder ? [item.holder.session.provider_session_id] : []));
   return sessions.size === 1 ? [...sessions][0] : null;
 }
 
@@ -324,10 +322,10 @@ function AgendaItemDetail({ item, version, review, onDispatched, dispatched }: {
   );
 }
 
-/** The rows in the order the sidebar shows them, each once. */
-function sidebarOrder(sections: Parameters<typeof sidebarRowSections<AgendaRow>>[0]): AgendaRow[] {
+/** The items in the order the sidebar shows them, each once. */
+function sidebarOrder(sections: Parameters<typeof sidebarRowSections<AgendaListedItem>>[0]): AgendaListedItem[] {
   const seen = new Set<string>();
-  return sidebarRowSections(sections).flatMap(section => section.rows).filter(row => !seen.has(row.id) && Boolean(seen.add(row.id)));
+  return sidebarRowSections(sections).flatMap(section => section.rows).filter(item => !seen.has(item.id) && Boolean(seen.add(item.id)));
 }
 
 /**
@@ -341,14 +339,14 @@ export function AgendaView({ itemRef = null, session, version, sidebarHidden = f
   const selectedClosed = itemRoute.status === 'resolved' && (itemRoute.entity.state as { status?: string } | undefined)?.status === 'closed';
   const sidebarFold = withClosedFolded(useSidebarFold('agenda'));
   const sequenceFold = useAgendaSequenceFold();
-  const withClosed = selectedClosed || closedUnfolded(sequenceFold) || sidebarFold.expanded(CLOSED_NODE);
-  const load = useAgendaListing(session, withClosed);
-  const projectLabel = useProjectLabel(load.rows);
-
   const [storedQuery, setStoredQuery] = useEditedFilter('mandible.agenda.filter:v1', '');
+  const withClosed = selectedClosed || closedUnfolded(sequenceFold) || sidebarFold.expanded(CLOSED_NODE) || narrows(storedQuery);
+  const load = useAgendaListing(session, withClosed);
+  const projectLabel = useProjectLabel(load.items);
+
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const query = session ? `${storedQuery} ${AGENDA_SESSION_FIELD_KEY}:${session}`.trim() : storedQuery;
-  const agendaQuery = useEntityQuery(AGENDA_DECLARATION, query, load.rows, projectLabel);
+  const agendaQuery = useEntityQuery(AGENDA_DECLARATION, query, load.items, projectLabel);
   // The query's session token is the `session` route parameter; the rest of the query is kept in the browser.
   const setQuery = (next: string) => {
     const filter = parseEntityFilter(agendaQuery.model, next);
@@ -356,40 +354,42 @@ export function AgendaView({ itemRef = null, session, version, sidebarHidden = f
     setStoredQuery(formatEntityFilter(agendaQuery.model, { ...filter, values: { ...filter.values, [AGENDA_SESSION_FIELD_KEY]: [] } }));
     if (nextSession !== session) writeSession(nextSession);
   };
-  const rowFilter = useMemo(() => ({ ...agendaQuery.filter, values: { ...agendaQuery.filter.values, [AGENDA_SESSION_FIELD_KEY]: [] } }), [agendaQuery.filter]);
-  const filteredRows = useMemo(() => load.rows.filter(row => matchesEntityFilter(agendaQuery.model, rowFilter, row)), [agendaQuery.model, load.rows, rowFilter]);
-  const searching = Boolean(rowFilter.text.trim());
+  const itemFilter = useMemo(() => ({ ...agendaQuery.filter, values: { ...agendaQuery.filter.values, [AGENDA_SESSION_FIELD_KEY]: [] } }), [agendaQuery.filter]);
+  const filteredItems = useMemo(() => load.items.filter(item => matchesEntityFilter(agendaQuery.model, itemFilter, item)), [agendaQuery.model, load.items, itemFilter]);
+  const searching = Boolean(itemFilter.text.trim());
   const pin = useMemo(() => ({
-    pinned: (row: AgendaRow) => row.kind === 'item' && row.item.pinned_at !== null,
-    toggle: (row: AgendaRow) => { if (row.kind === 'item') void pinAgendaItem(row.item.id, row.item.pinned_at === null).catch(() => undefined); },
+    pinned: (item: AgendaListedItem) => item.pinned_at !== null,
+    toggle: (item: AgendaListedItem) => { void pinAgendaItem(item.id, item.pinned_at === null).catch(() => undefined); },
   }), []);
-  const arrangement = useSidebarArrangement<AgendaRow>({
+  const unloadedGroups = useMemo(() => (load.closedLoaded || load.closedCount === null ? undefined : { closed: load.closedCount }),
+    [load.closedCount, load.closedLoaded]);
+  const arrangement = useSidebarArrangement<AgendaListedItem>({
     view: 'agenda',
     declaration: AGENDA_DECLARATION,
-    rows: filteredRows,
-    getId: (row) => row.id,
+    rows: filteredItems,
+    getId: (item) => item.id,
     projectLabel,
-    rowLabel: agendaRowTitle,
+    rowLabel: (item) => item.title,
     searching,
     filtered: searching || agendaQuery.constrained > 0,
-    emptyGroups: EMPTY_GROUPS,
+    unloadedGroups,
     pin,
   });
   const ordered = useMemo(() => sidebarOrder(arrangement.sections), [arrangement.sections]);
   const [together, setTogether] = useState<readonly string[]>([]);
-  const selectedRow = selectedId ? load.rows.find(row => row.id === selectedId) ?? null : null;
-  const shownRows = together.length > 1
-    ? ordered.filter(row => together.includes(row.id))
-    : selectedRow ? [selectedRow] : ordered;
-  const shownItems = shownRows.flatMap(row => row.kind === 'item' ? [row.item] : []);
+  const selectedItem = selectedId ? load.items.find(item => item.id === selectedId) ?? null : null;
+  const shownItems = together.length > 1
+    ? ordered.filter(item => together.includes(item.id))
+    : selectedItem ? [selectedItem] : ordered;
   const review = useAgendaReview('agenda', shownItems);
   const [dispatched, setDispatched] = useState<Dispatched | null>(null);
-  const ruleTarget: RuleTarget | null = session ? { session } : null;
+  const composer = useRuleComposer(session && together.length <= 1 ? { session } : null);
   const mainRef = useRef<HTMLDivElement>(null);
   useAgendaOnScreen(session, mainRef);
 
-  const common = sharedSession(shownRows);
-  const overview = useSessionOverview(common);
+  // The right sidebar is the session filter's session's, or else the one session the shown items share.
+  const shownSession = session ?? sharedSession(shownItems);
+  const overview = useSessionOverview(shownSession);
   const [rightState, updateRightState] = useAppRightSidebarState('agenda', { open: true, width: 360 }, { minWidth: 280, maxWidth: 640 });
   const descriptor = useMemo((): AppRightSidebarDescriptor => ({
     id: 'agenda-right-sidebar',
@@ -400,16 +400,16 @@ export function AgendaView({ itemRef = null, session, version, sidebarHidden = f
     maxWidth: 640,
     onOpenChange: (open) => updateRightState({ open }),
     onWidthChange: (width) => updateRightState({ width }),
-    tabs: common ? sessionOverviewTabs({ load: overview, presentation: 'sidebar' }).filter(tab => tab.id !== 'overview') : [],
+    tabs: shownSession ? sessionOverviewTabs({ load: overview, presentation: 'sidebar' }) : [],
     layout: rightState.layout,
     onLayoutChange: (layout: PaneLayout) => updateRightState({ layout }),
-  }), [common, overview, rightState, updateRightState]);
-  useRegisterAppRightSidebar(common ? descriptor : null);
+  }), [shownSession, overview, rightState, updateRightState]);
+  useRegisterAppRightSidebar(shownSession ? descriptor : null);
 
   const main = (() => {
     if (itemRef && isUnopenedEntityRoute(itemRoute)) return <EntityRouteState kind="agenda-item" resolution={itemRoute} />;
-    if (together.length <= 1 && selectedRow?.kind === 'item') {
-      return <AgendaItemDetail key={selectedRow.id} item={selectedRow.item} version={version} review={review} onDispatched={setDispatched} dispatched={dispatched} />;
+    if (together.length <= 1 && selectedItem) {
+      return <AgendaItemDetail key={selectedItem.id} item={selectedItem} version={version} review={review} onDispatched={setDispatched} dispatched={dispatched} />;
     }
     const title = together.length > 1 ? `${together.length} selected` : 'Agenda';
     return (
@@ -417,11 +417,16 @@ export function AgendaView({ itemRef = null, session, version, sidebarHidden = f
         headerPlacement="frame"
         className="agenda-detail"
         bodyClassName="agenda-detail__body"
-        header={<DetailPaneHeader variant="compact" title={title} actions={<AgendaSendAction review={review} />} />}
+        header={<DetailPaneHeader variant="compact" title={title} actions={<>
+          {composer && <AddRuleAction composer={composer} />}
+          <AgendaSendAction review={review} />
+        </>} />}
       >
         <DetailPaneReadingColumn>
           {load.error && <DetailPaneNotice severity="error" density="compact" placement="inline" title="Agenda unavailable">{load.error}</DetailPaneNotice>}
-          <AgendaSequence rows={shownRows} review={review} fold={sequenceFold} closedLoaded={load.closedLoaded} ruleTarget={together.length > 1 ? null : ruleTarget} />
+          <AgendaSequence items={shownItems} review={review} fold={sequenceFold}
+            closed={{ count: together.length > 1 ? 0 : load.closedCount, loaded: load.closedLoaded }}
+            actions={{ kind: 'host', composer }} />
         </DetailPaneReadingColumn>
       </DetailPaneShell>
     );
@@ -475,32 +480,25 @@ export function AgendaView({ itemRef = null, session, version, sidebarHidden = f
         <SidebarArrangedList
           ariaLabel="Agenda"
           selectedId={selectedId}
-          onSelect={(row) => { if (row.kind === 'item') openItem(row.item); }}
+          onSelect={openItem}
           arrangement={arrangement}
           fold={sidebarFold}
           settled={load.settled}
           onSelectionChange={setTogether}
-          renderRow={(row, place) => {
-            const title = agendaRowTitle(row);
-            const select = () => {
-              if (row.kind === 'item') openItem(row.item);
-              else if (row.kind === 'approval') navigateTo(appPath({ kind: 'entity', entity: 'request', ref: row.approval.short_id }));
-            };
-            return (
-              <SidebarItemRow
-                key={place.key}
-                itemId={row.id}
-                label={title}
-                selectionLabel={title}
-                selected={row.id === selectedId}
-                ariaCurrent={row.id === selectedId ? 'true' : undefined}
-                onSelect={select}
-                leading={rowLeading(row)}
-                badges={row.kind === 'item' ? <><UnconfirmedRuleMark item={row.item} /><EarlierVersionMarker item={row.item} /></> : null}
-                actions={row.kind === 'item' ? place.actions() : undefined}
-              />
-            );
-          }}
+          renderRow={(item, place) => (
+            <SidebarItemRow
+              key={place.key}
+              itemId={item.id}
+              label={item.title}
+              selectionLabel={item.title}
+              selected={item.id === selectedId}
+              ariaCurrent={item.id === selectedId ? 'true' : undefined}
+              onSelect={() => openItem(item)}
+              leading={<StatusIndicator entry={agendaItemState(item.kind, item.state.status)} display="icon" />}
+              badges={<><UnconfirmedRuleMark item={item} /><EarlierVersionMarker item={item} /></>}
+              actions={place.actions()}
+            />
+          )}
         />
       </ViewSidebar>
       <div className="agenda-main" ref={mainRef}>
@@ -511,4 +509,3 @@ export function AgendaView({ itemRef = null, session, version, sidebarHidden = f
   );
 }
 
-const EMPTY_GROUPS: readonly string[] = ['rules', 'closed'];

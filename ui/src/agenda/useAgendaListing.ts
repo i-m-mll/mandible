@@ -3,17 +3,19 @@ import { useLiveLoad } from '../app-shell';
 import { refreshAbandoned } from '../lib/coalesced-refresh';
 import { acquireSharedSse } from '../sse-shared';
 import { agendaItemsPath, getAgendaItems, invalidateApiGetCache } from '../api';
-import type { AgendaItemsListing } from '../../../src/contracts';
-import { agendaRows, type AgendaRow } from './agenda-rows';
+import type { AgendaItemsListing, AgendaListedItem } from '../../../src/contracts';
+import { agendaItems } from './agenda-items';
 
 /** One scope of the agenda read: every session's, or those of the agendas `session` held. */
 type Snapshot = { session: string | null; open: AgendaItemsListing | null; closed: AgendaItemsListing | null; error: string | null };
 
 export type AgendaListingLoad = {
-  /** The rows in the agenda's order: open items and derived rows, and closed items once they are loaded. */
-  rows: readonly AgendaRow[];
+  /** The items in the agenda's order: the open ones, and the closed ones once they are loaded. */
+  items: readonly AgendaListedItem[];
   /** Whether the open items have loaded. */
   settled: boolean;
+  /** The number of closed items: the server's count until they are loaded, then theirs; null before the first read. */
+  closedCount: number | null;
   /** Whether the closed items have loaded. */
   closedLoaded: boolean;
   /** The last read failure, while the last good rows stay shown. */
@@ -21,8 +23,8 @@ export type AgendaListingLoad = {
 };
 
 /**
- * The live agenda of every session, or of the agendas `session` held: open items always, closed items while
- * `withClosed`. Loaded on change, every 15 s, on agenda, execution and request events and on window focus; the last
+ * The live agenda of every session, or of the agendas `session` held: open items and the closed count always, closed
+ * items while `withClosed`. Loaded on change, every 15 s, on agenda and execution events and on window focus; the last
  * good snapshot stays shown while a refresh runs, so a refetch never clears what is shown. Nothing is read while not
  * `enabled`.
  */
@@ -58,7 +60,6 @@ export function useAgendaListing(session: string | null, withClosed: boolean, en
     const events = acquireSharedSse();
     events.on('agenda:changed', refresh);
     events.on('session:execution-updated', refresh);
-    events.on('request:updated', refresh);
     events.connect();
     window.addEventListener('focus', refresh);
     return () => {
@@ -69,8 +70,9 @@ export function useAgendaListing(session: string | null, withClosed: boolean, en
   const current = snapshot.session === session ? snapshot : null;
   const closed = withClosed ? current?.closed ?? null : null;
   return useMemo(() => ({
-    rows: agendaRows(current?.open ?? null, closed),
+    items: agendaItems(current?.open ?? null, closed),
     settled: current?.open != null,
+    closedCount: closed?.items.length ?? current?.open?.closed_count ?? null,
     closedLoaded: closed !== null,
     error: current?.error ?? null,
   }), [current?.open, closed, current?.error]);

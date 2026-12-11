@@ -1228,16 +1228,14 @@ export type AgendaListedItem = AgendaItem & {
 
 /**
  * `GET /api/agenda/items`: items across agendas, open items unless `closed=1`
- * asks for the closed ones instead, and the derived rows. With `session=<ref>`,
- * the items of every agenda the session held, and the derived rows of its family.
+ * asks for the closed ones instead. With `session=<ref>`, the items of every
+ * agenda the session held.
  */
 export type AgendaItemsListing = {
   as_of: number;
   items: AgendaListedItem[];
-  /** Requests awaiting the user's approval, oldest first. */
-  approvals: SessionOverviewApproval[];
-  /** Armed reminders, oldest first. */
-  reminders: ManagedReminder[];
+  /** The number of closed items in the same scope, so a reader can count them without loading them. */
+  closed_count: number;
 };
 
 /** A request awaiting the user's approval, held by the session or a descendant. */

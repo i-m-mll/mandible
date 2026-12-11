@@ -9,9 +9,9 @@ import {
 import { AgendaView } from '../ui/src/views/agenda';
 import { SessionAgentList } from '../ui/src/session/SessionAgentList';
 import { AgendaSequence, useAgendaReview, useAgendaSequenceFold } from '../ui/src/agenda/AgendaSequence';
-import { agendaRows } from '../ui/src/agenda/agenda-rows';
+import { agendaItems } from '../ui/src/agenda/agenda-items';
 import { isOwnOverviewLink } from '../ui/src/session/session-overview-tabs';
-import type { AgendaItemsListing, AgendaListedItem, SessionOverviewApproval } from '../src/contracts';
+import type { AgendaItemsListing, AgendaListedItem } from '../src/contracts';
 import { agendaItemDirectives } from '../src/agenda/review';
 import { stubBriefingEditorBounds } from './helpers/briefing-editor';
 import { listedAgendaItem } from './helpers/agenda-items';
@@ -54,15 +54,23 @@ function item(ordinal: number, kind: AgendaListedItem['kind'], body = '', closed
   });
 }
 
-const listing = (items: AgendaListedItem[], approvals: SessionOverviewApproval[] = []): AgendaItemsListing => ({ as_of: 1, items, approvals, reminders: [] });
-const approval: SessionOverviewApproval = { request_id: 'req-1', short_id: 'req1', type: 'merge', title: 'Land the change', created_at: 1, responsibility_session_id: 's' } as SessionOverviewApproval;
+const listing = (items: AgendaListedItem[], closed_count = 0): AgendaItemsListing => ({ as_of: 1, items, closed_count });
 
 /** An item sequence over `items`, as the Chat tab shows it. */
-function Sequence({ items, approvals = [], closedLoaded = true }: { items: AgendaListedItem[]; approvals?: SessionOverviewApproval[]; closedLoaded?: boolean }): JSX.Element {
+function Sequence({ items, closed = { count: null, loaded: true } }: { items: AgendaListedItem[]; closed?: { count: number | null; loaded: boolean } }): JSX.Element {
   const review = useAgendaReview('test', items);
   const fold = useAgendaSequenceFold();
-  return <AgendaSequence rows={agendaRows(listing(items, approvals), null)} review={review} fold={fold} closedLoaded={closedLoaded} ruleTarget={{ session: 'root' }} withSend />;
+  return <AgendaSequence items={agendaItems(listing(items), null)} review={review} fold={fold} closed={closed} actions={{ kind: 'heading', ruleTarget: { session: 'root' } }} />;
 }
+
+/** Serves `open` items, and `closed` ones to a read that asks for them, with their count. */
+function serve(open: AgendaListedItem[], closed: AgendaListedItem[] = []): void {
+  vi.mocked(getAgendaItems).mockImplementation(async (query) => (query.closed
+    ? { as_of: 1, items: closed, closed_count: closed.length } : listing(open, closed.length)));
+}
+
+const sidebar = () => document.querySelector('.agenda-sidebar') as HTMLElement;
+const closedReads = () => vi.mocked(getAgendaItems).mock.calls.filter(([query]) => query.closed).length;
 
 /** The view's main area, apart from its sidebar. */
 const main = () => document.querySelector('.agenda-main') as HTMLElement;
@@ -78,18 +86,62 @@ afterEach(() => { cleanup(); vi.resetAllMocks(); vi.unstubAllGlobals(); window.h
 it('draws each row in the group of its position, the same in the sidebar and the main area', async () => {
   const orphaned = { ...item(4, 'ask'), position: 'orphaned' as const, holder: null };
   const unreceived = { ...item(5, 'wait'), position: 'not_received' as const };
-  vi.mocked(getAgendaItems).mockResolvedValue(listing([item(1, 'ask'), item(2, 'wait'), item(3, 'rule'), orphaned, unreceived], [approval]));
+  vi.mocked(getAgendaItems).mockResolvedValue(listing([item(1, 'ask'), item(2, 'wait'), item(3, 'rule'), orphaned, unreceived]));
   render(<AgendaView session={null} version={null} />);
   await waitFor(() => expect(main().querySelector('[data-agenda-item="item-1"]')).toBeTruthy());
-  const placed = (title: string) => [...group(title).querySelectorAll<HTMLElement>('[data-agenda-item], [data-request-id]')]
-    .map(row => row.dataset.agendaItem ?? row.dataset.requestId);
-  expect(placed('Your move')).toEqual(['item-1', 'req-1']);
+  const placed = (title: string) => [...group(title).querySelectorAll<HTMLElement>('[data-agenda-item]')].map(row => row.dataset.agendaItem);
+  expect(placed('Your move')).toEqual(['item-1']);
   expect(placed('Waiting')).toEqual(['item-2']);
   expect(placed('Rules')).toEqual(['item-3']);
   expect(placed('Orphaned')).toEqual(['item-4']);
   expect(placed('Not received')).toEqual(['item-5']);
-  const sidebar = document.querySelector('.agenda-sidebar') as HTMLElement;
-  expect(within(sidebar).getByText('Not received')).toBeTruthy();
+  expect(within(sidebar()).getByText('Not received')).toBeTruthy();
+});
+
+it('shows no group without items, in either pane', async () => {
+  serve([item(1, 'ask')]);
+  render(<AgendaView session={null} version={null} />);
+  await waitFor(() => expect(main().querySelector('[data-agenda-item="item-1"]')).toBeTruthy());
+  for (const title of ['Rules', 'Notes', 'Closed']) {
+    expect(within(main()).queryByRole('region', { name: title })).toBeNull();
+    expect(within(sidebar()).queryByText(title)).toBeNull();
+  }
+});
+
+it('shows a session\'s closed count on both folded Closed headings, and its closed items under the sidebar\'s once unfolded', async () => {
+  serve([item(1, 'note')], [item(2, 'note', '', true), item(3, 'note', '', true), item(4, 'ask', '', true)]);
+  render(<AgendaView session="2e0013db" version={null} />);
+  await waitFor(() => expect(within(sidebar()).getByText('Item 1')).toBeTruthy());
+  const sidebarClosed = within(sidebar()).getByRole('button', { name: /^Closed/ });
+  expect(sidebarClosed.getAttribute('aria-expanded')).toBe('false');
+  expect(sidebarClosed.textContent).toContain('3');
+  expect(within(group('Closed')).getByRole('button', { name: /Closed/ }).textContent).toContain('3');
+  expect(closedReads()).toBe(0);
+  fireEvent.click(sidebarClosed);
+  await waitFor(() => expect(within(sidebar()).getByText('Item 2')).toBeTruthy());
+  expect(within(sidebar()).getByText('Item 4')).toBeTruthy();
+});
+
+it('loads closed items for a query that narrows beyond the session, so its counts cover them exactly', async () => {
+  serve([item(1, 'note')], [{ ...item(2, 'note', '', true), title: 'Settled matter' }, item(3, 'note', '', true)]);
+  render(<AgendaView session={null} version={null} />);
+  await waitFor(() => expect(within(sidebar()).getByText('Item 1')).toBeTruthy());
+  expect(within(group('Closed')).getByRole('button', { name: /Closed/ }).textContent).toContain('2');
+  fireEvent.change(screen.getByLabelText('Search the agenda'), { target: { value: 'Settled' } });
+  await waitFor(() => expect(closedReads()).toBeGreaterThan(0));
+  await waitFor(() => expect(within(group('Closed')).getByRole('button', { name: /Closed/ }).textContent).toContain('1'));
+  fireEvent.click(within(group('Closed')).getByRole('button', { name: /Closed/ }));
+  expect(within(main()).getByText('Settled matter')).toBeTruthy();
+  expect(within(main()).queryByText('Item 1')).toBeNull();
+});
+
+it('shows Send in the header row, disabled while nothing is unsent', async () => {
+  serve([item(1, 'note')]);
+  render(<AgendaView session={null} version={null} />);
+  const send = await within(main()).findByRole('button', { name: 'Send' });
+  expect(send.getAttribute('aria-disabled')).toBe('true');
+  fireEvent.click(send);
+  expect(submitAgendaReview).not.toHaveBeenCalled();
 });
 
 it('keeps the search and the selected item across a refetch', async () => {
@@ -139,11 +191,10 @@ it('offers a rule\'s edit to the user, and its confirmation only for a rule an a
   await waitFor(() => expect(editAgendaRule).toHaveBeenCalledWith('item-1', { title: 'Item 1', body: 'Quoted body' }));
 });
 
-it('folds closed items at first, with no count until they are loaded, and keeps fold state across a reload', () => {
+it('folds closed items at first, and keeps fold state across a reload', () => {
   const items = [item(1, 'ask'), item(2, 'note', 'Keep in mind'), item(3, 'ask', '', true)];
-  const view = render(<Sequence items={items} approvals={[approval]} closedLoaded={false} />);
+  const view = render(<Sequence items={items} />);
   const closed = screen.getByRole('button', { name: /Closed/ });
-  expect(closed.textContent).not.toMatch(/\d/);
   expect(document.querySelector('[data-agenda-item="item-3"]')).toBeNull();
   fireEvent.click(closed);
   fireEvent.click(screen.getByRole('button', { name: /Item 2/ }));

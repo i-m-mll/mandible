@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
-import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
+import { FadeText } from '@window-shell/react/indicators';
 import { entityHref } from '../../../src/app-routes';
 import type { BriefingDirective } from '../../../src/feedback/briefing-directives';
 import { agendaItemReviewText } from '../../../src/agenda/review-text';
@@ -10,7 +10,6 @@ import {
 } from '../api';
 import {
   AGENDA_POSITIONS, type AgendaItem, type AgendaListedItem, type AgendaItemAnnotationRequest, type AgendaItemVersion, type AgendaPosition, type AgendaReviewPending,
-  type ManagedReminder, type RequestType, type SessionOverviewApproval,
 } from '../../../src/contracts';
 import { useAgendaOnScreen } from './agenda-presence';
 import {
@@ -29,15 +28,14 @@ import {
   DocumentCommentSurface, useDocumentComments, type DocumentCommentSelection, type DocumentCommentThread,
 } from '../components/shared/DocumentComments';
 import { GroupedReferenceList, ReferenceRow, type ReferenceGroup } from '../components/shared/GroupedReferenceList';
-import { IssueReferenceRow } from '../components/shared/IssuePill';
 import { SignedActionNotice, SignedActionPending, signedActionTip, useSignedActions, type SignedActions } from '../components/shared/SignedAction';
 import { useSidebarFold, type SidebarFold } from '../components/shared/sidebar-fold';
-import { requestState, STATES } from '../components/shared/status';
 import { formatRelativeTime } from '../lib/format';
 import { renderMarkdown } from '../lib/markdown';
 import { linkifyResourceRefs } from '../resource-refs';
+import { navigateTo } from '../routing';
 import { BRIEFING_MARKDOWN_PREVIEW, BriefingDirectiveControls } from '../views/feedback/BriefingDirectiveControls';
-import { POSITION_TITLES, rowPosition, type AgendaRow } from './agenda-rows';
+import { POSITION_TITLES } from './agenda-items';
 import './agenda.css';
 
 /** The user's review of agenda items: the writes it makes, whether one is running, the last failure, and what is unsent. */
@@ -95,14 +93,14 @@ export function unsentCount(review: AgendaReview): number {
   return review.pending.reduce((count, round) => count + round.members.length, 0);
 }
 
-/** The Send action: one submit of everything unsent on the items shown, with its count. */
-export function AgendaSendAction({ review }: { review: AgendaReview }): JSX.Element | null {
-  if (review.pending.length === 0) return null;
+/** The Send action: one submit of everything unsent on the items shown, with its count; disabled while nothing is unsent. */
+export function AgendaSendAction({ review }: { review: AgendaReview }): JSX.Element {
   const unsent = unsentCount(review);
+  const disabled = review.busy || review.pending.length === 0;
   return (
     <>
       <DetailPaneIconAction className="briefing-send" label={review.signed ? signedActionTip('send') : unsent > 0 ? `Send (${unsent})` : 'Send'}
-        aria-busy={review.busy} aria-disabled={review.busy} onClick={() => { if (!review.busy) review.send(); }}>
+        aria-busy={review.busy} aria-disabled={disabled} onClick={() => { if (!disabled) review.send(); }}>
         <Icon name="chatSubmit" />
         {unsent > 0 && <span className="sidebar-search-filter__badge" aria-hidden="true">{unsent}</span>}
       </DetailPaneIconAction>
@@ -373,23 +371,26 @@ export function RuleEditor({ item, review, onDone }: { item: AgendaItem; review:
 }
 
 /**
- * The actions the user has on an item: pin; for an open rule, edit and, while an agent quoted it, confirm; close or
- * reopen. Only rules are the user's to edit.
+ * The actions the user has on an item: open it alone; pin; for an open rule, edit and, while an agent quoted it,
+ * confirm; close or reopen. Only rules are the user's to edit.
  */
-export function agendaItemActions(item: AgendaItem, review: AgendaReview, onEdit: (() => void) | null): ReactNode {
+function agendaItemActions(item: AgendaItem, review: AgendaReview, onEdit: () => void): ReactNode {
   const closed = item.state.status === 'closed';
   const pinned = item.pinned_at !== null;
   const [closeLabel, reopenLabel] = item.kind === 'rule' ? ['Withdraw rule', 'Reinstate rule'] : ['Close item', 'Reopen item'];
   const run = (work: () => Promise<void>) => () => void review.act(work).catch(() => undefined);
   return (
     <>
+      <ContextualAction aria-label="Open item" {...appTip('Open item')} onClick={() => navigateTo(entityHref('agenda-item', item.short_id))}>
+        <Icon name="openLink" size={14} />
+      </ContextualAction>
       {!closed && (
         <ContextualAction aria-label={pinned ? 'Unpin' : 'Pin'} aria-pressed={pinned} {...appTip(pinned ? 'Unpin' : 'Pin')} disabled={review.busy}
           onClick={run(() => pinAgendaItem(item.id, !pinned))}>
           <Icon name={pinned ? 'unpin' : 'pin'} size={14} />
         </ContextualAction>
       )}
-      {!closed && item.kind === 'rule' && onEdit && (
+      {!closed && item.kind === 'rule' && (
         <ContextualAction aria-label="Edit rule" {...appTip('Edit rule')} disabled={review.busy} onClick={onEdit}>
           <Icon name="toolEdit" size={14} />
         </ContextualAction>
@@ -438,9 +439,10 @@ function ItemRow({ item, expanded, onToggle, review }: {
     <ReferenceRow
       className="session-list__row agenda-sequence__item"
       data-agenda-item={item.id}
+      wraps={expanded}
       onClick={event => { if (foldsItem(event)) onToggle(); }}
       reference={(
-        <span className="session-list__link">
+        <span className="session-list__link agenda-sequence__line">
           <button type="button" className="agenda-sequence__toggle agenda-sequence__ordinal" aria-expanded={expanded}
             aria-label={item.title}>{item.ordinal}</button>
           {title}
@@ -453,7 +455,7 @@ function ItemRow({ item, expanded, onToggle, review }: {
           <UnconfirmedRuleMark item={item} />
           <EarlierVersionMarker item={item} />
           {item.pinned_at !== null && !closed && <Icon name="pin" size={12} label="Pinned" />}
-          <a href={entityHref('agenda-item', item.short_id)} className="session-list__fact" {...appTip(`agenda-item:${item.short_id}`)}>{itemAge(item)}</a>
+          <span className="session-list__fact" {...appTip(`agenda-item:${item.short_id}`)}>{itemAge(item)}</span>
         </span>
       )}
       detail={closed || body || editing ? <>
@@ -465,40 +467,6 @@ function ItemRow({ item, expanded, onToggle, review }: {
   return expanded
     ? <AgendaItemReview item={item} review={review}>{row}</AgendaItemReview>
     : row(<FadeText className="session-list__name agenda-sequence__title">{item.title}</FadeText>, null);
-}
-
-function ApprovalRow({ approval }: { approval: SessionOverviewApproval }): JSX.Element {
-  return (
-    <ReferenceRow
-      className="session-list__row session-list__row--issue"
-      data-request-id={approval.request_id}
-      reference={(
-        <IssueReferenceRow
-          href={entityHref('request', approval.short_id)}
-          label={approval.short_id}
-          title={approval.title}
-          state={requestState('pending', approval.type as RequestType)}
-        />
-      )}
-      trailing={<span className="session-list__meta">{formatRelativeTime(approval.created_at)}</span>}
-    />
-  );
-}
-
-function ReminderRow({ reminder }: { reminder: ManagedReminder }): JSX.Element {
-  return (
-    <ReferenceRow
-      className="session-list__row"
-      data-reminder-id={reminder.id}
-      reference={(
-        <span className="session-list__link">
-          <StatusIndicator entry={STATES.reminder[reminder.lifecycle]} display="icon" />
-          <FadeText className="session-list__name">{reminder.revision.payload.message}</FadeText>
-        </span>
-      )}
-      trailing={<span className="session-list__meta">{formatRelativeTime(reminder.created_at)}</span>}
-    />
-  );
 }
 
 /** Where the user's new rule goes: an agenda, or a session, whose agenda is made when it has none. */
@@ -523,6 +491,28 @@ function NewRuleRow({ review, target, onDone }: { review: AgendaReview; target: 
   );
 }
 
+/** A new rule the user is composing, and where it goes; the host's Add rule opens it. */
+export type RuleComposer = { target: RuleTarget; composing: boolean; toggle(): void; done(): void };
+
+/** The state of a host's Add rule: whether a new rule is being composed for `target`; none without a target. */
+export function useRuleComposer(target: RuleTarget | null): RuleComposer | null {
+  const [composing, setComposing] = useState(false);
+  return target && {
+    target, composing,
+    toggle: () => setComposing(current => !current),
+    done: () => setComposing(false),
+  };
+}
+
+/** The Add rule action of a host, which opens the composer as the Rules group's row. */
+export function AddRuleAction({ composer }: { composer: RuleComposer }): JSX.Element {
+  return (
+    <DetailPaneIconAction label="Add rule" aria-pressed={composer.composing} onClick={composer.toggle}>
+      <Icon name="add" />
+    </DetailPaneIconAction>
+  );
+}
+
 /** The fold key of a position's group in an item sequence. */
 export const positionGroupKey = (position: AgendaPosition) => `group:${position}`;
 
@@ -537,56 +527,59 @@ export function closedUnfolded(fold: SidebarFold): boolean {
 }
 
 /**
- * Agenda rows in sequence, in position groups: rules, always shown when a rule can be added, then what is orphaned,
- * not received, the user's move, waiting, notes, and closed items, folded at first. Rows come in the agenda's order;
- * each item unfolds in place to be read, answered and annotated. One component for the Agenda main area and the Chat tab.
+ * Where a sequence's actions are: on its Rules heading, Add rule and Send, for a host with no header row of its own,
+ * which keeps the Rules heading when it has no rules; or in the host's header row, whose Add rule opens `composer`.
  */
-export function AgendaSequence({ rows, review, fold, closedLoaded, ruleTarget, withSend = false, focusItem = null, shownFor = null }: {
-  rows: readonly AgendaRow[];
+export type AgendaSequenceActions =
+  | { kind: 'heading'; ruleTarget: RuleTarget }
+  | { kind: 'host'; composer: RuleComposer | null };
+
+/**
+ * Agenda items in sequence, in position groups: rules, then what is orphaned, not received, the user's move, waiting,
+ * notes, and closed items, folded at first. A group with no items is not shown. Items come in the agenda's order; each
+ * unfolds in place to be read, answered and annotated. One component for the Agenda main area and the Chat tab.
+ */
+export function AgendaSequence({ items, review, fold, closed, actions, focusItem = null, shownFor = null }: {
+  items: readonly AgendaListedItem[];
   /** The session whose agenda this sequence shows, as Chat's Agenda tab does: reported to the daemon while it is displayed. */
   shownFor?: string | null;
   review: AgendaReview;
   fold: SidebarFold;
-  /** Whether closed items are loaded; until they are, the Closed heading shows no count. */
-  closedLoaded: boolean;
-  /** Where the Rules heading's add action puts a rule; without one there is none. */
-  ruleTarget: RuleTarget | null;
-  /** Whether the Rules heading carries Send, where no header does. */
-  withSend?: boolean;
+  /** The closed items' count, which the Closed heading shows until they are loaded, and whether they are. */
+  closed: { count: number | null; loaded: boolean };
+  actions: AgendaSequenceActions;
   /** The id of an item to unfold and scroll to. */
   focusItem?: string | null;
 }): JSX.Element {
   const list = useRef<HTMLDivElement>(null);
   useAgendaOnScreen(shownFor, list);
-  const focused = focusItem ? rows.find(row => row.kind === 'item' && row.item.id === focusItem) ?? null : null;
+  const focused = focusItem ? items.find(item => item.id === focusItem) ?? null : null;
   useEffect(() => {
-    if (!focused || focused.kind !== 'item') return;
-    const position = rowPosition(focused);
-    fold.reveal(positionGroupKey(position), position !== 'closed');
+    if (!focused) return;
+    fold.reveal(positionGroupKey(focused.position), focused.position !== 'closed');
     fold.reveal(`item:${focused.id}`, false);
     requestAnimationFrame(() => list.current?.querySelector(`[data-agenda-item="${focused.id}"]`)?.scrollIntoView({ block: 'nearest' }));
   }, [focused?.id]);
-  const [composing, setComposing] = useState(false);
+  const own = useRuleComposer(actions.kind === 'heading' ? actions.ruleTarget : null);
+  const composer = actions.kind === 'heading' ? own : actions.composer;
   const groups = new Map<AgendaPosition, ReactNode[]>(AGENDA_POSITIONS.map(position => [position, []]));
-  if (composing && ruleTarget) groups.get('rules')!.push(<NewRuleRow key="new-rule" review={review} target={ruleTarget} onDone={() => setComposing(false)} />);
-  for (const row of rows) {
-    const shown = row.kind === 'item'
-      ? <ItemRow key={row.id} item={row.item} review={review} expanded={fold.expanded(`item:${row.id}`, false)}
-        onToggle={() => fold.toggle(`item:${row.id}`, false)} />
-      : row.kind === 'approval' ? <ApprovalRow key={row.id} approval={row.approval} /> : <ReminderRow key={row.id} reminder={row.reminder} />;
-    groups.get(rowPosition(row))!.push(shown);
+  if (composer?.composing) {
+    groups.get('rules')!.push(<NewRuleRow key="new-rule" review={review} target={composer.target} onDone={composer.done} />);
   }
-  const addRule = ruleTarget && (
-    <DetailPaneIconAction label="Add rule" aria-pressed={composing} onClick={() => setComposing(current => !current)}>
-      <Icon name="add" />
-    </DetailPaneIconAction>
-  );
+  for (const item of items) {
+    groups.get(item.position)!.push(
+      <ItemRow key={item.id} item={item} review={review} expanded={fold.expanded(`item:${item.id}`, false)}
+        onToggle={() => fold.toggle(`item:${item.id}`, false)} />,
+    );
+  }
+  const closedUnloaded = closed.loaded ? null : closed.count;
   const referenceGroups: ReferenceGroup[] = AGENDA_POSITIONS.map(position => ({
     key: positionGroupKey(position), title: POSITION_TITLES[position], rows: groups.get(position)!,
     foldedByDefault: position === 'closed',
-    keepWhenEmpty: (position === 'rules' && ruleTarget !== null) || position === 'closed',
-    count: position === 'closed' && !closedLoaded ? null : undefined,
-    actions: position === 'rules' ? <>{addRule}{withSend && <AgendaSendAction review={review} />}</> : undefined,
+    keepWhenEmpty: (position === 'rules' && actions.kind === 'heading') || (position === 'closed' && (closedUnloaded ?? 0) > 0),
+    count: position === 'closed' && closedUnloaded !== null ? closedUnloaded : undefined,
+    actions: position === 'rules' && actions.kind === 'heading' && own
+      ? <><AddRuleAction composer={own} /><AgendaSendAction review={review} /></> : undefined,
   }));
   return (
     <div className="agenda-sequence" ref={list}>

@@ -17,8 +17,8 @@ export type ReferenceGroup = {
   rows: readonly ReactNode[];
   foldedByDefault?: boolean;
   keepWhenEmpty?: boolean;
-  /** The count its heading shows: its rows' by default; null shows none, as for rows not loaded yet. */
-  count?: number | null;
+  /** The count its heading shows: its rows' by default, or the count of rows not loaded yet. */
+  count?: number;
 };
 
 /** Who holds the groups' fold state: by default the list itself, for as long as it is mounted. */
@@ -54,7 +54,7 @@ export function GroupedReferenceList({ groups, fold }: { groups: readonly Refere
               >
                 {group.status}
                 <FadeText className="grouped-reference-list__title">{group.title}</FadeText>
-                {group.count !== null && <SidebarItemBadge>{group.count ?? group.rows.length}</SidebarItemBadge>}
+                <SidebarItemBadge>{group.count ?? group.rows.length}</SidebarItemBadge>
                 <DisclosureChevronIcon expanded={expanded} />
               </button>
               {group.actions ? <span className="grouped-reference-list__actions">{group.actions}</span> : null}
@@ -72,18 +72,23 @@ export function GroupedReferenceList({ groups, fold }: { groups: readonly Refere
  * the row is hovered or focused (icon actions, then hover-only facts), trailing state at the right edge, and an
  * optional detail below. The hover content takes its width from the reference and summary, never from `trailing`; the
  * detail spans the reference and hover columns, so revealing the hover content never reflows it.
+ *
+ * A row whose reference wraps (`wraps`) keeps the hover content's width reserved while it is hidden, transparent and
+ * inert but still focusable, so the reference wraps to one width whether or not the row is hovered. Otherwise the
+ * hidden hover content takes no width and the reference gives its width up only while the content shows.
  */
-export function ReferenceRow({ reference, summary, hover, actions, trailing, detail, className, ...rest }: {
+export function ReferenceRow({ reference, summary, hover, actions, trailing, detail, wraps = false, className, ...rest }: {
   reference: ReactNode;
   summary?: ReactNode;
   hover?: ReactNode;
   actions?: ReactNode;
   trailing?: ReactNode;
   detail?: ReactNode;
+  wraps?: boolean;
 } & HTMLAttributes<HTMLDivElement>): JSX.Element {
   const revealed = Boolean(hover || actions);
   return (
-    <div className={`reference-row list-row${revealed ? ' contextual-action-owner' : ''}${className ? ` ${className}` : ''}`} {...rest}>
+    <div className={`reference-row list-row${revealed ? ' contextual-action-owner' : ''}${wraps ? ' reference-row--wraps' : ''}${className ? ` ${className}` : ''}`} {...rest}>
       <div className="reference-row__main">
         <div className="reference-row__top">
           {reference}
