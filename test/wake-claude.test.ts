@@ -37,25 +37,31 @@ function target(registered: RegisteredRoute | null): WakeTarget {
 /**
  * An inbox socket that, like Claude Code, reads to the end and then waits for
  * the poster to be gone. It never replies or closes, so a poster that waited
- * on it would time out.
+ * on it would time out. Like a bypass-permissions session, it delivers the
+ * user line only when the first line is `{"type":"auth","token":<token>}` with
+ * the session's registered token, and otherwise holds the post.
  */
-function fakeInbox(socket: string, spawned: Spawned[]) {
-  const received: string[] = [];
-  const held: net.Socket[] = [];
+function fakeInbox(socket: string, spawned: Spawned[], token: string) {
+  const delivered: unknown[] = [];
+  const held: unknown[] = [];
+  const connections: net.Socket[] = [];
   const server = net.createServer({ allowHalfOpen: true }, connection => {
-    held.push(connection);
+    connections.push(connection);
     let text = "";
     connection.on("data", chunk => { text += chunk; });
     connection.on("end", async () => {
       const pid = spawned.at(-1)!.pid!;
       await waitUntil(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, "the poster to exit");
-      received.push(text);
+      const [first, ...rest] = text.split("\n").filter(Boolean).map(line => JSON.parse(line));
+      const authorized = first?.type === "auth" && first.token === token && Object.keys(first).length === 2;
+      (authorized ? delivered : held).push(...(authorized ? rest : [first, ...rest]));
     });
   });
   return {
-    received,
+    delivered,
+    held,
     listen: () => new Promise<void>(resolve => server.listen(socket, resolve)),
-    close: () => new Promise<void>(resolve => { held.forEach(connection => connection.destroy()); server.close(() => resolve()); }),
+    close: () => new Promise<void>(resolve => { connections.forEach(connection => connection.destroy()); server.close(() => resolve()); }),
   };
 }
 
@@ -64,19 +70,17 @@ describe("Claude wake executor", () => {
   beforeEach(() => { dir = fs.mkdtempSync("/tmp/mwake-"); });
   afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
-  it("posts the auth line then the user line from a child that exits without waiting on the socket", async () => {
+  it("has the inbox deliver the wake text, posted from a child that exits without waiting on the socket", async () => {
     const socket = path.join(dir, "inbox.sock");
     const spawned: Spawned[] = [];
-    const inbox = fakeInbox(socket, spawned);
+    const inbox = fakeInbox(socket, spawned, TOKEN);
     await inbox.listen();
     try {
       const result = await wakeClaude(target({ provider: "claude", socket, token: TOKEN }), realEnvironment(spawned));
       expect(result).toEqual({ ok: true, value: undefined });
-      const [post] = await waitUntil(() => inbox.received.length === 1 && inbox.received, "the inbox to read the post");
-      expect(post.split("\n").filter(Boolean).map(line => JSON.parse(line))).toEqual([
-        { type: "auth", token: TOKEN },
-        { type: "user", message: { role: "user", content: TEXT } },
-      ]);
+      await waitUntil(() => inbox.delivered.length + inbox.held.length > 0, "the inbox to read the post");
+      expect(inbox.held).toEqual([]);
+      expect(inbox.delivered).toEqual([{ type: "user", message: { role: "user", content: TEXT } }]);
       expect(spawned).toHaveLength(1);
       expect(spawned[0].args.join(" ")).not.toContain(TOKEN);
       expect(JSON.stringify(spawned[0].env ?? {})).not.toContain(TOKEN);

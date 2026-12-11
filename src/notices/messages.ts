@@ -6,7 +6,7 @@ import { resolveId } from "../entity-refs.js";
 import { SessionExecutionStore } from "../session-execution.js";
 import { broadcast } from "../sse.js";
 import { MESSAGE_SIZE, NOTICE_PROVIDERS, type NoticeProvider } from "./contract.js";
-import { latestWakeAttempt } from "./wake/reconciler.js";
+import { latestWakeAttempt, wakeState } from "./wake/reconciler.js";
 import type { WakeFailureCode } from "./wake/types.js";
 
 /** The CLI's display form of a message id. */
@@ -45,11 +45,14 @@ export type MessageReach =
   | { kind: "delivered"; at: number }
   /** No wake: the running turn's hooks deliver. */
   | { kind: "working"; observed_at: number }
-  /** A provider accepted the wake; not yet delivered. */
-  | { kind: "woken"; at: number }
+  /** The provider's entry point took the wake; no turn has begun yet. */
+  | { kind: "wake_sent"; at: number }
   | { kind: "wake_in_progress"; since: number }
-  /** Delivered at the recipient's next turn. `not_main_thread`: only a session's main thread is woken. */
-  | { kind: "not_woken"; reason: WakeFailureCode | "not_main_thread" | "not_attempted"; detail: string | null }
+  /**
+   * Delivered at the recipient's next turn. `not_main_thread`: only a session's
+   * main thread is woken. `unanswered`: no turn began within the wake's window.
+   */
+  | { kind: "not_woken"; reason: WakeFailureCode | "not_main_thread" | "not_attempted" | "unanswered"; detail: string | null }
   | { kind: "ended"; observed_at: number }
   /** No hook has run in a session with that id. */
   | { kind: "unknown" };
@@ -78,18 +81,18 @@ interface MessageRow {
 
 const COLUMNS = "id, recipient_provider, recipient_id, responsible_agent_ref, sender_agent_ref, raised_at, delivered_at, text";
 
-function view(db: Db, row: MessageRow): MessageView {
+function view(db: Db, row: MessageRow, now: number): MessageView {
   const execution = (row.recipient_provider === "claude" || row.recipient_provider === "codex")
     ? new SessionExecutionStore(db).read(row.recipient_provider, row.recipient_id) : null;
   return {
     id: row.id, short_id: shortMessageId(row.id), sender_agent_ref: row.sender_agent_ref, recipient_agent_ref: row.responsible_agent_ref,
     text: row.text, sent_at: row.raised_at, delivered_at: row.delivered_at,
     recipient_execution: execution ? { state: execution.state, observed_at: execution.observed_at } : null,
-    reach: reach(db, row, execution),
+    reach: reach(db, row, execution, now),
   };
 }
 
-function reach(db: Db, row: MessageRow, execution: SessionExecutionObservation | null): MessageReach {
+function reach(db: Db, row: MessageRow, execution: SessionExecutionObservation | null, now: number): MessageReach {
   if (row.delivered_at !== null) return { kind: "delivered", at: row.delivered_at };
   if (row.recipient_provider !== "antigravity") {
     if (!execution) return { kind: "unknown" };
@@ -102,9 +105,15 @@ function reach(db: Db, row: MessageRow, execution: SessionExecutionObservation |
   // An attempt before the session's last observation belongs to an earlier idle spell.
   const attempt = latestWakeAttempt(db, row.recipient_provider, row.recipient_id, execution?.observed_at ?? 0);
   if (!attempt) return { kind: "not_woken", reason: "not_attempted", detail: null };
-  if (attempt.outcome === null) return { kind: "wake_in_progress", since: attempt.attempted_at };
-  if (attempt.outcome === "woken") return { kind: "woken", at: attempt.finished_at! };
-  return { kind: "not_woken", reason: attempt.outcome, detail: attempt.error };
+  const state = wakeState(attempt, now);
+  switch (state.kind) {
+    case "in_progress": return { kind: "wake_in_progress", since: state.since };
+    case "failed": return { kind: "not_woken", reason: state.code, detail: state.detail };
+    case "awaiting": return { kind: "wake_sent", at: state.sent_at };
+    // A Claude or Codex session reads `working` from its own observation first; this is Antigravity's.
+    case "woken": return { kind: "working", observed_at: state.answered_at };
+    case "unanswered": return { kind: "not_woken", reason: "unanswered", detail: null };
+  }
 }
 
 /** The provider session a recipient ref lives in: a Claude ref's session, otherwise the ref's own id. */
@@ -156,23 +165,23 @@ export function sendMessage(db: Db, input: { to: string; text: string; sender: s
     responsible_agent_ref, sender_agent_ref, raised_at, text) VALUES (?, 'message', ?, 'session', ?, ?, ?, ?, ?, ?)`)
     .run(id, id, recipient.provider, recipient.session_id, to, input.sender, now, text);
   db.afterCommit(() => broadcast(DOMAIN_EVENTS.NOTIFICATION_CHANGED, { id }));
-  return { ok: true, value: view(db, db.prepare(`SELECT ${COLUMNS} FROM notifications WHERE id = ?`).get(id) as MessageRow) };
+  return { ok: true, value: view(db, db.prepare(`SELECT ${COLUMNS} FROM notifications WHERE id = ?`).get(id) as MessageRow, now) };
 }
 
 /** One message by its id or a unique prefix of it. */
-export function getMessage(db: Db, id: string): MessageResult<MessageView> {
+export function getMessage(db: Db, id: string, now: number = Date.now()): MessageResult<MessageView> {
   const rows = /^[0-9a-f-]+$/i.test(id)
     ? db.prepare(`SELECT ${COLUMNS} FROM notifications WHERE subject_kind = 'message' AND id LIKE ? || '%' LIMIT 2`)
       .all(id.toLowerCase()) as MessageRow[]
     : [];
   if (rows.length === 0) return { ok: false, error: { code: "not_found", error: `No message ${id}.` } };
   if (rows.length > 1) return { ok: false, error: { code: "ambiguous_id", error: `${id} names more than one message.` } };
-  return { ok: true, value: view(db, rows[0]) };
+  return { ok: true, value: view(db, rows[0], now) };
 }
 
 /** The agent's sent and received messages, newest first. */
-export function listMessages(db: Db, agentRef: string, limit = 50): MessageView[] {
+export function listMessages(db: Db, agentRef: string, limit = 50, now: number = Date.now()): MessageView[] {
   const rows = db.prepare(`SELECT ${COLUMNS} FROM notifications WHERE subject_kind = 'message'
     AND (responsible_agent_ref = ?1 OR sender_agent_ref = ?1) ORDER BY raised_at DESC, id DESC LIMIT ?2`).all(agentRef, limit) as MessageRow[];
-  return rows.map((row) => view(db, row));
+  return rows.map((row) => view(db, row, now));
 }

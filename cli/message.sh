@@ -45,11 +45,11 @@ REACH_JQ='
   def reason: {
     no_route: "no route", route_refused: "route refused", provider_not_running: "provider not running",
     not_app_thread: "not an app thread", entry_point_failed: "entry point failed", not_main_thread: "only a main thread is woken",
-    not_attempted: "no wake attempted"
+    not_attempted: "no wake attempted", unanswered: "no turn began within 60 s of the wake"
   }[.reason] + (if .detail == null then "" else " (\(.detail))" end);
   def reach: if .kind == "delivered" then "delivered \(.at | when)"
     elif .kind == "working" then "recipient working (observed \(.observed_at | when)); its hooks will deliver"
-    elif .kind == "woken" then "woken \(.at | when); not yet delivered"
+    elif .kind == "wake_sent" then "wake sent \(.at | when); no turn yet"
     elif .kind == "wake_in_progress" then "wake in progress"
     elif .kind == "not_woken" then "not woken: \(reason); delivered at its next turn"
     elif .kind == "ended" then "ended (observed \(.observed_at | when)); delivered only if it is resumed"

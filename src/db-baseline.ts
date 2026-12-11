@@ -16,9 +16,13 @@ import { PROTECTED_BRANCHES_RULE_INDEX, PROTECTED_BRANCHES_TABLE } from "./db-mi
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 293;
+export const BASELINE_SCHEMA_VERSION = 294;
 
 export const REQUEST_NARRATIVE_REVISIONS_TABLE = "CREATE TABLE request_narrative_revisions (\n    request_id TEXT NOT NULL REFERENCES requests(id),\n    sha256 TEXT NOT NULL,\n    narrative TEXT NOT NULL,\n    PRIMARY KEY (request_id, sha256)\n  ) STRICT, WITHOUT ROWID";
+
+/** Wake attempts: `sent` once the provider's entry point took the post, `answered_at` once the main thread began a turn. */
+export const SESSION_WAKES_TABLE = "CREATE TABLE session_wakes (\n    id TEXT PRIMARY KEY,\n    provider TEXT NOT NULL CHECK(provider IN ('claude','codex','antigravity')),\n    session_id TEXT NOT NULL,\n    attempted_at INTEGER NOT NULL,\n    finished_at INTEGER,\n    outcome TEXT CHECK(outcome IN ('sent','no_route','route_refused','provider_not_running','not_app_thread','entry_point_failed')),\n    error TEXT,\n    answered_at INTEGER,\n    CHECK((outcome IS NULL) = (finished_at IS NULL)),\n    CHECK(error IS NULL OR outcome NOT IN ('sent','no_route')),\n    CHECK(answered_at IS NULL OR outcome = 'sent')\n  )";
+export const SESSION_WAKES_INDEX = "CREATE INDEX idx_session_wakes_session ON session_wakes(provider, session_id, attempted_at)";
 
 /** Every schema object of a head database, in creation order. */
 const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
@@ -458,8 +462,8 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE INDEX idx_notifications_subject ON notifications(subject_kind, subject_id, raised_at)",
   "CREATE INDEX idx_notifications_raised ON notifications(raised_at)",
   "CREATE INDEX idx_notifications_undelivered_messages ON notifications(responsible_agent_ref)\n     WHERE delivered_at IS NULL AND subject_kind = 'message'",
-  "CREATE TABLE session_wakes (\n    id TEXT PRIMARY KEY,\n    provider TEXT NOT NULL CHECK(provider IN ('claude','codex','antigravity')),\n    session_id TEXT NOT NULL,\n    attempted_at INTEGER NOT NULL,\n    finished_at INTEGER,\n    outcome TEXT CHECK(outcome IN ('woken','no_route','route_refused','provider_not_running','not_app_thread','entry_point_failed')),\n    error TEXT,\n    cleared_at INTEGER,\n    CHECK((outcome IS NULL) = (finished_at IS NULL)),\n    CHECK(error IS NULL OR outcome NOT IN ('woken','no_route')),\n    CHECK(cleared_at IS NULL OR outcome = 'woken')\n  )",
-  "CREATE INDEX idx_session_wakes_session ON session_wakes(provider, session_id, attempted_at)",
+  SESSION_WAKES_TABLE,
+  SESSION_WAKES_INDEX,
   "CREATE TABLE operator_trust_changes (\n        id               TEXT PRIMARY KEY,\n        operator_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n        kind             TEXT NOT NULL\n                           CHECK(kind IN ('approval_key_enrollment','signer_add','signer_revoke','protected_branches')),\n        authorization    TEXT NOT NULL CHECK(authorization IN ('signed','bootstrap')),\n        statement        TEXT NOT NULL,\n        signatures_json  TEXT NOT NULL\n                           CHECK(json_valid(signatures_json) AND json_type(signatures_json)='array'),\n        created_at       INTEGER NOT NULL\n      )",
   "CREATE INDEX idx_operator_trust_changes_created ON operator_trust_changes(created_at DESC)",
   "CREATE TRIGGER operator_trust_changes_immutable_update BEFORE UPDATE ON operator_trust_changes BEGIN SELECT RAISE(ABORT, 'operator trust changes are immutable'); END",
