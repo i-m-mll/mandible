@@ -11,7 +11,7 @@ import { resolveProjectForCheckout } from "../src/ledger/projects.js";
 import { withRequestOrigin } from "../src/request-origin.js";
 import { SessionRegistry } from "../src/registry.js";
 import { agendaHolder } from "../src/agenda/agendas.js";
-import { AgendaTurns } from "../src/agenda/turn-check.js";
+import { agendaState } from "./helpers/agenda-state.js";
 import { registerAgendaRoutes } from "../src/routes/agenda.js";
 import { registerSessionRoutes } from "../src/routes/sessions.js";
 import { registerSpacesRoutes } from "../src/routes/spaces.js";
@@ -46,12 +46,12 @@ beforeEach(() => {
   router = new Router();
   registerSessionRoutes(router, new SessionRegistry(db));
   registerSpacesRoutes(router);
-  const turns = new AgendaTurns();
-  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, turns, async () => undefined, null);
+  const agenda = agendaState(db, ORIGIN);
+  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), agenda, async () => undefined, null);
   const noRoute = async () => ({ ok: false as const, error: { code: "no_route" as const } });
   registerNoticeRoutes(router, new NoticeLog(db, () => null, () => null), db, { reconciler: new WakeReconciler({ db,
     routes: new WakeRouteStore(), executors: { claude: noRoute, codex: noRoute, antigravity: noRoute },
-    environment: DEFAULT_WAKE_ENVIRONMENT, kinds: ["message"], logger: () => undefined }) }, turns);
+    environment: DEFAULT_WAKE_ENVIRONMENT, kinds: ["message"], logger: () => undefined }) }, agenda);
   for (const [id, session, agent, parent] of [
     ["main-row", SESSION, null, null], ["sub-row", SESSION, SUBAGENT, "main-row"], ["other-row", OTHER_SESSION, null, null],
   ] as const) {
@@ -133,7 +133,7 @@ describe("agenda take and hand", () => {
   /** The user answers item `ordinal` of `agent`'s agenda and sends it, as the agenda view does. */
   async function answerAndSend(agent: AmbientProviderIdentity, ordinal: number) {
     const asUser = authenticatedTestRouter(setupOperator(db, { display_name: "Operator", email: "op@example.test" }));
-    registerAgendaRoutes(asUser, db, inlineLedgerReader(() => db), ORIGIN, new AgendaTurns(), async () => undefined, null);
+    registerAgendaRoutes(asUser, db, inlineLedgerReader(() => db), agendaState(db, ORIGIN), async () => undefined, null);
     const user = async (url: string, body: unknown) => (await asUser.invoke({ method: "POST", url, body })) as { status: number; body: any };
     const item = (await agendaOf(agent)).items.find((entry: any) => entry.ordinal === ordinal);
     expect((await user(`/api/agenda/items/agenda-item:${item.id}/answers`, { round_id: item.round_id, key: "go",

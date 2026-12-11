@@ -6,7 +6,7 @@ import { getMessage, listMessages, recipientSession, sendMessage, type MessageEr
 import type { WakeReconciler } from "../notices/wake/reconciler.js";
 import { NOTICE_SEPARATOR, type HookEventClass } from "../parsers/hook-adapters.js";
 import { currentRequestOrigin } from "../request-origin.js";
-import { agendaHookNotice, type AgendaTurns } from "../agenda/turn-check.js";
+import { agendaHookNotice, type AgendaState } from "../agenda/turn-check.js";
 import type { ResponseLike, RouteRegistrar } from "../server.js";
 import { readBody, sendJson } from "./http.js";
 
@@ -27,15 +27,15 @@ export interface NoticeWakeOptions {
 }
 
 /** The hook's owed rows, then what the session's agenda adds at this event, within one call's size. */
-function collectFor(db: Db, notices: NoticeLog, turns: AgendaTurns, caller: NoticeCaller, event: HookEventClass) {
-  const agenda = agendaHookNotice(db, turns, caller, event, Date.now());
-  if (!agenda) return notices.collect(caller);
-  const owed = notices.collect(caller, Buffer.byteLength(agenda.text, "utf8") + NOTICE_SEPARATOR.length);
-  return [...owed, agenda];
+function collectFor(db: Db, notices: NoticeLog, agenda: AgendaState, caller: NoticeCaller, event: HookEventClass) {
+  const notice = agendaHookNotice(db, agenda, caller, event, Date.now());
+  if (!notice) return notices.collect(caller);
+  const owed = notices.collect(caller, Buffer.byteLength(notice.text, "utf8") + NOTICE_SEPARATOR.length);
+  return [...owed, notice];
 }
 
 /** The hook's two requests, and agent-to-agent messages, whose rows the same hook delivers. */
-export function registerNoticeRoutes(server: RouteRegistrar, notices: NoticeLog, db: Db, wake: NoticeWakeOptions, turns: AgendaTurns): void {
+export function registerNoticeRoutes(server: RouteRegistrar, notices: NoticeLog, db: Db, wake: NoticeWakeOptions, agenda: AgendaState): void {
   const { reconciler, send_wait_ms: sendWait = SEND_REACH_WAIT_MS } = wake;
   server.post("/api/notices/collect", (req, res) => {
     const body = NOTICE_COLLECT_REQUEST.safeParse(readBody(req));
@@ -47,7 +47,7 @@ export function registerNoticeRoutes(server: RouteRegistrar, notices: NoticeLog,
     }
     if (route) reconciler.register(caller.session_id, route, "hook");
     reconciler.heard(caller.provider, caller.session_id);
-    sendJson(res, 200, { notices: collectFor(db, notices, turns, caller, event) });
+    sendJson(res, 200, { notices: collectFor(db, notices, agenda, caller, event) });
   }, { operation: { id: "post:/api/notices/collect", effects: ["ledger:write"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   server.post("/api/notices/delivered", (req, res) => {

@@ -117,14 +117,21 @@ export function agendaSessionOfResolution(resolution: SessionAliasResolution): A
   return provider && resolution.provider_session_id ? { provider, provider_session_id: resolution.provider_session_id } : null;
 }
 
-/** The overview page of a session: its id shortened to the 8 characters the app routes use, where those name it alone. */
-export function sessionOverviewUrl(db: Db, publicOrigin: string, resolution: SessionAliasResolution, sessionId: string): string {
+/**
+ * The agenda page of a session, `sessionId` naming it and `providerSessionId` its provider session: the id shortened
+ * to the 8 characters the app routes use, where those name it alone.
+ */
+export function sessionOverviewUrl(db: Db, publicOrigin: string, sessionId: string, providerSessionId: string | null): string {
   const short = sessionId.slice(0, 8);
   const resolved = short.length < sessionId.length ? resolveSessionRef(db, short) : null;
-  const ref = resolved?.status === "resolved" && resolved.resolution.provider_session_id === resolution.provider_session_id
+  const ref = resolved?.status === "resolved" && resolved.resolution.provider_session_id === providerSessionId
     ? short : sessionId;
   return `${publicOrigin.replace(/\/$/, "")}/agenda?session=${encodeURIComponent(ref)}`;
 }
+
+/** The agenda page of an agenda session. */
+export const sessionAgendaUrl = (db: Db, publicOrigin: string, session: AgendaSession): string =>
+  sessionOverviewUrl(db, publicOrigin, session.provider_session_id, session.provider_session_id);
 
 export function sessionOverview(db: Db, resolution: SessionAliasResolution, publicOrigin: string): SessionOverview {
   const session = summarizeResolvedSession(db, resolution);
@@ -137,7 +144,7 @@ export function sessionOverview(db: Db, resolution: SessionAliasResolution, publ
     as_of: Date.now(),
     status: "resolved",
     session,
-    url: sessionOverviewUrl(db, publicOrigin, resolution, resolution.provider_session_id ?? session.id),
+    url: sessionOverviewUrl(db, publicOrigin, resolution.provider_session_id ?? session.id, resolution.provider_session_id),
     agenda: agendaId ? agendaView(db, agendaId) : null,
     items: agendaId ? agendaItems(db, agendaId) : [],
     approvals: awaitingApprovals(db, family),

@@ -2,7 +2,7 @@ import { readSnapshot } from "./snapshot.js";
 import { conversationSidebar, conversationSearch, conversationList } from "./conversation-queries.js";
 import { issueSummaries } from "./issues.js";
 import { issueDetail } from "./issue-detail.js";
-import { agendaItems, overview } from "./overview.js";
+import { agendaItems, agendaReview, overview } from "./overview.js";
 import { requestCheckTarget } from "./request-check.js";
 import { requestHistoryRoute, requestQueueRoute } from "./request-history.js";
 import { artifactSeries } from "./artifacts.js";
@@ -40,6 +40,7 @@ export const ledgerReads = {
   issue_detail: issueDetail,
   overview,
   agenda_items: agendaItems,
+  agenda_review: agendaReview,
   issue_search: searchLedgerIssues,
   timeline_projection: buildProjectTimelineProjection,
   diagnostics_delay: diagnosticsDelay,

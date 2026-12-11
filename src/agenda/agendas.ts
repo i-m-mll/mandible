@@ -11,6 +11,10 @@ export function agendaSessionOf(agent: AmbientProviderIdentity): AgendaSession |
   return id ? { provider, provider_session_id: id } : null;
 }
 
+/** Whether the agent is a Claude subagent, which writes to its session's agenda but does not answer for it. */
+export const isClaudeSubagent = (agent: AmbientProviderIdentity): boolean =>
+  agent.provider === "claude" && agent.agent_id !== agent.session_id;
+
 /** The exact ref of a session's main agent, which resolves to the session itself. */
 export function agendaSessionRef(session: AgendaSession): string {
   const { provider, provider_session_id: id } = session;

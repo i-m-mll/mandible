@@ -3,8 +3,9 @@ import type { AgendaItemKind, AgendaSession } from "../contracts.js";
 import type { Db } from "../db.js";
 import type { NoticeCaller } from "../notices/contract.js";
 import type { HookEventClass } from "../parsers/hook-adapters.js";
-import { agendaHolder, agendaSessionOf, sameSession, sessionAgendaId } from "./agendas.js";
+import { agendaHolder, agendaSessionOf, isClaudeSubagent, sameSession, sessionAgendaId } from "./agendas.js";
 import { openRules } from "./items.js";
+import { agendaNeedsShowing, type AgendaPresence } from "./presence.js";
 import { ruleText } from "./rules.js";
 
 const key = (session: AgendaSession) => `${session.provider}\u0000${session.provider_session_id}`;
@@ -25,7 +26,7 @@ export class AgendaTurns {
   /** Records a review by `agent`; only the main agent's own review counts for its turn. */
   reviewed(agent: AmbientProviderIdentity): void {
     const session = agendaSessionOf(agent);
-    if (!session || (agent.provider === "claude" && agent.agent_id !== agent.session_id)) return;
+    if (!session || isClaudeSubagent(agent)) return;
     this.turns.set(key(session), { started: this.turns.get(key(session))?.started ?? null, reviewed: ++this.sequence });
   }
 
@@ -57,18 +58,35 @@ const itemLines = (items: readonly OpenItem[], now: number) =>
 
 const plural = (n: number) => n === 1 ? "1 open item" : `${n} open items`;
 
+/** The review the main agent owes when it holds its agenda, the agenda has open items, and it has not run `mandible agenda` this turn. */
+function reviewNotice(db: Db, turns: AgendaTurns, session: AgendaSession, now: number): string | null {
+  if (!turns.unreviewedThisTurn(session)) return null;
+  const agendaId = sessionAgendaId(db, session);
+  if (!agendaId || !sameSession(agendaHolder(db, agendaId), session)) return null;
+  const items = openItems(db, agendaId);
+  if (items.length === 0) return null;
+  return `Mandible: this session's agenda has ${plural(items.length)}, and you have not run \`mandible agenda\` this turn:
+${itemLines(items, now)}
+Close each item that is settled (\`mandible agenda close <n> --outcome <text>\`), update each that changed (\`mandible agenda edit <n>\`), and verify any claim in them about another agent or run that you have not checked this turn.`;
+}
+
+/** The daemon's agenda state in memory: each session's turns, where agendas stand on screen, and the origin of agenda pages. */
+export type AgendaState = { turns: AgendaTurns; presence: AgendaPresence; publicOrigin: string };
+
 /**
  * What the session's agenda adds to the notices hook at `event`. A turn start
  * records the turn. At the main agent's turn end, when the session holds its
- * agenda and the agenda has open items and the agent has not run `mandible
- * agenda` this turn, the agent is told to review them; rules are never
- * counted. After a compaction each rule of the session's agenda is printed in
- * full, then one line per other open item, whether or not it still holds it. Subagents and mid-turn steps get nothing. The notice is computed,
- * never stored, so the hook's once-per-turn guard is the only thing that keeps
- * it from repeating.
+ * agenda: if it has open items and the agent has not run `mandible agenda`
+ * this turn, the agent is told to review them, rules never counted; and if the
+ * agenda needs showing, the agent is told so, which presents those items, so
+ * one item text is asked for at most once. After a compaction each rule of the
+ * session's agenda is printed in full, then one line per other open item,
+ * whether or not it still holds it. Subagents and mid-turn steps get nothing.
+ * The notice is computed, never stored, so the hook's once-per-turn guard is
+ * the only thing that keeps it from repeating.
  */
-export function agendaHookNotice(db: Db, turns: AgendaTurns, caller: NoticeCaller, event: HookEventClass,
-  now: number): { id: string; text: string } | null {
+export function agendaHookNotice(db: Db, { turns, presence, publicOrigin }: AgendaState, caller: NoticeCaller,
+  event: HookEventClass, now: number): { id: string; text: string } | null {
   if (caller.agent_id !== undefined && caller.agent_id !== caller.session_id) return null;
   const session: AgendaSession = { provider: caller.provider, provider_session_id: caller.session_id };
   const id = `agenda:${caller.provider}:${caller.session_id}:${event}`;
@@ -79,14 +97,10 @@ export function agendaHookNotice(db: Db, turns: AgendaTurns, caller: NoticeCalle
     case "step":
       return null;
     case "turn_end": {
-      if (!turns.unreviewedThisTurn(session)) return null;
-      const agendaId = sessionAgendaId(db, session);
-      if (!agendaId || !sameSession(agendaHolder(db, agendaId), session)) return null;
-      const items = openItems(db, agendaId);
-      if (items.length === 0) return null;
-      return { id, text: `Mandible: this session's agenda has ${plural(items.length)}, and you have not run \`mandible agenda\` this turn:
-${itemLines(items, now)}
-Close each item that is settled (\`mandible agenda close <n> --outcome <text>\`), update each that changed (\`mandible agenda edit <n>\`), and verify any claim in them about another agent or run that you have not checked this turn.` };
+      const showing = agendaNeedsShowing(db, session, presence.view(session), publicOrigin);
+      if (showing) presence.present(session, showing.rounds);
+      const texts = [reviewNotice(db, turns, session, now), showing?.showing.line ?? null].filter((text): text is string => text !== null);
+      return texts.length === 0 ? null : { id, text: texts.join("\n\n") };
     }
     case "compacted": {
       const agendaId = sessionAgendaId(db, session);

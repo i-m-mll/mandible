@@ -8,9 +8,9 @@ import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 import type { AmbientProviderIdentity } from "../src/ambient-provider-identity.js";
 import type { AgendaItem } from "../src/contracts.js";
 import { setDb, type Db } from "../src/db.js";
+import { agendaState } from "./helpers/agenda-state.js";
 import { registerAgendaRoutes } from "../src/routes/agenda.js";
 import { registerSessionRoutes } from "../src/routes/sessions.js";
-import { AgendaTurns } from "../src/agenda/turn-check.js";
 import { SessionRegistry } from "../src/registry.js";
 import type { Router } from "../src/server.js";
 import { setupOperator } from "../src/users/store.js";
@@ -33,7 +33,7 @@ beforeEach(() => {
   router = authenticatedTestRouter(operator);
   woken = [];
   registerSessionRoutes(router, new SessionRegistry(db));
-  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), ORIGIN, new AgendaTurns(), async (session) => { woken.push(session.provider_session_id); }, null);
+  registerAgendaRoutes(router, db, inlineLedgerReader(() => db), agendaState(db, ORIGIN), async (session) => { woken.push(session.provider_session_id); }, null);
   db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, session_id, is_sidechain)
     VALUES ('main-row', 'claude_code', 'hash', 0, 'main', '2026-10-01T10:00:00Z', ?, 0)`).run(SESSION);
 });

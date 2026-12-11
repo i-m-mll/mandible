@@ -18,6 +18,11 @@ configure({ asyncUtilTimeout: STATE_DEADLINE_MS, asyncWrapper: callback => guard
 
 // jsdom has no layout, so it ships no ResizeObserver; the app frame observes its controls on mount.
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+// Nor an IntersectionObserver: here nothing is ever displayed, so no agenda reports itself on screen.
+globalThis.IntersectionObserver ??= class {
+  readonly root = null; readonly rootMargin = ''; readonly thresholds = [];
+  observe() {} unobserve() {} disconnect() {} takeRecords() { return []; }
+} as unknown as typeof IntersectionObserver;
 
 // jsdom has no top layer, so it ships no modal dialogs; the command palette opens one.
 if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.showModal) {

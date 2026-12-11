@@ -12,6 +12,7 @@ import {
   AGENDA_POSITIONS, type AgendaItem, type AgendaListedItem, type AgendaItemAnnotationRequest, type AgendaItemVersion, type AgendaPosition, type AgendaReviewPending,
   type ManagedReminder, type RequestType, type SessionOverviewApproval,
 } from '../../../src/contracts';
+import { useAgendaOnScreen } from './agenda-presence';
 import {
   MarkdownDocument, PlainTextDocument, type MarkdownDirective, type MarkdownDirectiveRenderer, type MarkdownDocumentHandle, type MarkdownRangeDecoration,
   type MarkdownSelection,
@@ -540,8 +541,10 @@ export function closedUnfolded(fold: SidebarFold): boolean {
  * not received, the user's move, waiting, notes, and closed items, folded at first. Rows come in the agenda's order;
  * each item unfolds in place to be read, answered and annotated. One component for the Agenda main area and the Chat tab.
  */
-export function AgendaSequence({ rows, review, fold, closedLoaded, ruleTarget, withSend = false, focusItem = null }: {
+export function AgendaSequence({ rows, review, fold, closedLoaded, ruleTarget, withSend = false, focusItem = null, shownFor = null }: {
   rows: readonly AgendaRow[];
+  /** The session whose agenda this sequence shows, as Chat's Agenda tab does: reported to the daemon while it is displayed. */
+  shownFor?: string | null;
   review: AgendaReview;
   fold: SidebarFold;
   /** Whether closed items are loaded; until they are, the Closed heading shows no count. */
@@ -554,6 +557,7 @@ export function AgendaSequence({ rows, review, fold, closedLoaded, ruleTarget, w
   focusItem?: string | null;
 }): JSX.Element {
   const list = useRef<HTMLDivElement>(null);
+  useAgendaOnScreen(shownFor, list);
   const focused = focusItem ? rows.find(row => row.kind === 'item' && row.item.id === focusItem) ?? null : null;
   useEffect(() => {
     if (!focused || focused.kind !== 'item') return;

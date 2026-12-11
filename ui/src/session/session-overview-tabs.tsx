@@ -63,7 +63,7 @@ export function useSessionAgenda(load: SessionOverviewLoad): SessionAgenda {
 function SessionAgendaSequence({ session, load, fold }: { session: string; load: AgendaListingLoad; fold: SidebarFold }): JSX.Element {
   const items = useMemo(() => load.rows.flatMap(row => row.kind === 'item' ? [row.item] : []), [load.rows]);
   const review = useAgendaReview(`agenda:${session}`, items);
-  return <AgendaSequence rows={load.rows} review={review} fold={fold} closedLoaded={load.closedLoaded} ruleTarget={{ session }} withSend />;
+  return <AgendaSequence rows={load.rows} review={review} fold={fold} closedLoaded={load.closedLoaded} ruleTarget={{ session }} withSend shownFor={session} />;
 }
 
 function TabBody({ load, presentation, links, children }: Pick<SessionOverviewTabsOptions, 'load' | 'presentation' | 'links'> & {
