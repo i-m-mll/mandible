@@ -4,6 +4,7 @@ import type {
   AgendaItemSubmission, AgendaPlace, AgendaSession,
 } from "../contracts.js";
 import type { Db } from "../db.js";
+import { resolveId, shortRef, shortRefs } from "../entity-refs.js";
 import { BriefingDirectiveError } from "../feedback/briefing-directives.js";
 import type { Result } from "../tags/tag.js";
 import { getOperatorId } from "../users/store.js";
@@ -20,9 +21,6 @@ export type ItemRow = {
 const ITEM_COLUMNS = `id, agenda_id, ordinal, kind, title, body, author_agent_ref, created_at, updated_at,
   closed_at, outcome, closed_by_kind, closed_by_agent_ref`;
 
-/** The shortest item ref prefix a lookup accepts. */
-const ITEM_PREFIX_MIN = 8;
-
 function latestSubmissions(db: Db, itemIds: readonly string[]): Map<string, AgendaItemSubmission> {
   if (itemIds.length === 0) return new Map();
   const rows = db.prepare(`SELECT r.agenda_item_id AS item_id, s.id AS submission_id, s.round_id, s.ordinal, s.created_at
@@ -35,8 +33,9 @@ function latestSubmissions(db: Db, itemIds: readonly string[]): Map<string, Agen
 export function toItems(db: Db, rows: readonly ItemRow[]): AgendaItem[] {
   const submissions = latestSubmissions(db, rows.map((row) => row.id));
   const reviewer = getOperatorId(db);
-  return rows.map((row) => ({
-    id: row.id, agenda_id: row.agenda_id, ordinal: row.ordinal, kind: row.kind, title: row.title, body: row.body,
+  const shortIds = shortRefs(db, "agenda_item", rows.map((row) => ({ id: row.id })));
+  return rows.map((row, index) => ({
+    id: row.id, short_id: shortIds[index], agenda_id: row.agenda_id, ordinal: row.ordinal, kind: row.kind, title: row.title, body: row.body,
     directives: agendaItemDirectives(row), author_agent_ref: row.author_agent_ref, created_at: row.created_at, updated_at: row.updated_at,
     state: row.closed_at === null ? { status: "open" } : {
       status: "closed", outcome: row.outcome!, closed_at: row.closed_at,
@@ -76,14 +75,14 @@ const failure = (code: AgendaItemError["code"], error: string): { ok: false; err
 
 /**
  * The item `ref` names: a number in the caller's agenda, followed to where its
- * item moved when it left, or an item ref (`item:<id>`, the id or a unique
- * prefix of at least 8 characters).
+ * item moved when it left, or an item ref (`agenda-item:<id>`, the id or a
+ * unique prefix of at least 8 characters).
  */
 function locateItem(db: Db, scope: ItemScope, ref: string): Result<ItemRow, AgendaItemError> {
   if (/^\d+$/.test(ref)) {
     const ordinal = Number(ref);
     if (scope.kind === "user" || !Number.isSafeInteger(ordinal) || ordinal < 1) {
-      return failure("item_not_found", `${ref} is not an item ref.`);
+      return failure("item_not_found", `${ref} is not an agenda-item ref.`);
     }
     if (scope.agenda_id === null) return failure("item_not_found", `This session's agenda has no item ${ordinal}.`);
     const row = db.prepare(`SELECT ${ITEM_COLUMNS} FROM agenda_items WHERE agenda_id = ? AND ordinal = ?`)
@@ -94,11 +93,12 @@ function locateItem(db: Db, scope: ItemScope, ref: string): Result<ItemRow, Agen
     return moved ? { ok: true, value: itemRowById(db, moved.item_id)! }
       : failure("item_not_found", `This session's agenda has no item ${ordinal}.`);
   }
-  const id = ref.replace(/^item:/, "");
-  if (id.length < ITEM_PREFIX_MIN || !/^[0-9a-f-]+$/.test(id)) return failure("item_not_found", `${ref} is not an item ref.`);
-  const rows = db.prepare(`SELECT ${ITEM_COLUMNS} FROM agenda_items WHERE id >= ?1 AND id < ?1 || 'g' LIMIT 2`).all(id) as ItemRow[];
-  if (rows.length === 1) return { ok: true, value: rows[0] };
-  return failure("item_not_found", rows.length === 0 ? `No agenda item matches ${ref}.` : `${ref} names more than one agenda item.`);
+  if (!ref.trim().toLowerCase().startsWith("agenda-item:")) {
+    return failure("item_not_found", `${ref} is neither an item number nor an agenda-item ref.`);
+  }
+  const resolved = resolveId(db, "agenda_item", ref);
+  if (resolved.ok) return { ok: true, value: itemRowById(db, resolved.id)! };
+  return failure("item_not_found", resolved.error === "ambiguous" ? `${ref} names more than one agenda item.` : `No agenda item matches ${ref}.`);
 }
 
 /** The item `ref` names, for reading: any agenda's. */
@@ -112,7 +112,7 @@ export function writableItem(db: Db, scope: ItemScope, ref: string): Result<Item
   if (!located.ok || scope.kind === "user" || located.value.agenda_id === scope.agenda_id) return located;
   const row = located.value;
   return failure("other_agenda", `${/^\d+$/.test(ref) ? `Item ${ref} has moved; it is` : `${ref} is`} item ${row.ordinal} of another agenda. `
-    + `Take it into this session's agenda first: mandible agenda take item:${row.id}`);
+    + `Take it into this session's agenda first: mandible agenda take agenda-item:${shortRef(db, "agenda_item", row.id)}`);
 }
 
 /** Refuses a body whose answer directives are malformed, or that has any outside an `ask`. */

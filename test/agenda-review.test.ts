@@ -51,7 +51,7 @@ const item = async (ordinal: number) => (await items()).find((entry) => entry.or
 /** The user's write: `/items/<n>/...` names the item by its number in the session's agenda, and is sent to its id. */
 async function user(path: string, body: unknown) {
   const numbered = /^\/items\/(\d+)(\/.*)$/.exec(path);
-  return call("POST", numbered ? `/api/agenda/items/${(await item(Number(numbered[1]))).id}${numbered[2]}` : `/api/agenda${path}`, body);
+  return call("POST", numbered ? `/api/agenda/items/agenda-item:${(await item(Number(numbered[1]))).id}${numbered[2]}` : `/api/agenda${path}`, body);
 }
 
 async function comment(ordinal: number, quote: string, body: string) {
@@ -149,7 +149,7 @@ describe("agenda item review", () => {
 
   it("refuses the review routes to an agent", async () => {
     await add("note", "Deploy window", "Deploys pause Friday afternoon.");
-    const response = await call("POST", `/api/agenda/items/${(await item(1)).id}/annotations`, { round_id: "r", mutation: { operation: "retract", annotation_event_id: "e" } }, agent);
+    const response = await call("POST", `/api/agenda/items/agenda-item:${(await item(1)).id}/annotations`, { round_id: "r", mutation: { operation: "retract", annotation_event_id: "e" } }, agent);
     expect(response.status).toBe(403);
   });
 

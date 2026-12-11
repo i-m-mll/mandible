@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type MouseEvent, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
 import { entityHref } from '../../../src/app-routes';
@@ -345,9 +345,22 @@ function ReminderRow({ reminder }: { reminder: ManagedReminder }): JSX.Element {
  * what the agent waits on (its `wait` items and armed reminders), notes, and closed items, folded at first. Fold state
  * of groups and items is kept in the browser.
  */
-export function SessionOverviewList({ overview }: { overview: SessionOverview }): JSX.Element {
+export function SessionOverviewList({ overview, focusItem = null }: {
+  overview: SessionOverview;
+  /** The id of an item to unfold and scroll to, as its page asks. */
+  focusItem?: string | null;
+}): JSX.Element {
   const fold = useSidebarFold('session-overview');
   const review = useOverviewReview(overview);
+  const list = useRef<HTMLDivElement>(null);
+  const focused = focusItem ? overview.items.find(item => item.id === focusItem) ?? null : null;
+  useEffect(() => {
+    if (!focused) return;
+    const group = itemGroup(focused);
+    fold.reveal(`group:${group}`, group !== 'closed');
+    fold.reveal(`item:${focused.id}`, false);
+    requestAnimationFrame(() => list.current?.querySelector(`[data-overview-item="${focused.ordinal}"]`)?.scrollIntoView({ block: 'nearest' }));
+  }, [focused?.id]);
   const rows: Record<OverviewGroupKey, ReactNode[]> = { move: [], waiting: [], notes: [], closed: [] };
   rows.move.push(...overview.approvals.map(approval => <ApprovalRow key={`request:${approval.request_id}`} approval={approval} />));
   rows.waiting.push(...overview.reminders.map(reminder => <ReminderRow key={`reminder:${reminder.id}`} reminder={reminder} />));
@@ -373,7 +386,7 @@ export function SessionOverviewList({ overview }: { overview: SessionOverview })
     actions: index === 0 ? send : undefined,
   }));
   return (
-    <div className="session-overview-list">
+    <div className="session-overview-list" ref={list}>
       {review.error && <DetailPaneNotice severity="error" density="compact" placement="inline">{review.error}</DetailPaneNotice>}
       <GroupedReferenceList groups={groups} fold={fold} />
     </div>

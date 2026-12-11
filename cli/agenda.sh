@@ -45,7 +45,7 @@ AGE_JQ='
 # One item as `show` prints it: its fields, a blank line, then its body.
 ITEM_JQ="$AGE_JQ"'
   "item \(.ordinal) [\(.kind), \(.state.status)] \(.title)",
-  "ref: item:\(.id)",
+  "ref: agenda-item:\(.short_id)",
   "added by: \(.author_agent_ref), \(.created_at | age) ago",
   "updated: \(.updated_at | age) ago",
   (if .state.status == "closed" then

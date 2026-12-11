@@ -18,6 +18,9 @@ import {
 import { currentRoute, replaceRoute, routeWithParams, shortRouteId } from '../routing';
 import type { SessionRecord } from '../types/session';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
+import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
+import { useEntityRoute, type EntityRouteResolution } from '../hooks/useEntityRoute';
+import type { AgendaItem, AgendaSession } from '../../../src/contracts';
 import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { sessionState } from '../components/shared/status';
@@ -26,6 +29,8 @@ import { SESSION_OVERVIEW_TAB_IDS, sessionOverviewTabs } from '../session/sessio
 import { useSessionOverview, type SessionOverviewLoad } from '../session/useSessionOverview';
 
 export type SessionOverviewViewProps = {
+  /** The ref of an `/agenda-item/<ref>` path: the overview of the item's holder, with the item unfolded. */
+  itemRef?: string | null;
   initialSessionId: string | null;
   /** The `show` parameter: which of the overview's tabs is shown. */
   shownTab?: string | null;
@@ -173,9 +178,11 @@ function sessionMetadata(session: SessionSummary, agentBinding: string | null): 
 }
 
 /** The overview's tabs at page width; the shown tab is the `show` parameter, the overview tab by default. */
-function OverviewPageTabs({ load, shownTab }: { load: SessionOverviewLoad; shownTab: string | null }): JSX.Element {
-  const tabs = sessionOverviewTabs({ load, presentation: 'page' });
-  const requested = tabs.find(tab => tab.id === shownTab && !tab.empty);
+function OverviewPageTabs({ load, shownTab, focusItem }: {
+  load: SessionOverviewLoad; shownTab: string | null; focusItem: string | null;
+}): JSX.Element {
+  const tabs = sessionOverviewTabs({ load, presentation: 'page', focusItem });
+  const requested = tabs.find(tab => tab.id === (focusItem ? SESSION_OVERVIEW_TAB_IDS[0] : shownTab) && !tab.empty);
   const shown = requested ?? tabs.find(tab => !tab.empty) ?? null;
   return (
     <div className="session-overview__tabs">
@@ -194,7 +201,34 @@ function OverviewPageTabs({ load, shownTab }: { load: SessionOverviewLoad; shown
   );
 }
 
-export function SessionOverviewView({ initialSessionId, shownTab = null, agentBinding }: SessionOverviewViewProps): JSX.Element {
+/** The session and item an `/agenda-item/<ref>` path opens: the holder of the item's agenda. */
+function agendaItemTarget(resolution: EntityRouteResolution): { item: string; session: string | null } | null {
+  if (resolution.status !== 'resolved') return null;
+  const entity = resolution.entity as unknown as Pick<AgendaItem, 'id'> & { holder: AgendaSession | null };
+  return { item: entity.id, session: entity.holder?.provider_session_id ?? null };
+}
+
+export function SessionOverviewView({ itemRef = null, ...props }: SessionOverviewViewProps): JSX.Element {
+  const itemRoute = useEntityRoute('agenda-item', itemRef);
+  if (!itemRef) return <SessionOverviewPage {...props} focusItem={null} />;
+  if (isUnopenedEntityRoute(itemRoute)) return <EntityRouteState kind="agenda-item" resolution={itemRoute} />;
+  const target = agendaItemTarget(itemRoute);
+  if (!target) return <SessionOverviewPage {...props} focusItem={null} />;
+  if (!target.session) {
+    return (
+      <div className="view session-overview">
+        <DetailPaneNotice severity="warning" density="compact" title="Agenda item has no holder">
+          No session holds the agenda of agenda-item:{itemRef}.
+        </DetailPaneNotice>
+      </div>
+    );
+  }
+  return <SessionOverviewPage {...props} initialSessionId={target.session} focusItem={target.item} />;
+}
+
+function SessionOverviewPage({ initialSessionId, shownTab = null, agentBinding, focusItem }: Omit<SessionOverviewViewProps, 'itemRef'> & {
+  focusItem: string | null;
+}): JSX.Element {
   const routeRef = initialSessionId ?? agentBinding;
   const [selection, setSelection] = useState({ routeRef, value: routeRef });
   // A route without a session (the rail's link) returns to the session last shown.
@@ -286,7 +320,7 @@ export function SessionOverviewView({ initialSessionId, shownTab = null, agentBi
         <div className="session-overview__body">
           {state.kind === 'resolved' ? (
             <DetailPaneReadingColumn>
-              <OverviewPageTabs load={load} shownTab={shownTab} />
+              <OverviewPageTabs load={load} shownTab={shownTab} focusItem={focusItem} />
             </DetailPaneReadingColumn>
           ) : null}
         </div>

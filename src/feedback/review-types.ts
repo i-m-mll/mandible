@@ -14,7 +14,7 @@ export type RequestReviewNarrative = { kind: "request_narrative"; request_id: st
 export type RequestReviewText = { kind: "request_description" | "request_verification" | "request_caveats"; text: string };
 
 /** An agenda item's text as reviewed: its title as a heading, then its body. */
-export type AgendaItemReviewText = { kind: "overview_item_text"; text: string };
+export type AgendaItemReviewText = { kind: "agenda_item_text"; text: string };
 
 export type RequestReviewFile = {
   kind: "request_file";

@@ -13,6 +13,7 @@
 //   - comment:<issue>#<comment>     (legacy Mandible comment refs)
 //   - request:<id-or-prefix>        (Mandible request refs; stored `request:` text means the same)
 //   - briefing:<id-or-prefix>       (Mandible Briefing refs)
+//   - agenda-item:<id-or-prefix>    (agenda items, rendered as live rows)
 //   - mandible:///<kind>/<ref>      (app-route entity refs)
 //
 // It drives an unresolved-reference UI: every recognized ref is linkified with a
@@ -28,9 +29,12 @@ import type { ResolverResult } from '../../src/contracts';
 import { parseCommentRefTarget, parseIssueRefTarget } from '../../src/ledger/authored-references';
 import { entityHref, parseAppPath } from '../../src/app-routes';
 
+/** Tag of the live agenda item row; its element is defined in `components/shared/AgendaItemReference`. */
+export const AGENDA_ITEM_REFERENCE_TAG = 'agenda-item-reference';
+
 // --- ref grammar -------------------------------------------------------------
 
-export type ResourceRefKind = 'artifact' | 'repo' | 'mandible' | 'issue' | 'comment' | 'request' | 'briefing' | 'submission' | 'unknown';
+export type ResourceRefKind = 'artifact' | 'repo' | 'mandible' | 'issue' | 'comment' | 'request' | 'briefing' | 'agenda-item' | 'submission' | 'unknown';
 
 export interface ParsedResourceRef {
   /** The original matched ref text (trimmed of trailing punctuation). */
@@ -73,6 +77,7 @@ const REQUEST_REF = /^(?:request|auth):([^\s\]\/#]+)$/i;
 // Briefing ids are global too. Some legacy ids store a `briefing:` prefix, so
 // the server link route owns resolution of both id spellings.
 const BRIEFING_REF = /^briefing:([^\s\]\/#]+)$/i;
+const AGENDA_ITEM_REF = /^agenda-item:([^\s\]\/#]+)$/i;
 const SUBMISSION_REF = /^submission:([0-9a-f][0-9a-f-]{6,})(?:#([1-9][0-9]*))?$/i;
 
 /**
@@ -152,6 +157,10 @@ function recognizeBuiltin(candidate: string): ParsedResourceRef | null {
   }
   if (BRIEFING_REF.test(raw)) {
     return { raw, canonical: raw, kind: 'briefing', display: compactBriefingRef(raw) };
+  }
+  const agendaItem = AGENDA_ITEM_REF.exec(raw);
+  if (agendaItem) {
+    return { raw, canonical: raw, kind: 'agenda-item', display: `agenda-item:${compactLongIdSegments(agendaItem[1])}` };
   }
   if (SUBMISSION_REF.test(raw)) {
     return { raw, canonical: raw, kind: 'submission', display: compactSubmissionRef(raw) };
@@ -293,6 +302,8 @@ export function resourceRefHref(ref: string): string | undefined {
   const request = REQUEST_REF.exec(trimmed);
   if (request) return entityHref('request', request[1]);
   if (BRIEFING_REF.test(trimmed)) return entityHref('briefing', trimmed);
+  const agendaItem = AGENDA_ITEM_REF.exec(trimmed);
+  if (agendaItem) return entityHref('agenda-item', agendaItem[1]);
   if (trimmed.startsWith('mandible://')) return mandibleAppHref(trimmed) ?? trimmed;
   return artifactDetailHref(trimmed);
 }
@@ -431,7 +442,7 @@ export async function resolveResourceRef(
 
 // --- linkify -----------------------------------------------------------------
 
-const CUSTOM_BRACKET_PATTERN = /\[((?:artifact|artifact-series|artifact-version|artifact-blob|repo|mandible|issue|comment|request|auth|briefing|submission):[^\]\s]+)\]/gi;
+const CUSTOM_BRACKET_PATTERN = /\[((?:artifact|artifact-series|artifact-version|artifact-blob|repo|mandible|issue|comment|request|auth|briefing|agenda-item|submission):[^\]\s]+)\]/gi;
 
 function trimTrailingPunctuation(value: string): string {
   return value.replace(/[.,;:!?]+$/g, '');
@@ -489,7 +500,16 @@ function buildRefElement(parsed: ParsedResourceRef, labelOverride?: string): HTM
   if (href) anchor.href = href;
   anchor.textContent = labelOverride && labelOverride.trim() ? labelOverride : parsed.display;
   anchor.title = `Resource reference ${parsed.canonical} (unresolved)`;
-  wrapper.appendChild(anchor);
+  const agendaItem = AGENDA_ITEM_REF.exec(parsed.canonical);
+  if (agendaItem) {
+    // The live row replaces the link once the element is defined (`defineAgendaItemReferenceElement`).
+    const row = document.createElement(AGENDA_ITEM_REFERENCE_TAG);
+    row.dataset.ref = agendaItem[1];
+    row.appendChild(anchor);
+    wrapper.appendChild(row);
+  } else {
+    wrapper.appendChild(anchor);
+  }
 
   return wrapper;
 }

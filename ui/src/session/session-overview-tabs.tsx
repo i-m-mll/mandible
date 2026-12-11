@@ -31,6 +31,8 @@ export type SessionOverviewTabsOptions = {
   runs?: readonly WorkflowRun[];
   onOpenRun?(id: string): void;
   onOpenConversation?(id: string): void;
+  /** The id of an agenda item the overview tab unfolds and scrolls to. */
+  focusItem?: string | null;
 };
 
 function TabBody({ load, presentation, links, children }: Pick<SessionOverviewTabsOptions, 'load' | 'presentation' | 'links'> & {
@@ -95,7 +97,7 @@ export function sessionOverviewTabs(options: SessionOverviewTabsOptions): AppRig
       id: 'overview',
       label: 'Overview',
       icon: 'sessionOverview',
-      content: body((overview) => <SessionOverviewList overview={overview} />),
+      content: body((overview) => <SessionOverviewList overview={overview} focusItem={options.focusItem} />),
     }),
     overviewTab(load, (overview) => counted(overview.issues.items.length), {
       id: 'issues',

@@ -1,4 +1,5 @@
-const immutable = (table: string, what: string) => [
+/** The triggers that refuse updates and deletes of a table's rows. */
+export const immutable = (table: string, what: string) => [
   `CREATE TRIGGER ${table}_immutable_update\n      BEFORE UPDATE ON ${table} BEGIN\n        SELECT RAISE(ABORT, '${what} are immutable');\n      END`,
   `CREATE TRIGGER ${table}_immutable_delete\n      BEFORE DELETE ON ${table} BEGIN\n        SELECT RAISE(ABORT, '${what} are immutable');\n      END`,
 ];
@@ -89,17 +90,14 @@ export const AGENDA_SCHEMA = {
       OR (owner_kind = 'agenda_item' AND briefing_round_id IS NULL AND request_id IS NULL AND standing_document_key IS NULL
         AND agenda_item_id IS NOT NULL))
   )`,
-  /**
-   * An answer without a briefing belongs to a request narrative's or an agenda item's text binding. An item's
-   * binding keeps the source kind `overview_item_text` it has had since bindings were first stored, as they are immutable.
-   */
+  /** An answer without a briefing belongs to a request narrative's or an agenda item's text binding. */
   responseBindingOwner: `CREATE TRIGGER review_response_binding_owner
     BEFORE INSERT ON briefing_response_events
     WHEN NEW.briefing_id IS NULL AND NOT EXISTS (
       SELECT 1 FROM review_document_bindings b JOIN review_rounds r ON r.id = b.round_id
         WHERE b.id = NEW.document_binding_id AND r.id = NEW.round_id
           AND ((r.owner_kind = 'request_revision' AND json_extract(b.source_json, '$.kind') = 'request_narrative')
-            OR (r.owner_kind = 'agenda_item' AND json_extract(b.source_json, '$.kind') = 'overview_item_text'))
+            OR (r.owner_kind = 'agenda_item' AND json_extract(b.source_json, '$.kind') = 'agenda_item_text'))
           AND substr(NEW.directive_instance_id, 1, length(b.id) + 1) = b.id || ':'
     ) BEGIN
       SELECT RAISE(ABORT, 'Response requires a request narrative or agenda item binding');

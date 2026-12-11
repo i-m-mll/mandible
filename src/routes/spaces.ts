@@ -9,6 +9,8 @@ import { creationTags, detailTags, filterByTag, tagCreated, tagFilter, withTags 
 import { tagActor } from "./tags.js";
 import { entityRefs, resolveCommentRef, resolveId, shortRef } from "../entity-refs.js";
 import { authoredReferenceKind, parseIssueRefTarget } from "../ledger/authored-references.js";
+import { agendaHolder } from "../agenda/agendas.js";
+import { itemRowById, toItem } from "../agenda/items.js";
 import { batchTagsByIssue } from "../ledger/issue-projection.js";
 import { LedgerStore } from "../ledger/store.js";
 import { ENTITY_KINDS, parseAppPath, type EntityKind } from "../app-routes.js";
@@ -76,6 +78,7 @@ import {
   type ResolverRefKind,
   type ResolverResult,
   RESOLVER_MATCH_LIMIT,
+  type AgendaItemKind,
   type Space,
   type SpaceFactPacket,
   type SpaceItemRefType,
@@ -321,6 +324,7 @@ function resolveUnifiedRef(db: Db, req: RequestLike, rawRef: string, context?: s
     if (prefix === "comment") return resolveCommentResult(db, rest, ref);
     if (authoredReferenceKind(prefix) === "request") return resolveRequestRef(db, rest, ref);
     if (prefix === "briefing") return resolveBriefingRef(db, req, ref, ref);
+    if (prefix === "agenda-item") return resolveAgendaItemRef(db, rest, ref);
     if (prefix === "artifact") return resolveArtifactResult(db, ref);
     if (prefix === "uri" && rest) return resolveArtifactResult(db, rest);
   }
@@ -347,6 +351,8 @@ function resolveEntityRef(db: Db, req: RequestLike, store: LedgerStore, kind: En
       return resolveBriefingRef(db, req, ref, displayRef);
     case "artifact":
       return resolveArtifactResult(db, ref, "artifact", displayRef);
+    case "agenda-item":
+      return resolveAgendaItemRef(db, ref, displayRef);
   }
 }
 
@@ -426,6 +432,24 @@ function resolveCommentOrdinal(store: LedgerStore, issueId: string, selector: st
   return comment
     ? { ref, kind: "comment", status: "resolved", entity: comment as unknown as Record<string, unknown> }
     : notFound(ref, "comment", "comment not found");
+}
+
+/** An agenda item, with its agenda's holder, whose agenda the item's page opens. */
+function resolveAgendaItemRef(db: Db, refValue: string, ref: string): ResolverResult {
+  const resolved = resolveId(db, "agenda_item", refValue.trim(), { allMatches: true });
+  if (!resolved.ok) {
+    return resolved.error === "ambiguous"
+      ? ambiguous(ref, "agenda-item", resolved.matches.length,
+        newestMatchRows<MatchRow & { kind: AgendaItemKind; closed_at: number | null }>(
+          db, "SELECT id, title, updated_at, kind, closed_at FROM agenda_items", resolved.matches),
+        (row) => ({
+          kind: "agenda-item", ref: shortRef(db, "agenda_item", row.id), title: row.title, updated_at: row.updated_at,
+          item_kind: row.kind, status: row.closed_at === null ? "open" : "closed",
+        }))
+      : notFound(ref, "agenda-item", "not_found");
+  }
+  const item = toItem(db, itemRowById(db, resolved.id)!);
+  return { ref, kind: "agenda-item", status: "resolved", entity: { ...item, holder: agendaHolder(db, item.agenda_id) } };
 }
 
 function resolveRequestRef(db: Db, refValue: string, ref: string): ResolverResult {

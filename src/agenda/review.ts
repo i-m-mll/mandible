@@ -36,7 +36,7 @@ export function agendaItemReviewRound(item: ItemVersion): AgendaItemReviewRound 
     owner: { kind: "agenda_item", item_id: item.id },
     binding: {
       id: `${id}:0`, round_id: id, position: 0, document_key: "item",
-      source: { kind: "overview_item_text", text: agendaItemReviewText(item) }, comparison_target: null,
+      source: { kind: "agenda_item_text", text: agendaItemReviewText(item) }, comparison_target: null,
     },
   };
 }

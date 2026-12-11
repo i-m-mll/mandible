@@ -864,7 +864,7 @@ export async function getSessionOverview(
   );
 }
 
-const agendaItemPath = (itemId: string) => `/api/agenda/items/${encodeURIComponent(itemId)}`;
+const agendaItemPath = (itemId: string) => `/api/agenda/items/${encodeURIComponent(`agenda-item:${itemId}`)}`;
 
 /** The user's comment on a version of an agenda item, or its edit or withdrawal; the result is the new event's id. */
 export async function annotateAgendaItem(itemId: string, body: AgendaItemAnnotationRequest): Promise<string> {

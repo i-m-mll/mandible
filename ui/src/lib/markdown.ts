@@ -2,6 +2,7 @@ import { Marked, Renderer, type Tokens, type TokenizerAndRendererExtension } fro
 import katex from 'katex';
 
 import { defineOverflowFadeElement, horizontalOverflowFadeHtml } from '../components/shared/OverflowFade';
+import { defineAgendaItemReferenceElement } from '../components/shared/AgendaItemReference';
 import { sanitizeHtml } from '../sanitize';
 
 import { escaped, mathToken, type MathToken } from './markdownMath';
@@ -46,6 +47,7 @@ const marked = new Marked(
   },
 );
 defineOverflowFadeElement();
+defineAgendaItemReferenceElement();
 
 function parseMarkdown(source: string): string {
   try {
