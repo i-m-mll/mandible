@@ -529,7 +529,7 @@ export const BRANCH_DECLARATION: ProjectEntityDeclaration<BranchRow> = {
 const NOTIFICATION_KIND_LABELS = {
   request: 'Request', reminder: 'Reminder', credential_leak: 'Credential leak',
   convergence_failure: 'Convergence failure', message: 'Message',
-  agenda_submission: 'Agenda review', agenda_close: 'Agenda item closed', agenda_reopen: 'Agenda item reopened',
+  agenda_submission: 'Agenda review', agenda_close: 'Agenda item closed', agenda_reopen: 'Agenda item reopened', agenda_rule: 'Agenda rule changed',
 } as const;
 
 /** Whether a row is a notification for the user that the user has not read. */

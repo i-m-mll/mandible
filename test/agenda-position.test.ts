@@ -111,12 +111,14 @@ describe("agenda item positions", () => {
 
   it("shows an unnamed agenda's items as orphaned while its holder has ended or is archived, and a named agenda's never", async () => {
     await add(A, "wait", "Waiting on the nightly run");
+    expect((await call("POST", "/api/agenda/rules", { session: `agent:claude:${A}:${A}`, title: "Ask before deleting", body: "Ask me first." })).status).toBe(201);
+    const byTitle = async () => new Map(await positions(A) as Array<[string, string]>);
     setExecution(A, "ended");
-    expect(await positions(A)).toEqual([["Waiting on the nightly run", "orphaned"]]);
+    expect(await byTitle()).toEqual(new Map([["Waiting on the nightly run", "orphaned"], ["Ask before deleting", "rules"]]));
     setExecution(A, "stopped");
-    expect(await positions(A)).toEqual([["Waiting on the nightly run", "waiting"]]);
+    expect((await byTitle()).get("Waiting on the nightly run")).toBe("waiting");
     db.prepare("INSERT INTO conversation_archive_states (conversation_id, archived_at) VALUES ('a-row', 1)").run();
-    expect(await positions(A)).toEqual([["Waiting on the nightly run", "orphaned"]]);
+    expect((await byTitle()).get("Waiting on the nightly run")).toBe("orphaned");
 
     await call("POST", "/api/agenda/take", { named: "harness-review" }, B);
     await add(B, "wait", "Waiting on issue abc1234");
@@ -188,8 +190,9 @@ describe("cross-session read and nav count", () => {
   it("lists open items across agendas with agenda, holder, project and position, closed items on request, and counts what waits on the user", async () => {
     resolveProjectForCheckout(db, { root: "/work/alpha", name: "alpha", remoteUrl: "https://example.test/alpha.git", defaultBranch: "main" }, 1);
     await add(A, "ask", "Stop the idle host?", ASK);
+    await call("POST", "/api/agenda/items", { kind: "rule", title: "No force pushes", quote: "never force push" }, A);
     await add(A, "note", "Done already");
-    await call("POST", "/api/agenda/items/2/close", { outcome: "done" }, A);
+    await call("POST", "/api/agenda/items/3/close", { outcome: "done" }, A);
     await add(B, "wait", "Waiting on the nightly run");
     setExecution(B, "ended");
     await call("POST", "/api/agenda/take", { named: "harness-review" }, C);
@@ -198,7 +201,8 @@ describe("cross-session read and nav count", () => {
 
     const open = (await call("GET", "/api/agenda/items")).body;
     const byTitle = new Map<string, AgendaListedItem>(open.items.map((entry: AgendaListedItem) => [entry.title, entry]));
-    expect([...byTitle.keys()].sort()).toEqual(["Apply rule 4?", "Stop the idle host?", "Waiting on the nightly run"]);
+    expect([...byTitle.keys()].sort()).toEqual(["Apply rule 4?", "No force pushes", "Stop the idle host?", "Waiting on the nightly run"]);
+    expect(byTitle.get("No force pushes")?.position).toBe("rules");
     expect(byTitle.get("Stop the idle host?")).toMatchObject({ position: "your_move", agenda: { name: null },
       holder: { session: { provider: "claude", provider_session_id: A }, agent_ref: `agent:claude:${A}:${A}`, gone: false },
       project: { project_key: expect.any(String), display_name: "alpha" } });

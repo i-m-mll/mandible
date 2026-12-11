@@ -913,8 +913,11 @@ export type SessionOverviewFork = {
   provider: string;
 };
 
-/** `ask`: the user's move; `wait`: the agent waits on something Mandible does not track; `note`: for the user to keep in mind. */
-export const AGENDA_ITEM_KINDS = ["ask", "wait", "note"] as const;
+/**
+ * `ask`: the user's move; `wait`: the agent waits on something Mandible does not track; `note`: for the user to keep in
+ * mind; `rule`: the user's instruction for the work, in the user's words, in force until the user withdraws it.
+ */
+export const AGENDA_ITEM_KINDS = ["ask", "wait", "note", "rule"] as const;
 export type AgendaItemKind = (typeof AGENDA_ITEM_KINDS)[number];
 
 export const AGENDA_PROVIDERS = ["claude", "codex", "antigravity"] as const;
@@ -984,10 +987,12 @@ export type AgendaItem = {
   body: string;
   /** The body's answer directives, with offsets into the item's reviewed text (`agendaItemReviewText`). */
   directives: BriefingDirective[];
-  /** The exact agent ref that added the item. */
-  author_agent_ref: string;
+  /** Who added the item: an agent, by its exact ref, or the user, who adds only rules. */
+  author: AgendaActor;
   created_at: number;
   updated_at: number;
+  /** When the item was pinned, by the user or an agent; a pinned item comes first within its group. */
+  pinned_at: number | null;
   state: AgendaItemState;
   /** The review round of the current title and body; it is stored once the user first reviews this version. */
   round_id: string;
@@ -1083,15 +1088,33 @@ export const AGENDA_ITEM_BODY_MAX = 64 * 1024;
 const AGENDA_ITEM_TITLE = z.string().trim().min(1).max(AGENDA_ITEM_TITLE_MAX).refine((value) => !/[\r\n]/.test(value), "a title is one line");
 const AGENDA_ITEM_BODY = z.string().max(AGENDA_ITEM_BODY_MAX);
 
-/** `POST /api/agenda/items`, to the caller's agenda. */
-export const AGENDA_ITEM_ADD_REQUEST = z.object({
-  kind: z.enum(AGENDA_ITEM_KINDS),
-  title: AGENDA_ITEM_TITLE,
-  body: AGENDA_ITEM_BODY,
-}).strict();
+const AGENDA_RULE_TEXT = z.string().trim().min(1).max(AGENDA_ITEM_BODY_MAX);
+
+/**
+ * `POST /api/agenda/items`, to the caller's agenda. An agent adds a rule only
+ * by quoting the user: `quote` is the user's words, which become its body.
+ */
+export const AGENDA_ITEM_ADD_REQUEST = z.union([
+  z.object({ kind: z.enum(["ask", "wait", "note"]), title: AGENDA_ITEM_TITLE, body: AGENDA_ITEM_BODY }).strict(),
+  z.object({ kind: z.literal("rule"), title: AGENDA_ITEM_TITLE, quote: AGENDA_RULE_TEXT }).strict(),
+]);
 export type AgendaItemAddRequest = z.infer<typeof AGENDA_ITEM_ADD_REQUEST>;
 
-/** `PATCH /api/agenda/items/:item`: the fields to replace, at least one. */
+/**
+ * `POST /api/agenda/rules`: the user adds a rule to an agenda, named by its id
+ * or by a session, whose agenda is created when it has none.
+ */
+export const AGENDA_RULE_ADD_REQUEST = z.union([
+  z.object({ agenda_id: z.string().min(1), title: AGENDA_ITEM_TITLE, body: AGENDA_ITEM_BODY }).strict(),
+  z.object({ session: z.string().trim().min(1), title: AGENDA_ITEM_TITLE, body: AGENDA_ITEM_BODY }).strict(),
+]);
+export type AgendaRuleAddRequest = z.infer<typeof AGENDA_RULE_ADD_REQUEST>;
+
+/**
+ * `PATCH /api/agenda/items/:item`: the fields to replace, at least one. An
+ * agent edits only its own kinds, never a rule nor into one; the user edits
+ * only a rule's title and body.
+ */
 export const AGENDA_ITEM_EDIT_REQUEST = z.object({
   kind: z.enum(AGENDA_ITEM_KINDS).optional(),
   title: AGENDA_ITEM_TITLE.optional(),
@@ -1135,7 +1158,13 @@ export type AgendaMovedItem = { from: AgendaPlace; item: AgendaItem };
  * a whole-agenda take or hand made it the holder of, and the items moved,
  * including the open items the taking session brought from the agenda it held.
  */
-export type AgendaTransferResponse = { session: AgendaSession; agenda: Agenda; moved: AgendaMovedItem[] };
+export type AgendaTransferResponse = {
+  session: AgendaSession;
+  agenda: Agenda;
+  moved: AgendaMovedItem[];
+  /** The rules in force on the agenda the session now writes to, which a take prints in full. */
+  rules: AgendaItem[];
+};
 
 /** Refusals of an agenda write. */
 export type AgendaItemError =

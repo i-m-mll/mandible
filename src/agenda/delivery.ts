@@ -11,7 +11,7 @@ import { agendaItemDirectives } from "./review.js";
 
 /** Subject kinds of the session notices the user's agenda actions raise; a submission wakes the session. */
 export const AGENDA_NOTICE_KINDS = {
-  submission: "agenda_submission", close: "agenda_close", reopen: "agenda_reopen",
+  submission: "agenda_submission", close: "agenda_close", reopen: "agenda_reopen", rule: "agenda_rule",
 } as const satisfies Record<string, NotificationSubjectKind>;
 
 const QUOTE_LIMIT = 160;

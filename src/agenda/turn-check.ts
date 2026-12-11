@@ -4,6 +4,8 @@ import type { Db } from "../db.js";
 import type { NoticeCaller } from "../notices/contract.js";
 import type { HookEventClass } from "../parsers/hook-adapters.js";
 import { agendaHolder, agendaSessionOf, sameSession, sessionAgendaId } from "./agendas.js";
+import { openRules } from "./items.js";
+import { ruleText } from "./rules.js";
 
 const key = (session: AgendaSession) => `${session.provider}\u0000${session.provider_session_id}`;
 
@@ -59,9 +61,9 @@ const plural = (n: number) => n === 1 ? "1 open item" : `${n} open items`;
  * What the session's agenda adds to the notices hook at `event`. A turn start
  * records the turn. At the main agent's turn end, when the session holds its
  * agenda and the agenda has open items and the agent has not run `mandible
- * agenda` this turn, the agent is told to review them; after a compaction the
- * open items of the session's agenda are printed, whether or not it still
- * holds it. Subagents and mid-turn steps get nothing. The notice is computed,
+ * agenda` this turn, the agent is told to review them; rules are never
+ * counted. After a compaction each rule of the session's agenda is printed in
+ * full, then one line per other open item, whether or not it still holds it. Subagents and mid-turn steps get nothing. The notice is computed,
  * never stored, so the hook's once-per-turn guard is the only thing that keeps
  * it from repeating.
  */
@@ -88,11 +90,16 @@ Close each item that is settled (\`mandible agenda close <n> --outcome <text>\`)
     }
     case "compacted": {
       const agendaId = sessionAgendaId(db, session);
+      const rules = agendaId ? openRules(db, agendaId) : [];
       const items = agendaId ? openItems(db, agendaId) : [];
-      if (items.length === 0) return null;
-      return { id, text: `Mandible: this session's agenda has ${plural(items.length)}:
+      const sections = [
+        ...(rules.length === 0 ? [] : [`Mandible: the rules of this session's agenda, in force until the user withdraws them:
+${rules.map(ruleText).join("\n")}`]),
+        ...(items.length === 0 ? [] : [`Mandible: this session's agenda has ${plural(items.length)}:
 ${itemLines(items, now)}
-\`mandible agenda show <n>\` prints one in full.` };
+\`mandible agenda show <n>\` prints one in full.`]),
+      ];
+      return sections.length === 0 ? null : { id, text: sections.join("\n\n") };
     }
   }
 }

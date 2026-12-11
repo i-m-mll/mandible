@@ -10,7 +10,7 @@ import {
   sameSession, sessionAgendaId,
 } from "./agendas.js";
 import { raiseUnreceived } from "./delivery.js";
-import { itemRowById, moveAgendaItem, openItemRows, readableItem, toItem, writableItem, type ItemRow } from "./items.js";
+import { itemRowById, moveAgendaItem, openItemRows, openRules, readableItem, toItem, writableItem, type ItemRow } from "./items.js";
 
 const failure = (code: AgendaItemError["code"], error: string): { ok: false; error: AgendaItemError } => ({ ok: false, error: { code, error } });
 
@@ -75,7 +75,8 @@ function done(db: Db, session: AgendaSession, agendaId: string, moves: Moves, no
     const holder = raiseUnreceived(db, destination, openItemRows(db, destination), now);
     return holder ? [holder] : [];
   });
-  return { ok: true, value: { session, agenda: agendaView(db, agendaId), moved: moves.moved, changed: moves.changed, notified } };
+  return { ok: true, value: { session, agenda: agendaView(db, agendaId), moved: moves.moved, rules: openRules(db, agendaId),
+    changed: moves.changed, notified } };
 }
 
 /** What a take target names: an item, by `item:` ref; an agenda, by its name; or a session, whose agenda it is. */

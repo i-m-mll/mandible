@@ -164,3 +164,7 @@ button.session-list__link:hover .session-list__name {
   font-size: inherit;
   line-height: inherit;
 }
+
+.session-overview-list__new-rule {
+  margin: 4px 0 8px calc(var(--session-overview-ordinal-width) + 6px);
+}

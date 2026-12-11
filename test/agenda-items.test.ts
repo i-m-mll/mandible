@@ -75,7 +75,7 @@ describe("agenda items", () => {
     expect((await add(main, "note", "Host restarts at noon")).body.item.ordinal).toBe(1);
     const fromSubagent = await add(subagent, "wait", "Waiting on the nightly run");
     expect(fromSubagent.status).toBe(201);
-    expect(fromSubagent.body.item).toMatchObject({ ordinal: 2, author_agent_ref: ref(subagent) });
+    expect(fromSubagent.body.item).toMatchObject({ ordinal: 2, author: { kind: "agent", agent_ref: ref(subagent) } });
     expect((await add(other, "note", "Unrelated")).body.item.ordinal).toBe(1);
 
     const overview = await call("GET", `/api/sessions/${SESSION}/overview`, null);
@@ -187,7 +187,7 @@ describe("agenda take and hand", () => {
     expect(handed.body.moved).toEqual([expect.objectContaining({ from: { agenda_id: item.agenda_id, ordinal: 2 } })]);
     const moved = handed.body.moved[0].item;
     expect(moved).toMatchObject({ id: item.id, ordinal: 2, title: "Stop the idle host?", round_id: item.round_id,
-      author_agent_ref: ref(main), latest_submission: item.latest_submission });
+      author: { kind: "agent", agent_ref: ref(main) }, latest_submission: item.latest_submission });
     expect(item.latest_submission).not.toBeNull();
     expect(moved.agenda_id).toBe((await agendaOf(other)).agenda.id);
     expect(rounds()).toEqual(roundsBefore);
@@ -228,6 +228,66 @@ describe("agenda take and hand", () => {
       expect((await call("POST", "/api/agenda/hand", main, { to, items: [] })).body.code).toBe("invalid_target");
     }
     expect((await take(main, { targets: ["no-such-agenda"] })).body.code).toBe("invalid_target");
+  });
+});
+
+describe("agenda rules and pins", () => {
+  const quote = (agent: AmbientProviderIdentity, title: string, words: string) =>
+    call("POST", "/api/agenda/items", agent, { kind: "rule", title, quote: words });
+  const hook = async (event: string) => (await call("POST", "/api/notices/collect", null,
+    { provider: "claude", session_id: SESSION, event })).body.notices as Array<{ text: string }>;
+
+  it("adds an agent's rule only as a quote of the user, and refuses the agent's every change to it", async () => {
+    expect((await add(main, "rule", "Run the suite first", "Always run the suite first.")).status).toBe(400);
+    expect((await quote(main, "Broken", ':::spec-item{key="go" type="verdict" required="true"}\nOk?\n:::\n')).body.code)
+      .toBe("invalid_directives");
+    const added = await quote(subagent, "Run the suite first", "for this session, always run the suite before you commit");
+    expect(added.status).toBe(201);
+    expect(added.body.item).toMatchObject({ ordinal: 1, kind: "rule", body: "for this session, always run the suite before you commit",
+      author: { kind: "agent", agent_ref: ref(subagent) } });
+
+    for (const [method, url, body] of [
+      ["PATCH", "/api/agenda/items/1", { body: "run the suite sometimes" }],
+      ["PATCH", "/api/agenda/items/1", { kind: "note" }],
+      ["POST", "/api/agenda/items/1/close", { outcome: "no longer needed" }],
+    ] as const) expect((await call(method, url, main, body)).body.code).toBe("user_required");
+    await add(main, "note", "Preview on port 4100");
+    expect((await call("PATCH", "/api/agenda/items/2", main, { kind: "rule" })).body.code).toBe("user_required");
+    expect((await call("GET", "/api/agenda/items/1", main)).body.item).toMatchObject({ kind: "rule", state: { status: "open" },
+      body: "for this session, always run the suite before you commit" });
+  });
+
+  it("leaves rules out of the turn-end check and prints them in full after a compaction and on a take", async () => {
+    await quote(main, "Run the suite first", "always run the suite\n\nbefore you commit");
+    await hook("turn_start");
+    expect(await hook("turn_end")).toEqual([]);
+
+    await add(main, "wait", "Waiting on the nightly run");
+    const [compacted] = await hook("compacted");
+    expect(compacted.text).toContain(`rule 1: Run the suite first (quoted by ${ref(main)}; not confirmed by the user)\n  always run the suite\n\n  before you commit`);
+    expect(compacted.text.indexOf("rule 1:")).toBeLessThan(compacted.text.indexOf("Waiting on the nightly run"));
+    expect(compacted.text).not.toMatch(/\t rule\t/);
+    const [check] = await hook("turn_end");
+    expect(check.text).toMatch(/has 1 open item,/);
+
+    const taken = await call("POST", "/api/agenda/take", other, { targets: [ref(main)] });
+    expect(taken.body.rules.map((rule: any) => [rule.ordinal, rule.title])).toEqual([[1, "Run the suite first"]]);
+  });
+
+  it("orders pinned items first within open and closed, and pins only the caller's items", async () => {
+    for (const title of ["One", "Two", "Three", "Four"]) await add(main, "note", title);
+    await call("POST", "/api/agenda/items/4/close", main, { outcome: "done" });
+    const order = async () => (await call("GET", "/api/agenda", main)).body.items.map((item: any) => item.ordinal);
+
+    await call("POST", "/api/agenda/items/2/pin", main);
+    expect((await call("POST", "/api/agenda/items/3/pin", subagent)).body.item.pinned_at).toEqual(expect.any(Number));
+    await call("POST", "/api/agenda/items/4/pin", main);
+    expect(await order()).toEqual([2, 3, 1, 4]);
+    await call("POST", "/api/agenda/items/2/unpin", main);
+    expect(await order()).toEqual([3, 1, 2, 4]);
+
+    const item = (await call("GET", "/api/agenda/items/1", main)).body.item;
+    expect((await call("POST", `/api/agenda/items/item:${item.id}/pin`, other)).body.code).toBe("other_agenda");
   });
 });
 

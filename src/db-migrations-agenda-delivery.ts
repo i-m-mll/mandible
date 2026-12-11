@@ -31,7 +31,7 @@ const LINK_STORED_NOTICES = `INSERT INTO agenda_submission_notices (submission_i
   WHERE n.subject_kind = 'agenda_submission'`;
 
 export const AGENDA_SUBMISSION_NOTICES_MIGRATION: Migration = {
-  version: 295,
+  version: 296,
   name: "agenda_submission_notices",
   statements: [...AGENDA_SUBMISSION_NOTICES, LINK_STORED_NOTICES],
 };
