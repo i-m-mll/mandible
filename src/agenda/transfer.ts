@@ -9,7 +9,7 @@ import {
   agendaHolder, agendaIdByName, agendaSessionOf, agendaSessionRef, agendaView, attachSession, createAgenda, ensureSessionAgenda,
   sameSession, sessionAgendaId,
 } from "./agendas.js";
-import { itemRowById, moveAgendaItem, openItemRows, readableItem, toItem, writableItem, type ItemRow } from "./items.js";
+import { itemRowById, moveAgendaItem, openItemRows, openRules, readableItem, toItem, writableItem, type ItemRow } from "./items.js";
 
 const failure = (code: AgendaItemError["code"], error: string): { ok: false; error: AgendaItemError } => ({ ok: false, error: { code, error } });
 
@@ -52,7 +52,8 @@ function take(db: Db, moves: Moves, session: AgendaSession, agendaId: string, mo
 }
 
 function done(db: Db, session: AgendaSession, agendaId: string, moves: Moves): Result<AgendaTransfer, AgendaItemError> {
-  return { ok: true, value: { session, agenda: agendaView(db, agendaId), moved: moves.moved, changed: moves.changed } };
+  return { ok: true, value: { session, agenda: agendaView(db, agendaId), moved: moves.moved, rules: openRules(db, agendaId),
+    changed: moves.changed } };
 }
 
 /** What a take target names: an item, by `agenda-item:` ref; an agenda, by its name; or a session, whose agenda it is. */

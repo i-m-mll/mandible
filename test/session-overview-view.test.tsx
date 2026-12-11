@@ -39,8 +39,8 @@ function overview(id: string): SessionOverview {
 
 function item(ordinal: number, kind: AgendaItem['kind'], body = '', closed = false): AgendaItem {
   return {
-    id: `item-${ordinal}`, short_id: `item-${ordinal}`, agenda_id: 'agenda', ordinal, kind, title: `Item ${ordinal}`, body, directives: [], author_agent_ref: 'agent:claude:s',
-    created_at: 1, updated_at: 1, round_id: 'r', latest_submission: null,
+    id: `item-${ordinal}`, short_id: `item-${ordinal}`, agenda_id: 'agenda', ordinal, kind, title: `Item ${ordinal}`, body, directives: [], author: { kind: 'agent', agent_ref: 'agent:claude:s' },
+    created_at: 1, updated_at: 1, pinned_at: null, round_id: 'r', latest_submission: null,
     review: { binding_id: 'r:0', annotations: [], answers: [], pending: [] },
     state: closed ? { status: 'closed', outcome: 'Settled', closed_at: 1, closed_by: { kind: 'user' } } : { status: 'open' },
   };

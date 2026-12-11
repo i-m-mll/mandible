@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { canonicalJson } from "../canonical-json.js";
 import {
   DOMAIN_EVENTS, type AgendaItem, type AgendaItemAnnotationRequest, type AgendaItemAnswerRequest, type AgendaItemError,
-  type AgendaReviewPending, type AgendaSession, type AgendaSubmitResponse, type FeedbackResponseValue,
+  type AgendaItemEditRequest, type AgendaReviewPending, type AgendaRuleAddRequest, type AgendaSession, type AgendaSubmitResponse, type FeedbackResponseValue,
 } from "../contracts.js";
 import type { Db } from "../db.js";
 import type { NotificationSubjectKind } from "../notices/contract.js";
@@ -14,14 +14,17 @@ import {
 } from "../feedback/review-store.js";
 import { broadcast } from "../sse.js";
 import type { Result } from "../tags/tag.js";
-import { agendaHolder, agendaSessionRef } from "./agendas.js";
+import { agendaHolder, agendaSessionRef, ensureSessionAgenda } from "./agendas.js";
 import { itemRoundStates, pendingMembers, storedItemRounds, type ItemRoundState } from "./item-review.js";
-import { closeAgendaItem, itemRowById, reopenAgendaItem, writableItem, type ItemRow } from "./items.js";
+import {
+  checkDirectives, closeAgendaItem, editAgendaItem, insertAgendaItem, itemRowById, reopenAgendaItem, writableItem, type ItemRow,
+} from "./items.js";
+import { ruleText } from "./rules.js";
 import { agendaItemReviewRound, reviewTextDirectives, type AgendaItemReviewRound } from "./review.js";
 
 /** Subject kinds of the session notices the user's agenda actions raise; a submission wakes the session. */
 export const AGENDA_NOTICE_KINDS = {
-  submission: "agenda_submission", close: "agenda_close", reopen: "agenda_reopen",
+  submission: "agenda_submission", close: "agenda_close", reopen: "agenda_reopen", rule: "agenda_rule",
 } as const satisfies Record<string, NotificationSubjectKind>;
 
 /** The outcome recorded when the user closes an item. */
@@ -221,24 +224,69 @@ export function submitAgendaReview(db: Db, reviewer: string, expected: readonly 
   }).immediate();
 }
 
-/** The user closes an item; its agenda's holder is told at its next hook, without a wake. */
+/** Tells the holder of a rule's agenda, at its next hook and without a wake, what the user did to the rule, with its full text. */
+function raiseRuleNotice(db: Db, rule: AgendaItem, what: string, now: number): void {
+  raiseHolderNotice(db, rule.agenda_id, AGENDA_NOTICE_KINDS.rule, rule.id, `Mandible: the user ${what} this rule of the session's agenda:\n${ruleText(rule)}`, now);
+}
+
+/** The user closes an item, which for a rule withdraws it; its agenda's holder is told at its next hook, without a wake. */
 export function userCloseAgendaItem(db: Db, ref: string, now: number): Result<AgendaItem, AgendaItemError> {
   return db.transaction((): Result<AgendaItem, AgendaItemError> => {
     const result = closeAgendaItem(db, USER, ref, USER, USER_CLOSE_OUTCOME, now);
     if (!result.ok) return result;
-    raiseHolderNotice(db, result.value.agenda_id, AGENDA_NOTICE_KINDS.close, result.value.id,
+    if (result.value.kind === "rule") raiseRuleNotice(db, result.value, "withdrew", now);
+    else raiseHolderNotice(db, result.value.agenda_id, AGENDA_NOTICE_KINDS.close, result.value.id,
       `Mandible: the user closed agenda item ${result.value.ordinal}, ${quoted(result.value.title)}.`, now);
     return result;
   }).immediate();
 }
 
-/** The user reopens a closed item; its agenda's holder is told at its next turn, without a wake. */
+/** The user reopens a closed item, which for a rule puts it back in force; its agenda's holder is told at its next turn, without a wake. */
 export function userReopenAgendaItem(db: Db, ref: string, now: number): Result<AgendaItem, AgendaItemError> {
   return db.transaction((): Result<AgendaItem, AgendaItemError> => {
     const result = reopenAgendaItem(db, USER, ref, now);
     if (!result.ok) return result;
-    raiseHolderNotice(db, result.value.agenda_id, AGENDA_NOTICE_KINDS.reopen, result.value.id,
+    if (result.value.kind === "rule") raiseRuleNotice(db, result.value, "reinstated", now);
+    else raiseHolderNotice(db, result.value.agenda_id, AGENDA_NOTICE_KINDS.reopen, result.value.id,
       `Mandible: the user reopened agenda item ${result.value.ordinal}, ${quoted(result.value.title)}.`, now);
+    return result;
+  }).immediate();
+}
+
+/** The user adds a rule to an agenda, named by its id or by a session; the holder is told without a wake. */
+export function userAddRule(db: Db, input: AgendaRuleAddRequest, resolveSession: (ref: string) => AgendaSession | null,
+  now: number): Result<AgendaItem, AgendaItemError> {
+  const text = { kind: "rule" as const, title: input.title, body: input.body };
+  const refused = checkDirectives(text);
+  if (refused) return { ok: false, error: refused };
+  return db.transaction((): Result<AgendaItem, AgendaItemError> => {
+    let agendaId: string;
+    if ("agenda_id" in input) {
+      if (!db.prepare("SELECT 1 FROM agendas WHERE id = ?").get(input.agenda_id)) {
+        return { ok: false, error: { code: "agenda_not_found", error: `No agenda ${input.agenda_id}.` } };
+      }
+      agendaId = input.agenda_id;
+    } else {
+      const session = resolveSession(input.session);
+      if (!session) return { ok: false, error: { code: "invalid_target", error: `${input.session} names no agent session.` } };
+      agendaId = ensureSessionAgenda(db, session, now);
+    }
+    const rule = insertAgendaItem(db, agendaId, text, USER, now);
+    raiseRuleNotice(db, rule, "added", now);
+    return { ok: true, value: rule };
+  }).immediate();
+}
+
+/** The user edits or confirms a rule's text; the holder is told without a wake. */
+export function userEditRule(db: Db, ref: string, edit: AgendaItemEditRequest, now: number): Result<AgendaItem, AgendaItemError> {
+  return db.transaction((): Result<AgendaItem, AgendaItemError> => {
+    const before = writableItem(db, USER, ref);
+    if (!before.ok) return before;
+    if (before.value.closed_at !== null) return closed(before.value);
+    const result = editAgendaItem(db, USER, ref, edit, now);
+    if (!result.ok) return result;
+    const unchanged = before.value.title === result.value.title && before.value.body === result.value.body;
+    raiseRuleNotice(db, result.value, unchanged ? "confirmed" : "changed", now);
     return result;
   }).immediate();
 }

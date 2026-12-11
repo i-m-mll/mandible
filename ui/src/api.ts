@@ -24,7 +24,7 @@ import { TAG_UPDATED_SSE, TAGGED_KIND_READS, tagEventKinds, tagKeys } from './qu
 import { LIST_ENVELOPE_KEYS } from '../../src/contracts';
 import { INTERFACE_NOTE_CHANGED_EVENT } from "../../src/interface-notes/contract";
 import type {
-  AgendaItemAnnotationRequest, AgendaItemAnswerRequest, AgendaReviewPending, ResolveRefResponse, SessionOverview, SessionOverviewAmbiguous,
+  AgendaItemAnnotationRequest, AgendaItemAnswerRequest, AgendaReviewPending, AgendaRuleAddRequest, ResolveRefResponse, SessionOverview, SessionOverviewAmbiguous,
 } from '../../src/contracts';
 import type { DiffFilePair, GitChangeFile } from '../../src/contracts';
 import type { RequestReviewDraft, ReviewDraftMutation, ReviewDraftStamp } from "../../src/feedback/request-draft-types";
@@ -892,6 +892,16 @@ export async function closeAgendaItem(itemId: string): Promise<void> {
 /** The user reopens a closed agenda item. */
 export async function reopenAgendaItem(itemId: string): Promise<void> {
   await apiPost(`${agendaItemPath(itemId)}/reopen`, {});
+}
+
+/** The user adds a rule to an agenda. */
+export async function addAgendaRule(body: AgendaRuleAddRequest): Promise<void> {
+  await apiPost('/api/agenda/rules', body);
+}
+
+/** The user pins or unpins an agenda item. */
+export async function pinAgendaItem(itemId: string, pinned: boolean): Promise<void> {
+  await apiPost(`${agendaItemPath(itemId)}/${pinned ? 'pin' : 'unpin'}`, {});
 }
 
 /** The last overview of the session read in this page load, however old, without a request. */

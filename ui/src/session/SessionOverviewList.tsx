@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
 import { entityHref } from '../../../src/app-routes';
 import type { BriefingDirective } from '../../../src/feedback/briefing-directives';
 import { agendaItemReviewText } from '../../../src/agenda/review-text';
 import {
-  annotateAgendaItem, answerAgendaItem, closeAgendaItem, reopenAgendaItem, submitAgendaReview, type BriefingResponseValue, type SessionOverview,
+  addAgendaRule, annotateAgendaItem, answerAgendaItem, closeAgendaItem, pinAgendaItem, reopenAgendaItem, submitAgendaReview, type BriefingResponseValue, type SessionOverview,
 } from '../api';
 import type { AgendaItem, AgendaItemAnnotationRequest, AgendaReviewPending, ManagedReminder, RequestType, SessionOverviewApproval } from '../../../src/contracts';
 import {
@@ -15,6 +15,7 @@ import {
 import { fromSlice, sliceDecorations, slicedDocumentHandle, type SourceSlice } from '../components/markdown/source-slice';
 import { Icon } from '../components/icons/Icon';
 import { appTip } from '../components/shared/AppHoverTips';
+import { Composer } from '../components/shared/Composer';
 import { ContextualAction } from '../components/shared/ContextualAction';
 import { DetailPaneIconAction } from '../components/shared/DetailPaneIconAction';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
@@ -32,11 +33,11 @@ import { linkifyResourceRefs } from '../resource-refs';
 import { BRIEFING_MARKDOWN_PREVIEW, BriefingDirectiveControls } from '../views/feedback/BriefingDirectiveControls';
 import './session-lists.css';
 
-/** Whose move a row is: the user's, the agent's while it waits, nobody's (a note), or settled. */
-type OverviewGroupKey = 'move' | 'waiting' | 'notes' | 'closed';
+/** A rule in force, or whose move a row is: the user's, the agent's while it waits, nobody's (a note), or settled. */
+type OverviewGroupKey = 'rules' | 'move' | 'waiting' | 'notes' | 'closed';
 
-const GROUP_TITLES: Record<OverviewGroupKey, string> = { move: 'Your move', waiting: 'Waiting', notes: 'Notes', closed: 'Closed' };
-const ITEM_GROUP: Record<AgendaItem['kind'], OverviewGroupKey> = { ask: 'move', wait: 'waiting', note: 'notes' };
+const GROUP_TITLES: Record<OverviewGroupKey, string> = { rules: 'Rules', move: 'Your move', waiting: 'Waiting', notes: 'Notes', closed: 'Closed' };
+const ITEM_GROUP: Record<AgendaItem['kind'], OverviewGroupKey> = { rule: 'rules', ask: 'move', wait: 'waiting', note: 'notes' };
 
 function itemGroup(item: AgendaItem): OverviewGroupKey {
   return item.state.status === 'closed' ? 'closed' : ITEM_GROUP[item.kind];
@@ -273,6 +274,14 @@ function ItemRow({ item, expanded, onToggle, review }: {
   item: AgendaItem; expanded: boolean; onToggle(): void; review: OverviewReview;
 }): JSX.Element {
   const closed = item.state.status === 'closed' ? item.state : null;
+  const pinned = item.pinned_at !== null;
+  const [closeLabel, reopenLabel] = item.kind === 'rule' ? ['Withdraw rule', 'Reinstate rule'] : ['Close item', 'Reopen item'];
+  const pin = (
+    <ContextualAction aria-label={pinned ? 'Unpin' : 'Pin'} aria-pressed={pinned} {...appTip(pinned ? 'Unpin' : 'Pin')} disabled={review.busy}
+      onClick={() => void review.act(() => pinAgendaItem(item.id, !pinned)).catch(() => undefined)}>
+      <Icon name={pinned ? 'unpin' : 'pin'} size={14} />
+    </ContextualAction>
+  );
   const row = (title: ReactNode, body: ReactNode) => (
     <ReferenceRow
       className="session-list__row session-overview-list__item"
@@ -286,18 +295,18 @@ function ItemRow({ item, expanded, onToggle, review }: {
           <span className="session-overview-list__chevron" aria-hidden="true"><DisclosureChevronIcon expanded={expanded} /></span>
         </span>
       )}
-      actions={closed ? (
-        <ContextualAction aria-label="Reopen item" {...appTip('Reopen item')} disabled={review.busy}
+      actions={<>{!closed && pin}{closed ? (
+        <ContextualAction aria-label={reopenLabel} {...appTip(reopenLabel)} disabled={review.busy}
           onClick={() => void review.act(() => reopenAgendaItem(item.id)).catch(() => undefined)}>
           <Icon name="restore" size={14} />
         </ContextualAction>
       ) : (
-        <ContextualAction aria-label="Close item" {...appTip('Close item')} disabled={review.busy}
+        <ContextualAction aria-label={closeLabel} {...appTip(closeLabel)} disabled={review.busy}
           onClick={() => void review.act(() => closeAgendaItem(item.id)).catch(() => undefined)}>
           <Icon name="stateDone" size={14} />
         </ContextualAction>
-      )}
-      trailing={<span className="session-list__meta">{itemAge(item)}</span>}
+      )}</>}
+      trailing={<span className="session-list__meta">{pinned && !closed && <Icon name="pin" size={12} label="Pinned" />}{itemAge(item)}</span>}
       detail={closed || body ? <>{closed && <OverviewItemOutcome outcome={closed.outcome} />}{body}</> : undefined}
     />
   );
@@ -341,7 +350,28 @@ function ReminderRow({ reminder }: { reminder: ManagedReminder }): JSX.Element {
 }
 
 /**
- * A session's overview as groups of rows by whose move each is: requests awaiting approval with open `ask` items, then
+ * The user's new rule: its first line is the title, the rest its body, and Enter adds it. Escape or an empty field
+ * leaves the group as it was.
+ */
+function NewRuleRow({ review, target, onDone }: {
+  review: OverviewReview; target: { agenda_id: string } | { session: string }; onDone(): void;
+}): JSX.Element {
+  const [text, setText] = useState('');
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const [title, ...rest] = text.split('\n');
+    if (!title.trim()) { onDone(); return; }
+    void review.act(() => addAgendaRule({ ...target, title: title.trim(), body: rest.join('\n').trim() })).then(onDone).catch(() => undefined);
+  };
+  return (
+    <Composer formId="session-overview-new-rule" className="session-overview-list__new-rule" value={text} onChange={setText}
+      onSubmit={submit} submitKey="enter" placeholder="Rule"
+      send={{ kind: 'send', label: 'Add rule', busy: review.busy, disabled: review.busy || !text.trim() }} />
+  );
+}
+
+/**
+ * A session's overview as groups of rows: the rules in force, always shown, then by whose move each is: requests awaiting approval with open `ask` items, then
  * what the agent waits on (its `wait` items and armed reminders), notes, and closed items, folded at first. Fold state
  * of groups and items is kept in the browser.
  */
@@ -361,7 +391,12 @@ export function SessionOverviewList({ overview, focusItem = null }: {
     fold.reveal(`item:${focused.id}`, false);
     requestAnimationFrame(() => list.current?.querySelector(`[data-overview-item="${focused.ordinal}"]`)?.scrollIntoView({ block: 'nearest' }));
   }, [focused?.id]);
-  const rows: Record<OverviewGroupKey, ReactNode[]> = { move: [], waiting: [], notes: [], closed: [] };
+  const [composing, setComposing] = useState(false);
+  const rows: Record<OverviewGroupKey, ReactNode[]> = { rules: [], move: [], waiting: [], notes: [], closed: [] };
+  if (composing) {
+    rows.rules.push(<NewRuleRow key="new-rule" review={review} target={overview.agenda ? { agenda_id: overview.agenda.id } : { session: review.sessionRef }}
+      onDone={() => setComposing(false)} />);
+  }
   rows.move.push(...overview.approvals.map(approval => <ApprovalRow key={`request:${approval.request_id}`} approval={approval} />));
   rows.waiting.push(...overview.reminders.map(reminder => <ReminderRow key={`reminder:${reminder.id}`} reminder={reminder} />));
   for (const item of overview.items) {
@@ -380,10 +415,14 @@ export function SessionOverviewList({ overview, focusItem = null }: {
       {unsent > 0 && <span className="sidebar-search-filter__badge" aria-hidden="true">{unsent}</span>}
     </DetailPaneIconAction>
   ) : null;
-  const shown = (Object.keys(GROUP_TITLES) as OverviewGroupKey[]).filter(key => rows[key].length > 0);
-  const groups: ReferenceGroup[] = shown.map((key, index) => ({
-    key: `group:${key}`, title: GROUP_TITLES[key], rows: rows[key], foldedByDefault: key === 'closed',
-    actions: index === 0 ? send : undefined,
+  const addRule = (
+    <DetailPaneIconAction label="Add rule" aria-pressed={composing} onClick={() => setComposing(current => !current)}>
+      <Icon name="add" />
+    </DetailPaneIconAction>
+  );
+  const groups: ReferenceGroup[] = (Object.keys(GROUP_TITLES) as OverviewGroupKey[]).map(key => ({
+    key: `group:${key}`, title: GROUP_TITLES[key], rows: rows[key], foldedByDefault: key === 'closed', keepWhenEmpty: key === 'rules',
+    actions: key === 'rules' ? <>{addRule}{send}</> : undefined,
   }));
   return (
     <div className="session-overview-list" ref={list}>

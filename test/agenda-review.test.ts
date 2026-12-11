@@ -173,4 +173,32 @@ describe("agenda item review", () => {
     expect(woken).toEqual([]);
     expect((await comment(1, "idle", "now")).status).toBe(201);
   });
+
+  it("lets the user add, confirm, change and withdraw a rule, and tells the session each time with its full text, without a wake", async () => {
+    const added = await user("/rules", { session: SESSION, title: "Run the suite first", body: "Always, before a commit." });
+    expect(added.status).toBe(201);
+    expect(added.body.item).toMatchObject({ ordinal: 1, kind: "rule", author: { kind: "user" } });
+    await call("POST", "/api/agenda/items", { kind: "rule", title: "Ask before deploying", quote: "ask me before you deploy" }, agent);
+    expect((await item(2)).author).toEqual({ kind: "agent", agent_ref: `agent:claude:${SESSION}:${SESSION}` });
+
+    const confirmed = await call("PATCH", `/api/agenda/items/agenda-item:${(await item(2)).id}`, { body: "ask me before you deploy" });
+    expect(confirmed.body.item).toMatchObject({ author: { kind: "user" }, body: "ask me before you deploy" });
+    await call("PATCH", `/api/agenda/items/agenda-item:${(await item(1)).id}`, { body: "Always, before a push." });
+    await user("/items/1/close", {});
+    expect((await call("PATCH", `/api/agenda/items/agenda-item:${(await item(1)).id}`, { body: "Never." })).body.code).toBe("item_state_conflict");
+
+    expect(notices().map((notice) => [notice.subject_kind, notice.text])).toEqual([
+      ["agenda_rule", "Mandible: the user added this rule of the session's agenda:\nrule 1: Run the suite first\n  Always, before a commit."],
+      ["agenda_rule", "Mandible: the user confirmed this rule of the session's agenda:\nrule 2: Ask before deploying\n  ask me before you deploy"],
+      ["agenda_rule", "Mandible: the user changed this rule of the session's agenda:\nrule 1: Run the suite first\n  Always, before a push."],
+      ["agenda_rule", "Mandible: the user withdrew this rule of the session's agenda:\nrule 1: Run the suite first\n  Always, before a push."],
+    ]);
+    expect(woken).toEqual([]);
+  });
+
+  it("refuses the user's edit of anything but a rule's text, and a rule's add to an agent", async () => {
+    await add("ask", "Stop the idle host?");
+    expect((await call("PATCH", `/api/agenda/items/agenda-item:${(await item(1)).id}`, { title: "Stop it?" })).body.code).toBe("user_required");
+    expect((await call("POST", "/api/agenda/rules", { session: SESSION, title: "x", body: "" }, agent)).status).toBe(403);
+  });
 });

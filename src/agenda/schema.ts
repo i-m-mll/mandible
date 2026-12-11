@@ -5,6 +5,36 @@ export const immutable = (table: string, what: string) => [
 ];
 
 /**
+ * An agenda's items. An agent authors any kind; the user authors only rules,
+ * which are the user's standing instructions for the work. A pinned item comes
+ * first within its group.
+ */
+const agendaItemsTable = (name: string) => `CREATE TABLE ${name} (
+    id TEXT PRIMARY KEY,
+    agenda_id TEXT NOT NULL REFERENCES agendas(id) ON DELETE RESTRICT,
+    ordinal INTEGER NOT NULL CHECK(ordinal > 0),
+    kind TEXT NOT NULL CHECK(kind IN ('ask', 'wait', 'note', 'rule')),
+    title TEXT NOT NULL CHECK(trim(title) != ''),
+    body TEXT NOT NULL,
+    author_kind TEXT NOT NULL CHECK(author_kind IN ('agent', 'user')),
+    author_agent_ref TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    pinned_at INTEGER,
+    closed_at INTEGER,
+    outcome TEXT,
+    closed_by_kind TEXT CHECK(closed_by_kind IN ('agent', 'user')),
+    closed_by_agent_ref TEXT,
+    UNIQUE(agenda_id, ordinal),
+    CHECK((author_kind = 'agent' AND author_agent_ref IS NOT NULL AND author_agent_ref != '')
+      OR (author_kind = 'user' AND author_agent_ref IS NULL AND kind = 'rule')),
+    CHECK((closed_at IS NULL AND outcome IS NULL AND closed_by_kind IS NULL AND closed_by_agent_ref IS NULL)
+      OR (closed_at IS NOT NULL AND outcome IS NOT NULL AND trim(outcome) != ''
+        AND ((closed_by_kind = 'agent' AND closed_by_agent_ref IS NOT NULL AND closed_by_agent_ref != '')
+          OR (closed_by_kind = 'user' AND closed_by_agent_ref IS NULL))))
+  )`;
+
+/**
  * Agendas, the sessions attached to them, their items, the items' moves, and
  * the review round owner that reviews one version of an item.
  *
@@ -30,27 +60,7 @@ export const AGENDA_SCHEMA = {
     agenda_id TEXT NOT NULL REFERENCES agendas(id) ON DELETE RESTRICT,
     since INTEGER NOT NULL
   )`,
-    // `rule` is reserved for the user's standing instructions; the item contract does not offer it yet.
-    `CREATE TABLE agenda_items (
-    id TEXT PRIMARY KEY,
-    agenda_id TEXT NOT NULL REFERENCES agendas(id) ON DELETE RESTRICT,
-    ordinal INTEGER NOT NULL CHECK(ordinal > 0),
-    kind TEXT NOT NULL CHECK(kind IN ('ask', 'wait', 'note', 'rule')),
-    title TEXT NOT NULL CHECK(trim(title) != ''),
-    body TEXT NOT NULL,
-    author_agent_ref TEXT NOT NULL CHECK(author_agent_ref != ''),
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    closed_at INTEGER,
-    outcome TEXT,
-    closed_by_kind TEXT CHECK(closed_by_kind IN ('agent', 'user')),
-    closed_by_agent_ref TEXT,
-    UNIQUE(agenda_id, ordinal),
-    CHECK((closed_at IS NULL AND outcome IS NULL AND closed_by_kind IS NULL AND closed_by_agent_ref IS NULL)
-      OR (closed_at IS NOT NULL AND outcome IS NOT NULL AND trim(outcome) != ''
-        AND ((closed_by_kind = 'agent' AND closed_by_agent_ref IS NOT NULL AND closed_by_agent_ref != '')
-          OR (closed_by_kind = 'user' AND closed_by_agent_ref IS NULL))))
-  )`,
+    agendaItemsTable("agenda_items"),
     `CREATE TABLE agenda_item_moves (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     item_id TEXT NOT NULL REFERENCES agenda_items(id) ON DELETE RESTRICT,
@@ -67,6 +77,7 @@ export const AGENDA_SCHEMA = {
       OR (moved_by_kind = 'user' AND moved_by_agent_ref IS NULL))
   )`,
   ],
+  agendaItems: agendaItemsTable,
   objects: [
     "CREATE INDEX idx_agenda_attachments_session ON agenda_attachments(provider, provider_session_id, seq)",
     "CREATE INDEX idx_agenda_attachments_agenda ON agenda_attachments(agenda_id, seq)",

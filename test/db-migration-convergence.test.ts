@@ -780,3 +780,23 @@ describe("v294 agendas", () => {
     }
   });
 });
+
+describe("v295 agenda rules and pins", () => {
+  it("keeps every item an agent's, unpinned, with its review round", () => {
+    const db = migrateFixtureThrough(294);
+    try {
+      db.prepare("INSERT INTO agendas (id, name, last_ordinal, created_at) VALUES ('agenda-a', NULL, 1, 1)").run();
+      db.prepare(`INSERT INTO agenda_items (id, agenda_id, ordinal, kind, title, body, author_agent_ref, created_at, updated_at)
+        VALUES ('item-a1', 'agenda-a', 1, 'ask', 'First', '', 'agent:claude:s:s', 1, 2)`).run();
+      db.prepare("INSERT INTO review_rounds (id, owner_kind, agenda_item_id) VALUES ('round-a1', 'agenda_item', 'item-a1')").run();
+      migrate(db);
+
+      expect(db.prepare("SELECT id, title, author_kind, author_agent_ref, pinned_at, updated_at FROM agenda_items").all())
+        .toEqual([{ id: "item-a1", title: "First", author_kind: "agent", author_agent_ref: "agent:claude:s:s", pinned_at: null, updated_at: 2 }]);
+      expect(db.prepare("SELECT agenda_item_id FROM review_rounds").all()).toEqual([{ agenda_item_id: "item-a1" }]);
+      expect(db.pragma("foreign_key_check")).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+});
