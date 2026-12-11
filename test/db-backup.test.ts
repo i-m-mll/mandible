@@ -65,6 +65,29 @@ describe("mandible db backup", () => {
     expect(fs.existsSync(result.file)).toBe(false);
   });
 
+  it("with --output, replaces the file at the path with an uncompressed copy including the WAL, retaining nothing", () => {
+    const setup = ledger();
+    const output = path.join(setup.home, "export", "mandible.db");
+    fs.mkdirSync(path.dirname(output));
+    fs.writeFileSync(output, "previous export");
+    const run = dbCommand(setup, "backup", "--output", output, "--json");
+    expect(run.status, run.stderr).toBe(0);
+    expect(JSON.parse(run.stdout).file).toBe(output);
+    const copy = new SqliteDatabase(output, { readonly: true });
+    open.push(copy);
+    expect(copy.prepare("select body from note order by rowid").all()).toEqual([{ body: "checkpointed" }, { body: "in-wal" }]);
+    expect(fs.readdirSync(path.dirname(output))).toEqual(["mandible.db"]);
+    expect(fs.existsSync(path.join(setup.home, "backups"))).toBe(false);
+  });
+
+  it("with --output into a missing directory, fails with a message and writes nothing", () => {
+    const setup = ledger();
+    const run = dbCommand(setup, "backup", "--output", path.join(setup.home, "missing", "mandible.db"));
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toMatch(/^Error: .*missing/m);
+    expect(fs.existsSync(path.join(setup.home, "missing"))).toBe(false);
+  });
+
   it("refuses a label that is not lowercase hyphenated words, writing nothing", () => {
     const setup = ledger();
     for (const label of ["../escape", "Label", "two words", "trailing-"]) {

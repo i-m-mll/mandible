@@ -63,8 +63,8 @@ const V287 = {
   ],
 } as const;
 
-/** The v294 agenda item shape, frozen: every item authored by an agent, and no pin. */
-const V294_AGENDA_ITEMS = `CREATE TABLE agenda_items (
+/** The v295 agenda item shape, frozen: every item authored by an agent, and no pin. */
+const V295_AGENDA_ITEMS = `CREATE TABLE agenda_items (
     id TEXT PRIMARY KEY,
     agenda_id TEXT NOT NULL REFERENCES agendas(id) ON DELETE RESTRICT,
     ordinal INTEGER NOT NULL CHECK(ordinal > 0),
@@ -131,12 +131,12 @@ function moveItemsOntoAgendas(db: Db): void {
   }
   for (const statement of [
     "PRAGMA legacy_alter_table = ON",
-    AGENDA_SCHEMA.reviewRounds("review_rounds__v294"),
-    `INSERT INTO review_rounds__v294 (${REVIEW_ROUNDS_COLUMNS}, agenda_item_id)
+    AGENDA_SCHEMA.reviewRounds("review_rounds__v295"),
+    `INSERT INTO review_rounds__v295 (${REVIEW_ROUNDS_COLUMNS}, agenda_item_id)
       SELECT id, CASE owner_kind WHEN 'overview_item' THEN 'agenda_item' ELSE owner_kind END, briefing_round_id, request_id,
         standing_document_key, overview_item_id FROM review_rounds`,
     "DROP TABLE review_rounds",
-    "ALTER TABLE review_rounds__v294 RENAME TO review_rounds",
+    "ALTER TABLE review_rounds__v295 RENAME TO review_rounds",
     ...AGENDA_SCHEMA.reviewRoundObjects,
     "PRAGMA legacy_alter_table = OFF",
     "DROP TABLE session_overview_items",
@@ -154,34 +154,34 @@ function moveItemsOntoAgendas(db: Db): void {
 
 /** Session overview items become agenda items, on one agenda per session. */
 export const AGENDAS_MIGRATION: Migration = {
-  version: 294,
+  version: 295,
   name: "agendas",
   backup: true,
   requires_foreign_keys_off: true,
   statements: [
-    ...AGENDA_SCHEMA.tables.map((statement) => statement === AGENDA_SCHEMA.agendaItems("agenda_items") ? V294_AGENDA_ITEMS : statement),
+    ...AGENDA_SCHEMA.tables.map((statement) => statement === AGENDA_SCHEMA.agendaItems("agenda_items") ? V295_AGENDA_ITEMS : statement),
     ...AGENDA_SCHEMA.objects,
   ],
   apply: moveItemsOntoAgendas,
 };
 
-const V294_ITEM_COLUMNS = `id, agenda_id, ordinal, kind, title, body, created_at, updated_at, closed_at, outcome, closed_by_kind,
+const V295_ITEM_COLUMNS = `id, agenda_id, ordinal, kind, title, body, created_at, updated_at, closed_at, outcome, closed_by_kind,
   closed_by_agent_ref`;
 
 /** Agenda items gain the user as an author, for rules, and a pin; every existing item was an agent's. */
 export const AGENDA_RULES_PINS_MIGRATION: Migration = {
-  version: 295,
+  version: 296,
   name: "agenda_rules_pins",
   backup: true,
   requires_foreign_keys_off: true,
   statements: [
     // Review rounds and item moves reference agenda_items by name.
     "PRAGMA legacy_alter_table = ON",
-    AGENDA_SCHEMA.agendaItems("agenda_items__v295"),
-    `INSERT INTO agenda_items__v295 (${V294_ITEM_COLUMNS}, author_kind, author_agent_ref)
-      SELECT ${V294_ITEM_COLUMNS}, 'agent', author_agent_ref FROM agenda_items`,
+    AGENDA_SCHEMA.agendaItems("agenda_items__v296"),
+    `INSERT INTO agenda_items__v296 (${V295_ITEM_COLUMNS}, author_kind, author_agent_ref)
+      SELECT ${V295_ITEM_COLUMNS}, 'agent', author_agent_ref FROM agenda_items`,
     "DROP TABLE agenda_items",
-    "ALTER TABLE agenda_items__v295 RENAME TO agenda_items",
+    "ALTER TABLE agenda_items__v296 RENAME TO agenda_items",
     "PRAGMA legacy_alter_table = OFF",
   ],
 };

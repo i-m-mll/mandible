@@ -18,7 +18,7 @@ function sendMessageError(res: ResponseLike, error: MessageError): void {
   sendJson(res, MESSAGE_ERROR_STATUS[error.code], error);
 }
 
-/** How long `POST /api/messages` waits for the wake decision and attempt before it answers. */
+/** How long `POST /api/messages` waits for the wake and, once one is sent, for the message's delivery before it answers. */
 export const SEND_REACH_WAIT_MS = 3_000;
 
 export interface NoticeWakeOptions {
@@ -46,7 +46,8 @@ export function registerNoticeRoutes(server: RouteRegistrar, notices: NoticeLog,
       return;
     }
     if (route) reconciler.register(caller.session_id, route, "hook");
-    reconciler.heard(caller.provider, caller.session_id);
+    // Mandible records no execution state for Antigravity, so its turn-start hook stands for it.
+    if (caller.provider === "antigravity" && event === "turn_start") reconciler.turnStarted(caller.provider, caller.session_id);
     sendJson(res, 200, { notices: collectFor(db, notices, agenda, caller, event) });
   }, { operation: { id: "post:/api/notices/collect", effects: ["ledger:write"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
@@ -64,10 +65,19 @@ export function registerNoticeRoutes(server: RouteRegistrar, notices: NoticeLog,
       (requestId) => notices.answeringMainThread(requestId))).immediate();
     if (!sent.ok) { sendMessageError(res, sent.error); return; }
     const recipient = recipientSession(sent.value.recipient_agent_ref)!;
+    const deadline = performance.now() + sendWait;
     await within(reconciler.evaluate(recipient.provider, recipient.session_id), sendWait);
-    const current = getMessage(db, sent.value.id);
-    if (!current.ok) throw new Error(`Message ${sent.value.id} vanished after it was stored.`);
-    sendJson(res, 201, { message: current.value });
+    const current = () => {
+      const found = getMessage(db, sent.value.id, reconciler.now());
+      if (!found.ok) throw new Error(`Message ${sent.value.id} vanished after it was stored.`);
+      return found.value;
+    };
+    let message = current();
+    if (message.reach.kind === "wake_sent") {
+      await notices.awaitDelivery(sent.value.id, deadline - performance.now());
+      message = current();
+    }
+    sendJson(res, 201, { message });
   }, { operation: { id: "post:/api/messages", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
 
   server.get("/api/messages", (req, res) => {
@@ -75,11 +85,11 @@ export function registerNoticeRoutes(server: RouteRegistrar, notices: NoticeLog,
     if (!query.success) { sendJson(res, 400, { error: "invalid_request", issues: query.error.issues }); return; }
     const caller = exactAgentRef(currentRequestOrigin());
     if (!caller) { sendJson(res, 409, { code: "agent_identity_required", error: "Listing messages requires an exact calling agent." }); return; }
-    sendJson(res, 200, { agent_ref: caller, messages: listMessages(db, caller, query.data.limit) });
+    sendJson(res, 200, { agent_ref: caller, messages: listMessages(db, caller, query.data.limit, reconciler.now()) });
   }, { operation: { id: "get:/api/messages", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   server.get("/api/messages/:id", (req, res) => {
-    const found = getMessage(db, req.params.id);
+    const found = getMessage(db, req.params.id, reconciler.now());
     if (!found.ok) { sendMessageError(res, found.error); return; }
     sendJson(res, 200, { message: found.value });
   }, { operation: { id: "get:/api/messages/:id", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });

@@ -738,9 +738,32 @@ describe("v293 classified base audits", () => {
   });
 });
 
-describe("v294 agendas", () => {
-  it("gives each session with items one agenda that keeps its numbers, item ids, rounds and notices", () => {
+describe("v294 session wakes record sent and answered", () => {
+  it("turns a woken wake into a sent one, its clearing time into its answer, and keeps failures and attempts in flight", () => {
     const db = migrateFixtureThrough(293);
+    try {
+      const insert = db.prepare(`INSERT INTO session_wakes (id, provider, session_id, attempted_at, finished_at, outcome, error, cleared_at)
+        VALUES (?, 'claude', 's1', ?, ?, ?, ?, ?)`);
+      insert.run("answered", 1, 2, "woken", null, 3);
+      insert.run("unanswered", 4, 5, "woken", null, null);
+      insert.run("failed", 6, 7, "entry_point_failed", "exited 1", null);
+      insert.run("in-flight", 8, null, null, null, null);
+      migrate(db);
+      expect(db.prepare("SELECT id, outcome, error, finished_at, answered_at FROM session_wakes ORDER BY attempted_at").all()).toEqual([
+        { id: "answered", outcome: "sent", error: null, finished_at: 2, answered_at: 3 },
+        { id: "unanswered", outcome: "sent", error: null, finished_at: 5, answered_at: null },
+        { id: "failed", outcome: "entry_point_failed", error: "exited 1", finished_at: 7, answered_at: null },
+        { id: "in-flight", outcome: null, error: null, finished_at: null, answered_at: null },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("v295 agendas", () => {
+  it("gives each session with items one agenda that keeps its numbers, item ids, rounds and notices", () => {
+    const db = migrateFixtureThrough(294);
     try {
       const item = db.prepare(`INSERT INTO session_overview_items (id, provider, provider_session_id, ordinal, kind, title, body,
         author_agent_ref, created_at, updated_at, closed_at, outcome, closed_by_kind) VALUES (?, ?, ?, ?, ?, ?, '', 'agent:claude:s:s', ?, ?, ?, ?, ?)`);
@@ -781,9 +804,9 @@ describe("v294 agendas", () => {
   });
 });
 
-describe("v295 agenda rules and pins", () => {
+describe("v296 agenda rules and pins", () => {
   it("keeps every item an agent's, unpinned, with its review round", () => {
-    const db = migrateFixtureThrough(294);
+    const db = migrateFixtureThrough(295);
     try {
       db.prepare("INSERT INTO agendas (id, name, last_ordinal, created_at) VALUES ('agenda-a', NULL, 1, 1)").run();
       db.prepare(`INSERT INTO agenda_items (id, agenda_id, ordinal, kind, title, body, author_agent_ref, created_at, updated_at)

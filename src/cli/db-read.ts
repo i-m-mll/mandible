@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { parseCommand, commandHelp, numberOption, flagOption } from "./grammar.js";
+import { parseCommand, commandHelp, numberOption, flagOption, stringOption } from "./grammar.js";
 import {
   DEFAULT_ROW_LIMIT,
   ledgerInfo,
@@ -9,19 +9,20 @@ import {
   runReadOnlyQuery,
   type ReadOnlyLedger,
 } from "../db-read.js";
-import { takeLedgerBackup, unpackLedgerBackup } from "../ledger-backups.js";
+import { takeLedgerBackup, unpackLedgerBackup, writeLedgerCopy } from "../ledger-backups.js";
 
 function usage(): void { process.stderr.write(commandHelp(["db"])); }
 
 interface Args {
   positional: string[];
+  output: string | undefined;
   json: boolean;
   limit: number;
 }
 
 function parseArgs(argv: string[], command: string): Args {
   const parsed = parseCommand(["db", command], argv);
-  return { positional: parsed.positionals, json: flagOption(parsed, "json"), limit: numberOption(parsed, "limit") ?? DEFAULT_ROW_LIMIT };
+  return { positional: parsed.positionals, output: stringOption(parsed, "output"), json: flagOption(parsed, "json"), limit: numberOption(parsed, "limit") ?? DEFAULT_ROW_LIMIT };
 }
 
 function printJson(value: unknown): void {
@@ -93,7 +94,7 @@ async function main(): Promise<void> {
         break;
       }
       case "backup": {
-        const backup = takeLedgerBackup(ledger.db, args.positional[0]!);
+        const backup = args.output === undefined ? takeLedgerBackup(ledger.db, args.positional[0]!) : writeLedgerCopy(ledger.db, args.output);
         if (args.json) {
           printJson({ database: ledger.path, ...backup });
           break;

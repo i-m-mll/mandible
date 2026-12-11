@@ -32,7 +32,7 @@ const LINK_STORED_NOTICES = `INSERT INTO agenda_submission_notices (submission_i
   WHERE n.subject_kind = 'agenda_submission'`;
 
 export const AGENDA_SUBMISSION_NOTICES_MIGRATION: Migration = {
-  version: 296,
+  version: 297,
   name: "agenda_submission_notices",
   statements: [...AGENDA_SUBMISSION_NOTICES, LINK_STORED_NOTICES],
 };
@@ -47,7 +47,7 @@ export const SUBMISSION_EVIDENCE_INDEX = `CREATE UNIQUE INDEX uq_briefing_submis
 
 /** Agendas gain the signed property, every existing agenda unsigned, and one statement can attest several submissions. */
 export const SIGNED_AGENDAS_MIGRATION: Migration = {
-  version: 297,
+  version: 298,
   name: "signed_agendas",
   statements: [...AGENDA_SCHEMA.signed, "DROP INDEX uq_briefing_submissions_attestation_evidence", SUBMISSION_EVIDENCE_INDEX],
 };

@@ -42,18 +42,18 @@ const KEPT_COLUMNS = `id, subject_kind, issue_id, incident_id, incident_telemetr
  * `started`, and agenda items become a subject.
  */
 export const AGENT_DISPATCH_STARTERS_MIGRATION: Migration = {
-  version: 298,
+  version: 299,
   name: "agent_dispatch_starters",
   backup: true,
   requires_foreign_keys_off: true,
   statements: [
     // Incident workflow events reference agent_dispatch_events by name.
     "PRAGMA legacy_alter_table = ON",
-    agentDispatchEventsTable("agent_dispatch_events__v298"),
-    `INSERT INTO agent_dispatch_events__v298 (${KEPT_COLUMNS}, status)
+    agentDispatchEventsTable("agent_dispatch_events__v299"),
+    `INSERT INTO agent_dispatch_events__v299 (${KEPT_COLUMNS}, status)
       SELECT ${KEPT_COLUMNS}, CASE status WHEN 'dispatched' THEN 'started' ELSE status END FROM agent_dispatch_events`,
     "DROP TABLE agent_dispatch_events",
-    "ALTER TABLE agent_dispatch_events__v298 RENAME TO agent_dispatch_events",
+    "ALTER TABLE agent_dispatch_events__v299 RENAME TO agent_dispatch_events",
     "PRAGMA legacy_alter_table = OFF",
     ...AGENT_DISPATCH_EVENT_INDEXES,
   ],

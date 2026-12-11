@@ -10,7 +10,8 @@ import { RequestQueue } from "../src/request-queue.js";
 import { migrate, openDb, setDb, type Db } from "../src/db.js";
 import type { MessageReach, MessageView } from "../src/notices/messages.js";
 import { createOutcomeReporter } from "../src/notices/report.js";
-import { WakeReconciler, WAKE_HOLD_MS } from "../src/notices/wake/reconciler.js";
+import { latestWakeAttempt, unansweredWakeTask, WakeReconciler, wakeState, WAKE_HOLD_MS } from "../src/notices/wake/reconciler.js";
+import { openDaemonIncident } from "../src/operational-incidents.js";
 import { WakeRouteStore } from "../src/notices/wake/routes.js";
 import type { RegisteredRoute, Result, WakeExecutor, WakeFailure, WakeProvider, WakeTarget } from "../src/notices/wake/types.js";
 import { agendaState } from "./helpers/agenda-state.js";
@@ -30,9 +31,10 @@ type Answer = Result<void, WakeFailure> | "pending";
 
 let db: Db, queue: RequestQueue, router: Router, routes: WakeRouteStore, reconciler: WakeReconciler;
 let calls: WakeTarget[], answer: Answer, release: () => void, clock: number, logs: string[], root: string;
-let stopWatch: () => void;
+let stopWatch: () => void, afterWake: (() => Promise<void>) | null;
 
-function setup(sendWaitMs?: number): void {
+/** `sendWaitMs` defaults to 0, so a send answers as soon as the fake executor returns. */
+function setup(sendWaitMs = 0): void {
   db = createMigratedDb(); setDb(db);
   const user = getOperator(db)!;
   queue = new RequestQueue({ db, outcomeReporter: createOutcomeReporter(db) });
@@ -40,6 +42,7 @@ function setup(sendWaitMs?: number): void {
   routes = new WakeRouteStore();
   const executor: WakeExecutor = (target) => {
     calls.push(target);
+    if (afterWake) setTimeout(afterWake, 0);
     if (answer !== "pending") return Promise.resolve(answer);
     return new Promise((resolve) => { release = () => resolve({ ok: true, value: undefined }); });
   };
@@ -53,10 +56,10 @@ function setup(sendWaitMs?: number): void {
       credential_id: null, effect_ceiling: PRODUCTION_EFFECTS }), mode: () => "strict", recordUnattributedWrite: () => undefined },
     registerWakeRoute: (identity, route) => reconciler.registerFromCommand(identity, route),
   });
-  registerNoticeRoutes(router, queue.notices!, db, { reconciler, ...(sendWaitMs === undefined ? {} : { send_wait_ms: sendWaitMs }) }, agendaState(db));
+  registerNoticeRoutes(router, queue.notices!, db, { reconciler, send_wait_ms: sendWaitMs }, agendaState(db));
 }
 
-beforeEach(() => { calls = []; answer = { ok: true, value: undefined }; clock = 1_000_000; logs = []; });
+beforeEach(() => { calls = []; answer = { ok: true, value: undefined }; clock = 1_000_000; logs = []; afterWake = null; });
 afterEach(async () => {
   await reconciler.settled(); stopWatch(); await queue.dispose(); db.close();
   fs.rmSync(root, { recursive: true, force: true });
@@ -65,10 +68,10 @@ afterEach(async () => {
 const SESSION = "s1", MAIN = "agent:claude:s1:s1";
 
 /** A hook observation, as the execution outbox applies it. */
-async function observe(event: string, provider: "claude" | "codex" = "claude", session = SESSION): Promise<void> {
+async function observe(event: string, provider: "claude" | "codex" = "claude", session = SESSION, agentId?: string): Promise<void> {
   clock += 1;
-  const applied = applyExecutionEnvelope(new SessionExecutionStore(db),
-    { provider, session_id: session, hook_event_name: event, ...(event === "SessionStart" ? { source: "startup" } : {}) }, clock);
+  const applied = applyExecutionEnvelope(new SessionExecutionStore(db), { provider, session_id: session, hook_event_name: event,
+    ...(event === "SessionStart" ? { source: "startup" } : {}), ...(agentId ? { agent_id: agentId } : {}) }, clock);
   expect(applied.ok).toBe(true);
   await reconciler.settled();
 }
@@ -83,10 +86,10 @@ async function status(id: string): Promise<MessageReach> {
   expect(response.status).toBe(200);
   return (response.body as { message: MessageView }).message.reach;
 }
-async function collect(provider: string, session: string, route?: RegisteredRoute): Promise<string[]> {
+async function collect(provider: string, session: string, route?: RegisteredRoute, agentId?: string): Promise<string[]> {
   clock += 1;
   const response = await router.invoke({ method: "POST", url: "/api/notices/collect",
-    body: { provider, session_id: session, event: "step", ...(route ? { route } : {}) } });
+    body: { provider, session_id: session, event: "step", ...(route ? { route } : {}), ...(agentId ? { agent_id: agentId } : {}) } });
   expect(response.status, JSON.stringify(response.body)).toBe(200);
   const ids = (response.body as { notices: Array<{ id: string }> }).notices.map((notice) => notice.id);
   if (ids.length) expect((await router.invoke({ method: "POST", url: "/api/notices/delivered", body: { ids } })).status).toBe(200);
@@ -96,13 +99,43 @@ async function collect(provider: string, session: string, route?: RegisteredRout
 describe("the reconciler", () => {
   beforeEach(() => setup());
 
-  it("wakes a stopped session once for three messages, and again once a hook call answers the wake", async () => {
+  it("wakes a stopped session once for three messages, and again once the wake's turn has begun and ended", async () => {
     await observe("UserPromptSubmit"); await observe("Stop");
     await send(); await send(); await send();
     expect(calls.map((call) => [call.provider, call.session_id])).toEqual([["claude", SESSION]]);
+    await observe("UserPromptSubmit");
     await collect("claude", SESSION);
+    await observe("Stop");
     await send();
     expect(calls).toHaveLength(2);
+  });
+
+  it("is neither answered nor released by a hook call that is not the main thread's turn start", async () => {
+    await observe("Stop");
+    const message = await send();
+    await collect("claude", SESSION, undefined, "child");
+    await observe("UserPromptSubmit", "claude", SESSION, "child");
+    await send();
+    expect(calls).toHaveLength(1);
+    expect((await status(message.id)).kind).toBe("wake_sent");
+  });
+
+  it("raises one incident when a provider's last three wakes started no turn, and resolves it when one does", async () => {
+    const open = () => openDaemonIncident(db, unansweredWakeTask("claude"));
+    const incidents = () => (db.prepare("SELECT count(*) AS n FROM operational_incidents WHERE task = ?")
+      .get(unansweredWakeTask("claude")) as { n: number }).n;
+    await observe("Stop");
+    for (let wake = 1; wake <= 3; wake += 1) { await send(); clock += WAKE_HOLD_MS; }
+    expect(open()).toBeNull();
+    await send();
+    expect(open()).not.toBeNull();
+    clock += WAKE_HOLD_MS;
+    await send();
+    expect(calls).toHaveLength(5);
+    expect(incidents()).toBe(1);
+    await observe("UserPromptSubmit");
+    expect(open()).toBeNull();
+    expect(incidents()).toBe(1);
   });
 
   it("wakes again once an unanswered wake is older than the hold", async () => {
@@ -206,7 +239,7 @@ describe("routes", () => {
 describe("reach", () => {
   it.each<[string, (message: () => Promise<MessageView>) => Promise<MessageReach>, MessageReach["kind"], number | undefined]>([
     ["working", async (sent) => { await observe("UserPromptSubmit"); return (await sent()).reach; }, "working", undefined],
-    ["woken", async (sent) => { await observe("Stop"); return (await sent()).reach; }, "woken", undefined],
+    ["wake sent", async (sent) => { await observe("Stop"); return (await sent()).reach; }, "wake_sent", undefined],
     ["wake in progress", async (sent) => { answer = "pending"; await observe("Stop"); return (await sent()).reach; }, "wake_in_progress", 0],
     ["not woken", async (sent) => { answer = { ok: false, error: { code: "no_route" } }; await observe("Stop"); return (await sent()).reach; }, "not_woken", undefined],
     ["ended", async (sent) => { await observe("SessionEnd"); return (await sent()).reach; }, "ended", undefined],
@@ -217,17 +250,49 @@ describe("reach", () => {
     const atSend = await arrange(async () => { const message = await send(); id = message.id; return message; });
     expect(atSend.kind).toBe(kind);
     expect((await status(id)).kind).toBe(kind);
-    if (answer === "pending") { release(); await reconciler.settled(); expect((await status(id)).kind).toBe("woken"); }
+    if (answer === "pending") { release(); await reconciler.settled(); expect((await status(id)).kind).toBe("wake_sent"); }
   });
 
-  it("is delivered once the woken turn's hook hands it over, and records the working observation's time", async () => {
+  it("is delivered once the wake's turn begins and its hook hands it over, and the wake reads woken", async () => {
     setup();
     await observe("Stop");
     const message = await send();
     await observe("UserPromptSubmit");
     expect(await status(message.id)).toEqual({ kind: "working", observed_at: clock });
+    expect(wakeState(latestWakeAttempt(db, "claude", SESSION, 0)!, clock)).toEqual({ kind: "woken", answered_at: clock });
     await collect("claude", SESSION);
     expect((await status(message.id)).kind).toBe("delivered");
+  });
+
+  it("is not woken, unanswered, once the wake's window passes with no turn", async () => {
+    setup();
+    await observe("Stop");
+    const message = await send();
+    clock += WAKE_HOLD_MS;
+    expect(await status(message.id)).toEqual({ kind: "not_woken", reason: "unanswered", detail: null });
+  });
+
+  it("is woken for an Antigravity conversation by its turn-start collect alone", async () => {
+    setup();
+    const message = await send("agent:antigravity:c1");
+    expect(message.reach.kind).toBe("wake_sent");
+    clock += 1;
+    expect((await router.invoke({ method: "POST", url: "/api/notices/collect",
+      body: { provider: "antigravity", session_id: "c1", event: "turn_start" } })).status).toBe(200);
+    expect(wakeState(latestWakeAttempt(db, "antigravity", "c1", 0)!, clock).kind).toBe("woken");
+  });
+
+  it("is delivered at send when the wake's turn begins and collects within the wait", async () => {
+    setup(2_000);
+    await observe("Stop");
+    afterWake = async () => { await observe("UserPromptSubmit"); await collect("claude", SESSION); };
+    expect((await send()).reach.kind).toBe("delivered");
+  });
+
+  it("is wake sent at send when no turn begins within the wait", async () => {
+    setup(50);
+    await observe("Stop");
+    expect((await send()).reach.kind).toBe("wake_sent");
   });
 });
 
@@ -240,8 +305,9 @@ describe("the CLI", () => {
     CLAUDE_CODE_MESSAGING_SOCKET: CLAUDE_ROUTE.socket, CLAUDE_CODE_MESSAGING_TOKEN: TOKEN, ...extra,
   });
   const reaches: MessageReach[] = [
-    { kind: "delivered", at: 1 }, { kind: "working", observed_at: 1 }, { kind: "woken", at: 1 }, { kind: "wake_in_progress", since: 1 },
+    { kind: "delivered", at: 1 }, { kind: "working", observed_at: 1 }, { kind: "wake_sent", at: 1 }, { kind: "wake_in_progress", since: 1 },
     { kind: "not_woken", reason: "entry_point_failed", detail: "exited 1" }, { kind: "not_woken", reason: "no_route", detail: null },
+    { kind: "not_woken", reason: "unanswered", detail: null },
     { kind: "ended", observed_at: 1 }, { kind: "unknown" },
   ];
   const message = (reach: MessageReach) => ({ id: "0badc0de-0000", short_id: "0badc0de", sender_agent_ref: null, recipient_agent_ref: MAIN,

@@ -90,6 +90,7 @@ export const KEPT = [
     reason: 'the request key inside attribution evidence details and a signed review statement\'s owner: recorded, partly signed, and read and written by the installed and the next runtime in both directions during a self-update' },
   { files: /^test\/app-rail-order\.test\.ts$/, pattern: /'auth', 'work'/g, reason: 'a rail order saved under retired tab ids' },
   { files: /^test\//, pattern: /\bharness\.auth\b/g, reason: 'the ClientAuthenticator of test/helpers/operator-cli-rig.ts' },
+  { files: /^(?:src\/notices\/wake\/claude\.ts|test\/wake-claude\.test\.ts)$/, pattern: /\bauth line\b|type(?: ===|:) "auth"|"type":"auth"/g, reason: 'the auth line of Claude Code\'s inbox socket wire format' },
 ];
 
 export function keptSpans(file, text, rules = KEPT) {
