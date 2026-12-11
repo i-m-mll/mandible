@@ -74,7 +74,7 @@ async function deliver(session: string) {
 /** The user answers the ask and sends everything pending on `session`'s agenda. */
 async function answerAndSend(session: string, ordinal: number) {
   const current = await item(session, ordinal);
-  expect((await call("POST", `/api/agenda/items/${current.id}/answers`, { round_id: current.round_id, key: "go",
+  expect((await call("POST", `/api/agenda/items/agenda-item:${current.id}/answers`, { round_id: current.round_id, key: "go",
     mutation: { operation: "set", expected_response_event_id: null, value: { verdict: "keep" } } })).status).toBe(201);
   const pending = (await agendaItems(session)).flatMap((entry) => entry.review.pending);
   expect((await call("POST", "/api/agenda/submit", { pending })).status).toBe(201);
@@ -131,7 +131,7 @@ describe("agenda item positions", () => {
     await call("POST", "/api/agenda/items/1/close", { outcome: "done" }, A);
     const settled = await item(A, 1);
     await call("POST", "/api/agenda/take", { named: "harness-review" }, A);
-    const reopened = await call("POST", `/api/agenda/items/${settled.id}/reopen`);
+    const reopened = await call("POST", `/api/agenda/items/agenda-item:${settled.id}/reopen`);
     expect(reopened.body.item).toMatchObject({ agenda_id: settled.agenda_id, position: "orphaned" });
   });
 });
@@ -226,7 +226,7 @@ describe("cross-session read and nav count", () => {
     await add(B, "ask", "B's question", ASK);
     for (const [session, ordinal] of [[A, 1], [A, 2], [B, 1]] as const) {
       const current = await item(session, ordinal);
-      await call("POST", `/api/agenda/items/${current.id}/answers`, { round_id: current.round_id, key: "go",
+      await call("POST", `/api/agenda/items/agenda-item:${current.id}/answers`, { round_id: current.round_id, key: "go",
         mutation: { operation: "set", expected_response_event_id: null, value: { verdict: "keep" } } });
     }
     const pending = [...await agendaItems(A), ...await agendaItems(B)].flatMap((entry) => entry.review.pending);

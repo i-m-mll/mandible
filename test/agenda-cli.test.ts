@@ -85,7 +85,7 @@ describe("mandible agenda and show", () => {
 
   it("addresses `show` by an agenda-item ref and prints the item's ref", async () => {
     const item = { id: "a1b2c3d4-0000-4000-8000-000000000000", short_id: "a1b2c3d4", ordinal: 7, kind: "ask", title: "Stop the host?",
-      body: "", author_agent_ref: "agent:claude:s1:s1", created_at: 0, updated_at: 0, state: { status: "open" } };
+      body: "", author_agent_ref: "agent:claude:s1:s1", created_at: 0, updated_at: 0, state: { status: "open" }, position: "your_move" };
     const daemon = await startStubDaemon(() => ({ body: { item, submissions: [], moves: [] } }));
     try {
       const result = await runCli(["agenda", "show", "agenda-item:a1b2c3d4"], { env: daemon.env });
