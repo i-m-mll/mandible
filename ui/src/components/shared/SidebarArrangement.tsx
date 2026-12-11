@@ -491,6 +491,8 @@ export function reorderProjects(order: SidebarOrder, view: SidebarPinView, visib
   }, view, sidebarGroupOrderKey('project'), null));
 }
 
+const NO_PINS: readonly string[] = [];
+
 type ArrangementOptions<T> = {
   view: SidebarPinView;
   /** The entity's declaration, whose grouping fields become Group-by choices. */
@@ -504,6 +506,11 @@ type ArrangementOptions<T> = {
   emptyGroups?: readonly string[];
   /** Rows that come first in their section whatever the sort, such as a draft. */
   first?(row: T): boolean;
+  /**
+   * Pins the entity holds itself rather than the per-user sidebar order: pinned rows come first within their section,
+   * after `first` rows, with no Pinned section, and a row's Pin action toggles the entity's pin.
+   */
+  pin?: { pinned(row: T): boolean; toggle(row: T): void };
   rowLabel(row: T): string;
   /** While searching, nodes cannot be reordered and every row of a capped section shows. */
   searching: boolean;
@@ -530,7 +537,13 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
   const sectionSorts = useSidebarSectionSorts({
     view: options.view, order, declaration: options.declaration as SortDeclaration, viewSort: sort.value, groupBy,
   });
-  const { first } = options;
+  const { pin } = options;
+  const first = useMemo(() => {
+    const { first: lead } = options;
+    if (!pin) return lead;
+    if (!lead) return pin.pinned;
+    return (row: T) => lead(row) || pin.pinned(row);
+  }, [options.first, pin]);
   const rowById = useMemo(() => new Map(options.rows.map((row) => [options.getId(row), row])), [options.getId, options.rows]);
   const categories = useSidebarCategories({
     view: options.view,
@@ -545,7 +558,7 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
     const ordered = orderSidebarSections(arrangeSidebarItems({
       rows: options.rows,
       getId: options.getId,
-      pinnedIds: pins.ids,
+      pinnedIds: pin ? NO_PINS : pins.ids,
       categories: categories.list,
       filtered: options.filtered,
       groupBy,
@@ -556,8 +569,11 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
       emptyGroups: options.emptyGroups,
       groupOrder: sectionSorts.groupOrder,
     }), options.declaration, sectionSorts.resolve);
-    return first ? mapSidebarSectionRows(ordered, (section) => [...section.rows.filter(first), ...section.rows.filter((row) => !first(row))]) : ordered;
-  }, [first, groupBy, options.declaration, options.getId, options.projectLabel, options.emptyGroups, options.filtered, options.rows, order.value.projectOrder, pins.ids, categories.list, projects, sectionSorts.resolve, sectionSorts.groupOrder]);
+    if (!first) return ordered;
+    const lead = options.first;
+    const rank = (row: T) => (lead?.(row) ? 0 : pin?.pinned(row) ? 1 : 2);
+    return mapSidebarSectionRows(ordered, (section) => [0, 1, 2].flatMap((place) => section.rows.filter((row) => rank(row) === place)));
+  }, [first, pin, options.first, groupBy, options.declaration, options.getId, options.projectLabel, options.emptyGroups, options.filtered, options.rows, order.value.projectOrder, pins.ids, categories.list, projects, sectionSorts.resolve, sectionSorts.groupOrder]);
 
   const pinnedRows = sections.find((section) => section.kind === 'pinned')?.rows ?? [];
   const pinnedIds = pinnedRows.map(options.getId);
@@ -596,6 +612,7 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
     disclosure,
     getId: options.getId,
     rowLabel: options.rowLabel,
+    entityPin: pin,
     reference: options.declaration.reference,
     plural: ENTITY_PLURALS[options.declaration.entity],
   };
@@ -730,6 +747,7 @@ export function SidebarArrangedList<T>({
   leading,
   testId,
   children,
+  onSelectionChange,
 }: {
   arrangement: SidebarArrangementState<T>;
   fold: SidebarFold;
@@ -753,9 +771,11 @@ export function SidebarArrangedList<T>({
   testId?: string;
   /** Content outside the rows, such as a view's own assistive text. */
   children?: ReactNode;
+  /** Told the ids of the rows selected together whenever they change: several, or none while one row is selected alone. */
+  onSelectionChange?(ids: readonly string[]): void;
 }): JSX.Element {
   const {
-    getId, rowLabel, reference, pins, pinReorder, projectReorder, projectIds, categories, sectionSorts, sections, groupLimit, disclosure,
+    getId, rowLabel, reference, pins, pinReorder, projectReorder, projectIds, categories, sectionSorts, sections, groupLimit, disclosure, entityPin,
   } = arrangement;
   const hasLeading = leading !== undefined && leading !== null;
   const { rowPx, probe } = useSidebarRowPx();
@@ -791,6 +811,12 @@ export function SidebarArrangedList<T>({
   const order = useMemo(() => [...referable.keys()], [referable]);
   const selectedIds = selectedSidebarIds(selection, order, selectedId);
   const several = selection.ids.length > 0;
+  const togetherKey = several ? selectedIds.join('\n') : '';
+  const reportSelection = useRef(onSelectionChange);
+  reportSelection.current = onSelectionChange;
+  useEffect(() => {
+    reportSelection.current?.(togetherKey === '' ? [] : togetherKey.split('\n'));
+  }, [togetherKey]);
   const select = (gesture: SidebarSelectionGesture, id: string) => setSelection((current) => selectSidebarRow(current, gesture, id, order, selectedId));
   const copyReferences = (ids: readonly string[]) => {
     const text = ids.flatMap((id) => referable.get(id) ?? []).join(' ');
@@ -825,7 +851,7 @@ export function SidebarArrangedList<T>({
   const pinFocus = useRef<{ id: string; pinned: boolean } | null>(null);
   const itemRow = (section: SidebarItemSection<T>, item: T, key: string) => {
     const id = getId(item);
-    const pinned = section.kind === 'pinned';
+    const pinned = entityPin ? entityPin.pinned(item) : section.kind === 'pinned';
     const label = rowLabel(item);
     const pinActionRef = (element: HTMLButtonElement | null) => {
       if (!element || pinFocus.current?.id !== id || pinFocus.current.pinned !== pinned) return;
@@ -841,18 +867,18 @@ export function SidebarArrangedList<T>({
           <SidebarItemPinAction
             label={label}
             pressed={pinned}
-            disabled={!pins.ready}
+            disabled={!entityPin && !pins.ready}
             actionRef={pinActionRef}
             onPress={() => {
               pinFocus.current = { id, pinned: !pinned };
-              pins.toggle(id);
+              if (entityPin) entityPin.toggle(item); else pins.toggle(id);
             }}
           />
           <SidebarItemOverflowMenu label={menuLabel} commands={[...commands, ...copyCommand(id), ...categories.itemCommands(id)]} />
         </>
       ),
-      reorder: pinned ? pinReorder.binding(id) : undefined,
-      drag: pinned ? undefined : categories.dragSource(id),
+      reorder: pinned && !entityPin ? pinReorder.binding(id) : undefined,
+      drag: pinned && !entityPin ? undefined : categories.dragSource(id),
     });
     if (!referable.has(id)) return rendered;
     return (

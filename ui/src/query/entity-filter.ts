@@ -24,8 +24,9 @@ export type ValueQueryField<Row> = {
 
 /**
  * A timestamp field a query bounds with `key:<bound[,bound]>` tokens, every bound holding at once. A bound is `<` (before)
- * or `>` (after) an instant: a duration ago, `<n>h`, `<n>d` or `<n>w`, or a local calendar day, `YYYY-MM-DD`. Before a
- * day is before its start; after a day is from the start of the next. `updated:<7d` holds for a row not updated for a week.
+ * or `>` (after) an instant: a signed duration from now, `-<n>h`, `-<n>d` or `-<n>w` in the past and `+` in the future, or a
+ * local calendar day, `YYYY-MM-DD`. Before a day is before its start; after a day is from the start of the next.
+ * `updated:<-7d` holds for a row not updated for a week. An unsigned duration is not a bound.
  */
 export type TimeQueryField<Row> = {
   key: string;
@@ -36,21 +37,24 @@ export type TimeQueryField<Row> = {
 
 export type QueryField<Row> = ValueQueryField<Row> | TimeQueryField<Row>;
 
-export type TimeBound = { side: '<' | '>'; at: { ago: number } | { day: string } };
+export type TimeBound = { side: '<' | '>'; at: { offset: number } | { day: string } };
 
 const DURATION_MS = { h: 3_600_000, d: 86_400_000, w: 604_800_000 } as const;
-const BOUND = /^([<>])(?:(\d+)([hdw])|(\d{4})-(\d{2})-(\d{2}))$/i;
+const BOUND = /^([<>])(?:([+-])(\d+)([hdw])|(\d{4})-(\d{2})-(\d{2}))$/i;
 
 /** A bound as a query spells it, or null when it is not one. */
 export function parseTimeBound(text: string): TimeBound | null {
   const match = text.trim().match(BOUND);
   if (!match) return null;
   const side = match[1] as '<' | '>';
-  if (match[2] !== undefined) return { side, at: { ago: Number(match[2]) * DURATION_MS[match[3]!.toLowerCase() as keyof typeof DURATION_MS] } };
-  const [year, month, day] = [Number(match[4]), Number(match[5]), Number(match[6])];
+  if (match[2] !== undefined) {
+    const length = Number(match[3]) * DURATION_MS[match[4]!.toLowerCase() as keyof typeof DURATION_MS];
+    return { side, at: { offset: match[2] === '-' ? -length : length } };
+  }
+  const [year, month, day] = [Number(match[5]), Number(match[6]), Number(match[7])];
   const date = new Date(year, month - 1, day);
   if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
-  return { side, at: { day: `${match[4]}-${match[5]}-${match[6]}` } };
+  return { side, at: { day: `${match[5]}-${match[6]}-${match[7]}` } };
 }
 
 function dayStart(day: string, offset: number): number {
@@ -60,8 +64,8 @@ function dayStart(day: string, offset: number): number {
 
 /** Whether an instant satisfies a bound, read at `now`. */
 export function timeBoundHolds(bound: TimeBound, time: number, now: number): boolean {
-  if ('ago' in bound.at) {
-    const instant = now - bound.at.ago;
+  if ('offset' in bound.at) {
+    const instant = now + bound.at.offset;
     return bound.side === '<' ? time < instant : time > instant;
   }
   return bound.side === '<' ? time < dayStart(bound.at.day, 0) : time >= dayStart(bound.at.day, 1);

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { parseAppPath } from '../../../src/app-routes';
 import type { AppRightSidebarTab } from '../app-shell';
 import type { SessionOverview, WorkflowRun } from '../api';
@@ -10,11 +10,14 @@ import { sessionState, STATES, stepState } from '../components/shared/status';
 import type { TabLineSummary } from '../components/shared/TabLine';
 import { SessionAgentList } from './SessionAgentList';
 import { SessionIssueList } from './SessionIssueList';
-import { overviewHasRows, overviewUserMoveCount, SessionOverviewList } from './SessionOverviewList';
 import type { SessionOverviewLoad } from './useSessionOverview';
+import { attentionCount } from '../agenda/agenda-rows';
+import { AgendaSequence, closedUnfolded, useAgendaReview, useAgendaSequenceFold } from '../agenda/AgendaSequence';
+import { useAgendaListing, type AgendaListingLoad } from '../agenda/useAgendaListing';
+import type { SidebarFold } from '../components/shared/sidebar-fold';
 
 /** The tabs of a session's overview, in their default order. */
-export const SESSION_OVERVIEW_TAB_IDS = ['overview', 'issues', 'agents'] as const;
+export const SESSION_OVERVIEW_TAB_IDS = ['agenda', 'issues', 'agents'] as const;
 export type SessionOverviewTabId = (typeof SESSION_OVERVIEW_TAB_IDS)[number];
 
 /**
@@ -31,9 +34,37 @@ export type SessionOverviewTabsOptions = {
   runs?: readonly WorkflowRun[];
   onOpenRun?(id: string): void;
   onOpenConversation?(id: string): void;
-  /** The id of an agenda item the overview tab unfolds and scrolls to. */
-  focusItem?: string | null;
+  /** The session's agenda, as `useSessionAgenda` reads it; without it there is no Agenda tab. */
+  agenda?: SessionAgenda;
 };
+
+/** The agenda items of the agendas a session held, with the review and fold of the Agenda tab that shows them. */
+export type SessionAgenda = {
+  /** The session filter, once the overview has resolved the session; null before. */
+  session: string | null;
+  load: AgendaListingLoad;
+  fold: SidebarFold;
+};
+
+/** The session filter of an overview: the `session` parameter of its own agenda link. */
+function overviewAgendaSession(load: SessionOverviewLoad): string | null {
+  return load.state.kind === 'resolved' ? new URL(load.state.overview.url, window.location.origin).searchParams.get('session') : null;
+}
+
+/** The agenda of the overview's session, read live once the overview has resolved which session that is. */
+export function useSessionAgenda(load: SessionOverviewLoad): SessionAgenda {
+  const session = overviewAgendaSession(load);
+  const fold = useAgendaSequenceFold();
+  const listing = useAgendaListing(session ?? '', session !== null && closedUnfolded(fold), session !== null);
+  return useMemo(() => ({ session, load: listing, fold }), [fold, listing, session]);
+}
+
+/** A session's agenda items in sequence, answerable in place, with Send on the Rules heading. */
+function SessionAgendaSequence({ session, load, fold }: { session: string; load: AgendaListingLoad; fold: SidebarFold }): JSX.Element {
+  const items = useMemo(() => load.rows.flatMap(row => row.kind === 'item' ? [row.item] : []), [load.rows]);
+  const review = useAgendaReview(`agenda:${session}`, items);
+  return <AgendaSequence rows={load.rows} review={review} fold={fold} closedLoaded={load.closedLoaded} ruleTarget={{ session }} withSend />;
+}
 
 function TabBody({ load, presentation, links, children }: Pick<SessionOverviewTabsOptions, 'load' | 'presentation' | 'links'> & {
   children(overview: SessionOverview): ReactNode;
@@ -82,23 +113,35 @@ function overviewTab(load: SessionOverviewLoad, shown: (overview: SessionOvervie
   return { id: tab.id, label: tab.label, icon: tab.icon, scrollOwner: 'detail', empty: true };
 }
 
+/** The Agenda tab: the session's items in sequence, answerable in place, counted by those that wait on the user. */
+function agendaTab(agenda: SessionAgenda, overview: SessionOverviewLoad,
+  body: (children: (overview: SessionOverview) => ReactNode) => ReactNode): AppRightSidebarTab {
+  const frame = { id: 'agenda', label: 'Agenda', icon: 'sessionOverview' as const, scrollOwner: 'detail' as const };
+  const { session } = agenda;
+  if (session === null) return overview.state.kind === 'loading' ? { ...frame, pending: true, content: null } : { ...frame, empty: true };
+  if (!agenda.load.settled) return { ...frame, pending: true, content: body(() => null) };
+  if (agenda.load.rows.length === 0 && !agenda.load.error) return { ...frame, empty: true };
+  const attention = attentionCount(agenda.load.rows);
+  return {
+    ...frame,
+    ...attention === 0 ? {} : { summary: { text: String(attention) } },
+    content: body(() => (<>
+      {agenda.load.error && (
+        <DetailPaneNotice severity="error" density="compact" placement="inline" title="Agenda unavailable">{agenda.load.error}</DetailPaneNotice>
+      )}
+      <SessionAgendaSequence session={session} load={agenda.load} fold={agenda.fold} />
+    </>)),
+  };
+}
+
 const counted = (count: number, summary: TabLineSummary = {}) => count === 0 ? null : { summary: { text: String(count), ...summary } };
 
-/** The overview, issues and agents tabs of a session, as the chat sidebar and the overview page both show them. */
+/** The agenda, issues and agents tabs of a session, as the chat sidebar and the overview page both show them. */
 export function sessionOverviewTabs(options: SessionOverviewTabsOptions): AppRightSidebarTab[] {
   const { load, runs = [], onOpenRun, onOpenConversation } = options;
   const body = (children: (overview: SessionOverview) => ReactNode) => <TabBody {...options}>{children}</TabBody>;
   return [
-    overviewTab(load, (overview) => {
-      if (!overviewHasRows(overview)) return null;
-      const moves = overviewUserMoveCount(overview);
-      return moves === 0 ? {} : { summary: { text: String(moves) } };
-    }, {
-      id: 'overview',
-      label: 'Overview',
-      icon: 'sessionOverview',
-      content: body((overview) => <SessionOverviewList overview={overview} focusItem={options.focusItem} />),
-    }),
+    ...options.agenda ? [agendaTab(options.agenda, load, body)] : [],
     overviewTab(load, (overview) => counted(overview.issues.items.length), {
       id: 'issues',
       label: 'Issues',
@@ -131,13 +174,13 @@ export function sessionOverviewTabs(options: SessionOverviewTabsOptions): AppRig
 }
 
 /**
- * Whether `url` is the overview page of `overview`'s session: the app's own overview route naming the session by its
+ * Whether `url` is the agenda of `overview`'s session: the app's own agenda route naming the session by its
  * id, its provider session id, or a prefix of either as the overview's own link shortens it.
  */
 export function isOwnOverviewLink(url: URL, overview: SessionOverview, origin: string): boolean {
   if (url.origin !== origin) return false;
   const route = parseAppPath(url.pathname);
-  if (route.kind !== 'view' || route.tab !== 'overview') return false;
+  if (route.kind !== 'view' || route.tab !== 'agenda') return false;
   const ref = url.searchParams.get('session')?.trim();
   if (!ref) return false;
   const own = new URL(overview.url, origin).searchParams.get('session');

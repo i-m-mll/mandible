@@ -3,7 +3,7 @@ import { isUserRequest } from "../client-auth/authz.js";
 import {
   AGENDA_HAND_REQUEST, AGENDA_ITEM_ADD_REQUEST, AGENDA_ITEM_ANNOTATION_REQUEST, AGENDA_ITEM_ANSWER_REQUEST, AGENDA_ITEM_CLOSE_REQUEST,
   AGENDA_ITEM_EDIT_REQUEST, AGENDA_RULE_ADD_REQUEST, AGENDA_SUBMIT_REQUEST, AGENDA_TAKE_REQUEST, DOMAIN_EVENTS,
-  type AgendaItem, type AgendaItemError, type AgendaSession, type AgendaTransferResponse,
+  type AgendaItem, type AgendaItemError, type AgendaItemResponse, type AgendaSession, type AgendaTransferResponse,
 } from "../contracts.js";
 import type { Db } from "../db.js";
 import type { LedgerReader, LedgerReadParams } from "../ledger-reads/index.js";
@@ -11,7 +11,7 @@ import { readRoutes, type RouteParams } from "../read-routes.js";
 import { currentRequestOrigin } from "../request-origin.js";
 import type { RequestLike, ResponseLike, RouteRegistrar } from "../server.js";
 import { agendaSessionOf, agendaSessionRef, sessionAgendaId } from "../agenda/agendas.js";
-import { attestedAgendaItemSubmissions } from "../agenda/item-review.js";
+import { agendaItemVersions, attestedAgendaItemSubmissions } from "../agenda/item-review.js";
 import {
   addAgendaItem, agendaItemMoves, closeAgendaItem, editAgendaItem, itemRowById, pinAgendaItem, readableItem, reopenAgendaItem, toItem,
   type ItemScope,
@@ -24,6 +24,7 @@ import type { AgendaTurns } from "../agenda/turn-check.js";
 import type { OperatorSigningAuthority } from "../operator-signing/authority.js";
 import { sendSigningRefusal } from "../operator-signing/http.js";
 import { broadcast } from "../sse.js";
+import { getOperatorId } from "../users/store.js";
 import type { Result } from "../tags/tag.js";
 import { readBody, sendJson } from "./http.js";
 
@@ -140,7 +141,10 @@ export function registerAgendaRoutes(
     const row = readableItem(db, scope, itemParam(req));
     if (!row.ok) { refuse(res, row.error); return; }
     const item = toItem(db, row.value);
-    sendJson(res, 200, { item, submissions: await attestedAgendaItemSubmissions(db, item), moves: agendaItemMoves(db, item.id) });
+    sendJson(res, 200, {
+      item, submissions: await attestedAgendaItemSubmissions(db, item), moves: agendaItemMoves(db, item.id),
+      versions: agendaItemVersions(db, item, getOperatorId(db)),
+    } satisfies AgendaItemResponse);
   }, { operation: { id: "get:/api/agenda/items/:item", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   // An agent edits an item of its agenda other than a rule; the user edits or confirms a rule, and its holder is told.
@@ -192,12 +196,14 @@ export function registerAgendaRoutes(
     sendTransfer(res, takeAgenda(db, self.value.session, { kind: "agent", agent_ref: self.value.agent_ref }, body.data, Date.now()), wake);
   }, { operation: { id: "post:/api/agenda/take", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
 
+  // An agent hands items of its agenda, or the agenda itself; the user hands items of any agenda to a running session.
   server.post("/api/agenda/hand", (req, res) => {
-    const self = caller();
-    if (!self.ok) { refuse(res, self.error); return; }
     const body = AGENDA_HAND_REQUEST.safeParse(readBody(req));
     if (!body.success) { invalid(res, body.error); return; }
-    sendTransfer(res, handAgenda(db, self.value.session, { kind: "agent", agent_ref: self.value.agent_ref }, body.data, Date.now()), wake);
+    if (isUserRequest(db, req)) { sendTransfer(res, handAgenda(db, { kind: "user" }, body.data, Date.now()), wake); return; }
+    const self = caller();
+    if (!self.ok) { refuse(res, self.error); return; }
+    sendTransfer(res, handAgenda(db, { kind: "agent", session: self.value.session, agent_ref: self.value.agent_ref }, body.data, Date.now()), wake);
   }, { operation: { id: "post:/api/agenda/hand", effects: ["ledger:write"], requestSchema: null, reportingCategory: "api" }, fileRpc: "allow" });
 
   registerAgendaUserRoutes(server, db, signing, wake);

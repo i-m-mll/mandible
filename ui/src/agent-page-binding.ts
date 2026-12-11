@@ -2,7 +2,7 @@
 //
 // An agent that opens Mandible in a session-bound browser (e.g. the Codex IAB)
 // knows its own provider session id and includes it as a query param
-// (/overview?agent_session=<id-or-short-prefix>). The page adopts it as
+// (/agenda?agent_session=<id-or-short-prefix>). The page adopts it as
 // tab-local in-memory state and preserves it through navigation. It is never
 // written to localStorage: two concurrent agent sessions can each have a tab
 // open on the same daemon, and their bindings must never bleed into each other.

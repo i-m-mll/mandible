@@ -123,7 +123,7 @@ export function sessionOverviewUrl(db: Db, publicOrigin: string, resolution: Ses
   const resolved = short.length < sessionId.length ? resolveSessionRef(db, short) : null;
   const ref = resolved?.status === "resolved" && resolved.resolution.provider_session_id === resolution.provider_session_id
     ? short : sessionId;
-  return `${publicOrigin.replace(/\/$/, "")}/overview?session=${encodeURIComponent(ref)}`;
+  return `${publicOrigin.replace(/\/$/, "")}/agenda?session=${encodeURIComponent(ref)}`;
 }
 
 export function sessionOverview(db: Db, resolution: SessionAliasResolution, publicOrigin: string): SessionOverview {

@@ -9,7 +9,7 @@ import {
   agendaHolder, agendaIdByName, agendaSessionOf, agendaSigned, agendaSessionRef, agendaView, attachSession, createAgenda, ensureSessionAgenda,
   sameSession, sessionAgendaId,
 } from "./agendas.js";
-import { raiseUnreceived } from "./delivery.js";
+import { raiseHandNotice, raiseUnreceived } from "./delivery.js";
 import { itemRowById, moveAgendaItem, openItemRows, openRules, readableItem, toItem, writableItem, type ItemRow } from "./items.js";
 
 const failure = (code: AgendaItemError["code"], error: string): { ok: false; error: AgendaItemError } => ({ ok: false, error: { code, error } });
@@ -128,32 +128,42 @@ export function takeAgenda(db: Db, session: AgendaSession, mover: AgendaActor,
   }).immediate();
 }
 
+/** Who hands: an agent, from its session, which hands its agenda or items of it; or the user, who hands items of any agenda. */
+export type Hander = { kind: "agent"; session: AgendaSession; agent_ref: string } | { kind: "user" };
+
 /**
- * `hand --to <session> [<item>...]`: with items of the caller's agenda, moves
- * them to the agenda of `to`, created when it has none; without, makes `to`
- * the holder of the caller's agenda, as if it had taken it.
+ * `hand --to <session> [<item>...]`: with items, moves them to the agenda of
+ * `to`, created when it has none, and raises its holder one waking notice per
+ * item; an agent hands items of its own agenda, the user any item by ref.
+ * Without items, an agent makes `to` the holder of its agenda, as if it had taken it.
  */
-export function handAgenda(db: Db, caller: AgendaSession, mover: AgendaActor, request: { to: string; items: string[] },
+export function handAgenda(db: Db, hander: Hander, request: { to: string; items: string[] },
   now: number): Result<AgendaTransfer, AgendaItemError> {
   const target = resolveAgendaSession(db, request.to);
   if (!target) return failure("invalid_target", `${request.to} names no session of ${AGENDA_PROVIDERS.join(", ")}.`);
-  if (sameSession(target, caller)) return failure("invalid_target", `${request.to} is this session.`);
+  if (hander.kind === "agent" && sameSession(target, hander.session)) return failure("invalid_target", `${request.to} is this session.`);
+  if (hander.kind === "user" && request.items.length === 0) return failure("invalid_target", "The user hands items, at least one.");
+  const mover: AgendaActor = hander.kind === "agent" ? { kind: "agent", agent_ref: hander.agent_ref } : { kind: "user" };
   return db.transaction((): Result<AgendaTransfer, AgendaItemError> => {
     const moves = noMoves();
-    const own = sessionAgendaId(db, caller);
+    const own = hander.kind === "agent" ? sessionAgendaId(db, hander.session) : null;
     if (request.items.length === 0) {
       if (!own) return failure("agenda_not_found", "This session has no agenda to hand on.");
       take(db, moves, target, own, mover, now);
       return done(db, target, own, moves, now);
     }
+    const scope = hander.kind === "agent" ? { kind: "agent" as const, agenda_id: own } : { kind: "user" as const };
     const rows: ItemRow[] = [];
     for (const ref of request.items) {
-      const row = writableItem(db, { kind: "agent", agenda_id: own }, ref);
+      const row = writableItem(db, scope, ref);
       if (!row.ok) return row;
       rows.push(row.value);
     }
     const destination = ensureSessionAgenda(db, target, now);
     for (const row of rows) move(db, moves, itemRowById(db, row.id)!, destination, mover, now);
-    return done(db, target, destination, moves, now);
+    const handed = rows.flatMap((row) => raiseHandNotice(db, itemRowById(db, row.id)!, mover, now) ?? []);
+    const result = done(db, target, destination, moves, now);
+    if (result.ok) for (const holder of handed) if (!result.value.notified.some((known) => sameSession(known, holder))) result.value.notified.push(holder);
+    return result;
   }).immediate();
 }

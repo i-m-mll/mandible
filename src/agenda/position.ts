@@ -3,7 +3,7 @@ import {
 } from "../contracts.js";
 import type { Db } from "../db.js";
 import { agendaSessionRef } from "./agendas.js";
-import { unreceivedSubmissions } from "./delivery.js";
+import { AGENDA_NOTICE_KINDS, unreceivedSubmissions } from "./delivery.js";
 import { allOpenItemRows, type ItemRow } from "./items.js";
 import { agendaItemReviewRound } from "./review.js";
 
@@ -87,6 +87,7 @@ export function itemPositions(db: Db, rows: readonly ItemRow[], facts?: Map<stri
   const open = rows.filter((row) => row.closed_at === null);
   const agendas = facts ?? agendaFacts(db, open.map((row) => row.agenda_id));
   const unreceived = unreceivedSubmissions(db, open.map((row) => row.id));
+  const handed = undeliveredHands(db, open, agendas);
   const submitted = new Set((db.prepare(`SELECT DISTINCT round_id FROM briefing_submissions
     WHERE round_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(open.map((row) => agendaItemReviewRound(row).id))) as
     Array<{ round_id: string }>).map((row) => row.round_id));
@@ -94,9 +95,24 @@ export function itemPositions(db: Db, rows: readonly ItemRow[], facts?: Map<stri
     kind: row.kind,
     closed: row.closed_at !== null,
     agenda: agendas.get(row.agenda_id) ?? { name: null, holder: null },
-    unreceived: unreceived.has(row.id),
+    unreceived: unreceived.has(row.id) || handed.has(row.id),
     answered: submitted.has(agendaItemReviewRound(row).id),
   })]));
+}
+
+/** The items, of those given, whose hand-over notice to their agenda's current holder is not yet delivered. */
+function undeliveredHands(db: Db, rows: readonly ItemRow[], agendas: Map<string, AgendaFacts>): Set<string> {
+  const owed = rows.flatMap((row) => {
+    const holder = agendas.get(row.agenda_id)?.holder?.session;
+    return holder ? [{ item: row.id, provider: holder.provider, session: holder.provider_session_id }] : [];
+  });
+  if (owed.length === 0) return new Set();
+  return new Set((db.prepare(`WITH o(item, provider, session) AS (SELECT json_extract(value, '$.item'),
+      json_extract(value, '$.provider'), json_extract(value, '$.session') FROM json_each(?))
+    SELECT o.item FROM o WHERE EXISTS (SELECT 1 FROM notifications n WHERE n.subject_kind = '${AGENDA_NOTICE_KINDS.hand}'
+      AND n.subject_id = o.item AND n.delivered_at IS NULL AND n.recipient_kind = 'session'
+      AND n.recipient_provider = o.provider AND n.recipient_id = o.session)`).all(JSON.stringify(owed)) as Array<{ item: string }>)
+    .map((row) => row.item));
 }
 
 /** The open items that wait on the user, across every agenda: the nav's count. */
