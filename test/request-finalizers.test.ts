@@ -4,7 +4,7 @@ import { REQUEST_COMMAND_REVIEW, REQUEST_MERGE_REVIEW } from "./helpers/request-
  *
  * The merge finalizer pipeline: staged lifecycle events (request:merged ->
  * request:resolved -> request:finalized), bounded crash-safe finalizer steps,
- * ancestry work-unit resolution, and Codex worker-thread archival.
+ * work-unit resolution, and Codex worker-thread archival.
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -32,11 +32,6 @@ function controlledFinalStep(queue: RequestQueue, action: () => Promise<void>): 
       try { await action(); return { request_id: request.id, archived: 1, attempt_failures: 0, candidates: [] }; }
       catch { return { request_id: request.id, archived: 0, attempt_failures: 1, candidates: [] }; }
     });
-}
-
-function resolveAncestry(queue: RequestQueue, request: unknown): Promise<string[]> {
-  return (queue as unknown as { resolveAncestryWorkUnitsOnMerge(r: unknown): Promise<string[]> })
-    .resolveAncestryWorkUnitsOnMerge(request);
 }
 
 /** A merge (or commit) request approved through operator proof and paused at execution. */
@@ -106,7 +101,7 @@ describe("staged finalizer lifecycle", () => {
       await completeFixturePublication(queue, id);
       await entered;
       const before = queue.getRequestExact(id)!;
-      expect(JSON.parse(before.merge_finalizer_state!).resolve_ancestry_work_units.state).toBe("done");
+      expect(JSON.parse(before.merge_finalizer_state!).move_reviewed_renames.state).toBe("done");
       if (change === "branch") db.prepare("UPDATE requests SET head_branch = 'feature/changed' WHERE id = ?").run(id);
       if (change === "closures") db.prepare("UPDATE requests SET issue_closures = '[\"changed-closure\"]' WHERE id = ?").run(id);
       if (change === "proof") db.prepare("UPDATE requests SET execution_evidence_id = NULL WHERE id = ?").run(id);
@@ -392,9 +387,6 @@ describe("staged finalizer lifecycle", () => {
       JSON.stringify({
         revalidate_pending: { state: "done", attempts: 1, at: 0 },
         auto_dismiss_duplicates: { state: "done", attempts: 1, at: 0 },
-        resolve_ancestry_work_units: {
-          state: "done", attempts: 1, at: 0, output: { resolved_work_unit_ids: ["wu-x", "wu-y"] },
-        },
         archive_worker_threads: { state: "pending", attempts: 1, error: "boom", at: 0 },
       }),
       id,
@@ -413,7 +405,7 @@ describe("staged finalizer lifecycle", () => {
       expect(JSON.parse((await recovered.getRequest(id))?.merge_finalizer_state ?? "{}").archive_worker_threads.state)
         .toBe("done");
       expect(eventsFor(events, id, "request:finalized")[0].data).toMatchObject({
-        resolved_work_unit_ids: ["wu-x", "wu-y"],
+        resolved_work_unit_ids: ["wu-crash"],
         archived_thread_count: 1,
       });
     } finally {
@@ -451,205 +443,71 @@ describe("staged finalizer lifecycle", () => {
 });
 
 describe("work-unit resolution on merge", () => {
-  it("resolves exactly contained work units without per-unit ancestry processes", async () => {
+  it("resolves only the units a merge delivered by a recorded relationship", async () => {
     const now = 10_000;
-    const archived: string[] = [];
     const repo = createRequestCheckRepo();
     const rp = fs.realpathSync(repo);
     const repoId = path.basename(repo);
     const db = createMigratedDb();
-    const traceDir = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-git-trace-"));
-    const traceLog = path.join(traceDir, "git-calls.log");
-    const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
-    fs.writeFileSync(
-      path.join(traceDir, "git"),
-      `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(traceLog)}\nexec ${JSON.stringify(realGit)} "$@"\n`,
-      { mode: 0o755 },
-    );
-    const prevPath = process.env.PATH;
     try {
       const project = createLedgerProject(db, repo);
-      const closedIssue = createLedgerIssue(db, project.project.id, "closed1", "Closed child");
+      const closedIssue = createLedgerIssue(db, project.project.id, "closed1", "Closed lane");
+      const keptIssue = createLedgerIssue(db, project.project.id, "kept123", "Kept-open lane");
       registerWorkRepo(db, repo);
+      const head = "integration/batch";
+      const forkPoint = git(repo, ["rev-parse", "main"]);
 
-      // Children the integration branch lands. Only feature/child keeps its
-      // branch; the rest prove containment through the recorded tip snapshot.
-      const landed = ["child", "snap-child", "abandoned-child", "closed-child", "order-child", "excluded-child"];
+      // The b0ce8f41 case: a lane forked from an ancestor of the merge, whose
+      // scanner snapshot predates its first commit. It never reaches the head.
+      git(repo, ["commit", "--allow-empty", "-m", "advance main"]);
+      git(repo, ["branch", "feature/forked", forkPoint]);
+      git(repo, ["checkout", "feature/forked"]);
+      writeFile(repo, "forked.txt", "forked\n");
+      git(repo, ["add", "."]);
+      git(repo, ["commit", "-m", "forked work"]);
+      git(repo, ["checkout", "main"]);
+
+      const merged = ["reg-live", "reg-snap", "reg-abandoned", "reg-nested", "reg-open", "reg-ahead", "reg-other-request", "unregistered", "named-abandoned", "kept", "named-gone"];
       const tips: Record<string, string> = {};
-      for (const name of landed) {
+      for (const name of merged) {
         commitOnBranch(repo, `feature/${name}`, { [`${name}.txt`]: `${name}\n` });
         tips[name] = git(repo, ["rev-parse", `feature/${name}`]);
       }
-      git(repo, ["checkout", "-b", "integration/batch", "main"]);
-      for (const name of landed) git(repo, ["merge", "--no-ff", `feature/${name}`, "-m", `merge ${name}`]);
-      const integrationHead = git(repo, ["rev-parse", "integration/batch"]);
+      git(repo, ["checkout", "-b", head, "main"]);
+      for (const name of merged) git(repo, ["merge", "--no-ff", `feature/${name}`, "-m", `merge ${name}`]);
+      const mergeHead = git(repo, ["rev-parse", head]);
+      git(repo, ["checkout", "feature/reg-ahead"]);
+      writeFile(repo, "reg-ahead-more.txt", "more\n");
+      git(repo, ["add", "."]);
+      git(repo, ["commit", "-m", "work after the integration merge"]);
       git(repo, ["checkout", "main"]);
-      for (const name of landed.slice(1)) git(repo, ["branch", "-D", `feature/${name}`]);
-
-      // Already in the base before this merge: not landed by it.
-      commitOnBranch(repo, "feature/stale-abandoned", { "stale.txt": "stale\n" });
-      tips["stale-abandoned"] = git(repo, ["rev-parse", "feature/stale-abandoned"]);
-      git(repo, ["merge", "--no-ff", "feature/stale-abandoned", "-m", "merge stale work"]);
-      git(repo, ["branch", "-D", "feature/stale-abandoned"]);
-      // Squash-merged: the original tip is reachable from nothing.
-      commitOnBranch(repo, "feature/squash-child", { "squash.txt": "squash\n" });
-      tips["squash-child"] = git(repo, ["rev-parse", "feature/squash-child"]);
-      git(repo, ["merge", "--squash", "feature/squash-child"]);
-      git(repo, ["commit", "-m", "squash child work"]);
-      git(repo, ["branch", "-D", "feature/squash-child"]);
+      // Integration cleanup deleted these lanes; only reg-snap left a scanner snapshot.
+      git(repo, ["branch", "-D", "feature/reg-snap"]);
+      git(repo, ["branch", "-D", "feature/named-gone"]);
 
       const insertBranch = db.prepare("INSERT INTO branches (repo_root, branch, last_commit_hash) VALUES (?, ?, ?)");
-      for (const [name, tip] of Object.entries(tips)) insertBranch.run(rp, `feature/${name}`, tip);
+      insertBranch.run(rp, "feature/reg-snap", tips["reg-snap"]);
+      insertBranch.run(rp, "feature/reg-ahead", tips["reg-ahead"]);
+      insertBranch.run(rp, "feature/forked", forkPoint);
       const insertUnit = db.prepare(
-        `INSERT INTO work_units (
-          id, issue_id, ledger_issue_id, repo_id, branch, kind, state, provider, provider_session_id,
-          worker_provider_session_id, created_at, merge_scan_retired_at
-        ) VALUES (?, ?, ?, ?, ?, 'partition', ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO work_units (id, issue_id, ledger_issue_id, repo_id, branch, parent_branch, kind, state, request_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'partition', ?, ?, ?)`,
       );
-      const unit = (
-        id: string,
-        branch: string,
-        state: "committed" | "abandoned",
-        createdAt: number,
-        extra: { ledgerIssue?: string; thread?: string; worker?: string; retiredAt?: number } = {},
-      ) => insertUnit.run(id, `${id}-issue`, extra.ledgerIssue ?? null, repoId, branch, state,
-        extra.thread ? "codex" : null, extra.thread ?? null, extra.worker ?? null, createdAt, extra.retiredAt ?? null);
-      unit("wu-child", "feature/child", "committed", now);
-      unit("wu-snap", "feature/snap-child", "committed", now);
-      unit("wu-abandoned", "feature/abandoned-child", "abandoned", now, { thread: "thread-abandoned" });
-      unit("wu-closed", "feature/closed-child", "abandoned", now, {
-        ledgerIssue: closedIssue.id, thread: "thread-closed", worker: "thread-closed",
-      });
-      unit("wu-order", "feature/order-child", "abandoned", 0);
-      unit("wu-excluded", "feature/excluded-child", "abandoned", 0, { retiredAt: 5 });
-      unit("wu-stale-base", "feature/stale-abandoned", "abandoned", now);
-      unit("wu-squash", "feature/squash-child", "committed", now);
-      unit("wu-stale-retire", "feature/retire-stale", "abandoned", 0);
-      unit("wu-fresh-retire", "feature/retire-fresh", "abandoned", now);
-      // Fifty unresolvable candidates: the batch probes targets and tips once, not per row.
-      for (let i = 0; i < 50; i += 1) {
-        insertBranch.run(rp, `feature/budget-${i}`, i.toString(16).padStart(40, "0"));
-        unit(`wu-budget-${i}`, `feature/budget-${i}`, "committed", now);
-      }
-
-      const queue = new RequestQueue({
-        executor: async (options) => publishFixtureExecution(queue, options),
-        db,
-        now: () => now,
-        workUnitAbandonedScanRetentionMs: 1000,
-        });
-      const request = (await queue.submit({ ...REQUEST_MERGE_REVIEW,
-        type: "merge",
-        command: "mandible auth merge integration/batch --into main",
-        title: "Merge integration",
-        repo: repoId,
-        cwd: rp,
-        target_repo_root: rp,
-        base_branch: "main",
-        head_branch: "integration/batch",
-        merge_head_sha: integrationHead,
-        issue_closures: [closedIssue.id],
-        execution_mode: "daemon",
-      }));
-
-      await awaitFixtureResolution(queue, request.id, async () => {
-        await approveFixtureRequest(queue, request.id);
-        await waitForStatus(queue, request.id, "completed");
-      });
-      await queue.drainFinalizers();
-
-      const rows = Object.fromEntries((db.prepare(
-        "SELECT id, state, resolved_at, request_id, merge_scan_retired_at FROM work_units WHERE id NOT LIKE 'wu-budget-%'",
-      ).all() as Array<{ id: string }>).map(({ id, ...row }) => [id, row]));
-      const resolved = { state: "resolved", resolved_at: now, merge_scan_retired_at: null };
-      expect(rows).toEqual({
-        "wu-child": { ...resolved, request_id: null },
-        "wu-snap": { ...resolved, request_id: null },
-        // Abandoned work the merge contains is recovered...
-        "wu-abandoned": { ...resolved, request_id: null },
-        // ...and linked to the request when it matches an explicit closure.
-        "wu-closed": { ...resolved, request_id: request.id },
-        // A stale row the merge contains resolves before the retirement sweep.
-        "wu-order": { ...resolved, request_id: null },
-        "wu-excluded": { state: "abandoned", resolved_at: null, request_id: null, merge_scan_retired_at: 5 },
-        "wu-stale-base": { state: "abandoned", resolved_at: null, request_id: null, merge_scan_retired_at: null },
-        "wu-squash": { state: "committed", resolved_at: null, request_id: null, merge_scan_retired_at: null },
-        // Retired from future scans, never deleted; fresh rows are spared.
-        "wu-stale-retire": { state: "abandoned", resolved_at: null, request_id: null, merge_scan_retired_at: now },
-        "wu-fresh-retire": { state: "abandoned", resolved_at: null, request_id: null, merge_scan_retired_at: null },
-      });
-      // Worker archival of recovered units belongs to the work-unit reconciler.
-      expect(archived).toEqual([]);
-
-      const completed = (await queue.getRequest(request.id))!;
-      const ancestry = queue as unknown as {
-        resolveAncestryWorkUnitsOnMerge(request: MandibleRequest): Promise<string[]>;
-      };
-      const scan = async () => {
-        fs.writeFileSync(traceLog, "");
-        const resolved = await ancestry.resolveAncestryWorkUnitsOnMerge(completed);
-        const calls = fs.readFileSync(traceLog, "utf8").split("\n").filter(Boolean);
-        return { resolved, processes: calls.length };
-      };
-      process.env.PATH = `${traceDir}${path.delimiter}${prevPath ?? ""}`;
-      try {
-        unit("wu-probe-fifty", "feature/snap-child", "committed", now);
-        const fifty = await scan();
-        expect(fifty.resolved).toContain("wu-probe-fifty");
-        expect(fifty.processes).toBeGreaterThan(0);
-        for (let i = 50; i < 100; i += 1) {
-          insertBranch.run(rp, `feature/budget-${i}`, i.toString(16).padStart(40, "0"));
-          unit(`wu-budget-${i}`, `feature/budget-${i}`, "committed", now);
-        }
-        unit("wu-probe-hundred", "feature/snap-child", "committed", now);
-        const hundred = await scan();
-        expect(hundred.resolved).toContain("wu-probe-hundred");
-        const probes = db.prepare("SELECT state FROM work_units WHERE id IN ('wu-probe-fifty', 'wu-probe-hundred')").all() as Array<{ state: string }>;
-        expect(probes.map(row => row.state)).toEqual(["resolved", "resolved"]);
-        expect(hundred.processes).toBe(fifty.processes);
-      } finally {
-        process.env.PATH = prevPath;
-      }
-      (await queue.dispose());
-    } finally {
-      process.env.PATH = prevPath;
-      db.close();
-      fs.rmSync(traceDir, { recursive: true, force: true });
-    }
-  });
-
-  it("resolves every unit of an integration merge whose cleanup already deleted the lanes", async () => {
-    const now = 20_000;
-    const repo = createRequestCheckRepo();
-    const rp = fs.realpathSync(repo);
-    const repoId = path.basename(repo);
-    const db = createMigratedDb();
-    try {
-      const project = createLedgerProject(db, repo);
-      const closedIssue = createLedgerIssue(db, project.project.id, "lane1", "Closed lane");
-      registerWorkRepo(db, repo);
-      const head = "integration/lanes";
-      const lanes = { closed: `${head}__closed`, reference: `${head}__reference` };
-      const tips: Record<string, string> = {};
-      for (const [name, branch] of Object.entries(lanes)) {
-        commitOnBranch(repo, branch, { [`${name}.txt`]: `${name}\n` });
-        tips[name] = git(repo, ["rev-parse", branch]);
-      }
-      git(repo, ["checkout", "-b", head, "main"]);
-      for (const branch of Object.values(lanes)) git(repo, ["merge", "--no-ff", branch, "-m", `merge ${branch}`]);
-      const mergeHead = git(repo, ["rev-parse", head]);
-      git(repo, ["checkout", "main"]);
-      for (const branch of Object.values(lanes)) git(repo, ["branch", "-D", branch]);
-      // Only the scanner's snapshot remembers the reference lane; the closed lane left no trace.
-      db.prepare("INSERT INTO branches (repo_root, branch, last_commit_hash) VALUES (?, ?, ?)")
-        .run(rp, lanes.reference, tips.reference);
-      const insertUnit = db.prepare(
-        `INSERT INTO work_units (id, issue_id, ledger_issue_id, repo_id, branch, kind, state, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'committed', ?)`,
-      );
-      insertUnit.run("wu-head", "head1", null, repoId, head, "integration", now);
-      insertUnit.run("wu-closed", "lane1", closedIssue.id, repoId, lanes.closed, "partition", now);
-      insertUnit.run("wu-reference", "lane2", null, repoId, lanes.reference, "partition", now);
+      const unit = (id: string, branch: string, state: string, extra: { parent?: string; ledgerIssue?: string; request?: string } = {}) =>
+        insertUnit.run(id, `${id}-issue`, extra.ledgerIssue ?? null, repoId, branch, extra.parent ?? null, state, extra.request ?? null, now);
+      unit("wu-head", head, "committed");
+      unit("wu-reg-live", "feature/reg-live", "committed", { parent: head });
+      unit("wu-reg-snap", "feature/reg-snap", "committed", { parent: head });
+      unit("wu-reg-abandoned", "feature/reg-abandoned", "abandoned", { parent: head });
+      unit("wu-reg-nested", "feature/reg-nested", "committed", { parent: "feature/reg-live" });
+      unit("wu-reg-open", "feature/reg-open", "open", { parent: head });
+      unit("wu-reg-ahead", "feature/reg-ahead", "committed", { parent: head });
+      unit("wu-unregistered", "feature/unregistered", "committed");
+      unit("wu-forked", "feature/forked", "committed");
+      unit("wu-named-abandoned", "feature/named-abandoned", "abandoned", { ledgerIssue: closedIssue.id });
+      unit("wu-kept", "feature/kept", "committed", { ledgerIssue: keptIssue.id });
+      unit("wu-named-gone", "feature/named-gone", "committed", { ledgerIssue: closedIssue.id });
+      unit("wu-reg-other-request", "feature/reg-other-request", "committed", { parent: head, request: "other-request" });
 
       const queue = new RequestQueue({
         executor: async (options) => publishFixtureExecution(queue, options),
@@ -659,7 +517,7 @@ describe("work-unit resolution on merge", () => {
       const request = (await queue.submit({ ...REQUEST_MERGE_REVIEW,
         type: "merge",
         command: `mandible auth merge ${head} --into main`,
-        title: "Merge lanes",
+        title: "Merge integration",
         repo: repoId,
         cwd: rp,
         target_repo_root: rp,
@@ -667,6 +525,10 @@ describe("work-unit resolution on merge", () => {
         head_branch: head,
         merge_head_sha: mergeHead,
         issue_closures: [closedIssue.id],
+        actions: [
+          { kind: "issue_close", target_issue_ref: closedIssue.id, payload: {} },
+          { kind: "issue_keep_open", target_issue_ref: keptIssue.id, payload: { remainder: "More to do" } },
+        ],
         execution_mode: "daemon",
       }));
       await awaitFixtureResolution(queue, request.id, async () => {
@@ -675,11 +537,23 @@ describe("work-unit resolution on merge", () => {
       });
       await queue.drainFinalizers();
 
-      expect(db.prepare("SELECT id, state, request_id FROM work_units ORDER BY id").all()).toEqual([
-        { id: "wu-closed", state: "resolved", request_id: request.id },
-        { id: "wu-head", state: "resolved", request_id: request.id },
-        { id: "wu-reference", state: "resolved", request_id: null },
-      ]);
+      const states = Object.fromEntries((db.prepare("SELECT id, state, request_id FROM work_units ORDER BY id").all() as Array<{ id: string; state: string; request_id: string | null }>)
+        .map(row => [row.id, row.state === "resolved" ? row.request_id === request.id ? "resolved" : `resolved by ${row.request_id}` : row.state]));
+      expect(states).toEqual({
+        "wu-head": "resolved",
+        "wu-reg-live": "resolved",
+        "wu-reg-snap": "resolved",
+        "wu-reg-abandoned": "resolved",
+        "wu-reg-nested": "resolved",
+        "wu-reg-open": "open",
+        "wu-reg-ahead": "committed",
+        "wu-reg-other-request": "committed",
+        "wu-unregistered": "committed",
+        "wu-forked": "committed",
+        "wu-named-abandoned": "resolved",
+        "wu-kept": "resolved",
+        "wu-named-gone": "resolved",
+      });
       (await queue.dispose());
     } finally {
       db.close();
@@ -755,58 +629,6 @@ describe("work-unit resolution on merge", () => {
     } finally {
       await queue.dispose();
       db.close();
-    }
-  });
-
-  it("skips the retirement sweep when the ancestry batch build fails, then retires once it succeeds", async () => {
-    const now = 10_000;
-    const repo = createRequestCheckRepo();
-    const db = createMigratedDb();
-    const failureDir = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-ancestry-failure-"));
-    const realGit = execFileSync("which", ["git"], { encoding: "utf8", timeout: 5000 }).trim();
-    const previousPath = process.env.PATH;
-    fs.writeFileSync(path.join(failureDir, "git"), `#!/bin/sh\nif [ "$1" = rev-list ]; then echo 'private ancestry read failure' >&2; exit 73; fi\nexec ${JSON.stringify(realGit)} "$@"\n`, { mode: 0o755 });
-    try {
-      commitOnBranch(repo, "feature/live-candidate", { "live.txt": "live\n" });
-      commitOnBranch(repo, "integration/bf-batch", { "bf.txt": "bf\n" });
-      registerWorkRepo(db, repo);
-      db.prepare(
-        `INSERT INTO work_units (id, issue_id, repo_id, branch, kind, state, created_at)
-         VALUES ('wu-live', 'live123', ?, 'feature/live-candidate', 'partition', 'committed', ?)`,
-      ).run(path.basename(repo), now);
-      db.prepare(
-        `INSERT INTO work_units (id, issue_id, repo_id, branch, kind, state, created_at)
-         VALUES ('wu-stale-bf', 'stale-bf', ?, 'feature/stale-bf', 'partition', 'abandoned', 0)`,
-      ).run(path.basename(repo));
-
-      const queue = new RequestQueue({ db, now: () => now, workUnitAbandonedScanRetentionMs: 1000, backgroundMaintenance: false });
-      const request = (await queue.submit({ ...REQUEST_MERGE_REVIEW,
-        type: "merge",
-        command: "mandible auth merge integration/bf-batch --into main",
-        title: "Merge integration",
-        repo: path.basename(repo),
-        cwd: repo,
-        base_branch: "main",
-        head_branch: "integration/bf-batch",
-        merge_head_sha: git(repo, ["rev-parse", "integration/bf-batch"]),
-        execution_mode: "daemon",
-      }));
-
-      // An actual child failure preserves the request's original authority.
-      process.env.PATH = `${failureDir}${path.delimiter}${previousPath ?? ""}`;
-      try { await resolveAncestry(queue, queue.getRequestExact(request.id)!); }
-      finally { process.env.PATH = previousPath; }
-      expect(db.prepare("SELECT merge_scan_retired_at FROM work_units WHERE id = 'wu-stale-bf'").get())
-        .toEqual({ merge_scan_retired_at: null });
-
-      await resolveAncestry(queue, (await queue.getRequest(request.id)));
-      expect(db.prepare("SELECT state, merge_scan_retired_at FROM work_units WHERE id = 'wu-stale-bf'").get())
-        .toEqual({ state: "abandoned", merge_scan_retired_at: now });
-      (await queue.dispose());
-    } finally {
-      process.env.PATH = previousPath;
-      db.close();
-      fs.rmSync(failureDir, { recursive: true, force: true });
     }
   });
 

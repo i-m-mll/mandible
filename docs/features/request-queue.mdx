@@ -266,7 +266,7 @@ When a merge request completes successfully, Mandible marks only proven same-pro
 
 ## Work Unit Resolution
 
-On successful merge, the queue automatically resolves associated work units --- those linked to the request directly, those on the merged branch, and those linked to explicit closure issues.
+On successful merge, the queue resolves exactly the work units the merge delivered by a recorded relationship: those bound to the request or on its head branch; committed or abandoned units registered beneath the head through a `parent_branch` chain of units the merge resolves or already resolved; and committed or abandoned units of the issues the request closes or keeps open. For the last two the landed commit must contain the unit's tip, read from the live branch ref, or from the scanner's snapshot once the ref is gone; a committed unit with neither names no undelivered work and resolves. Containment never selects a unit: a branch whose tip the merge happens to contain, such as one forked from an ancestor with no commits beyond it, is left as it is. An open unit has no commit, so only the first rule resolves one. Merged-branch removal selects lanes by the same registration, so resolution and removal agree.
 
 After resolution, Mandible archives reliably linked terminal Codex worker threads for the closed child issues. The archive target is the Codex provider thread ID from the console session; live parent-role holders, active Mandible sessions, and running console sessions are skipped.
 

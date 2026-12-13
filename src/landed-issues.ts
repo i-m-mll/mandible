@@ -116,12 +116,12 @@ export async function accountLandedIssues(db: Db, input: LandedScanInput): Promi
 
   // Unresolved units by their branch tip, as the post-merge finalizer tests
   // them; abandoned units count only when they land, as the finalizer then
-  // resolves them, and those it retired from merge scans do not.
+  // resolves those of the issues the merge names.
   const units = db.prepare(
     `SELECT wu.id, wu.ledger_issue_id, wu.repo_id, wu.state, wu.branch
        FROM work_units wu
       WHERE wu.ledger_issue_id IS NOT NULL
-        AND (wu.state IN ('open', 'committed') OR (wu.state = 'abandoned' AND wu.branch IS NOT NULL AND wu.merge_scan_retired_at IS NULL))`,
+        AND (wu.state IN ('open', 'committed') OR (wu.state = 'abandoned' AND wu.branch IS NOT NULL))`,
   ).all() as UnitRow[];
   const snapshots = db.prepare(
     `SELECT b.branch, b.repo_root, b.last_commit_hash FROM branches b
