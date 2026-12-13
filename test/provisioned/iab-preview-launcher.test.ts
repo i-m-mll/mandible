@@ -639,7 +639,7 @@ describe("iab-preview launcher", () => {
     const root = path.join(base, "preview"); fs.mkdirSync(root);
     const db = path.join(base, "source.db"); fs.writeFileSync(db, "source bytes");
     fs.writeFileSync(path.join(root, "user-edit"), "keep this");
-    expect(() => assertPreviewAllocation(root, db, { volume: { bavail: 1, bsize: 4096 } })).toThrow(/allocation refused/);
+    expect(() => assertPreviewAllocation(root, db, { volume: { availableBytes: 4096, rawAvailableBytes: 4096, capacityBytes: 200 * 1024 ** 3 } })).toThrow(/allocation refused/);
     expect(fs.readFileSync(path.join(root, "user-edit"), "utf8")).toBe("keep this");
   });
 
@@ -1500,11 +1500,16 @@ it("admits a preview beside existing previews while the volume keeps its floor, 
   fs.closeSync(fs.openSync(sourceCache, "w")); fs.truncateSync(sourceCache, 1024 ** 3);
   const retained = path.join(sibling, "retained.db");
   fs.closeSync(fs.openSync(retained, "w")); fs.truncateSync(retained, 2 * 1024 ** 3);
-  const capacity = { blocks: 200 * 1024 ** 3, bsize: 1 };
-  const allocation = assertPreviewAllocation(root, db, { sourceCache, volume: { ...capacity, bavail: 100 * 1024 ** 3 } });
+  const volume = (availableGiB: number, rawGiB = availableGiB) =>
+    ({ capacityBytes: 200 * 1024 ** 3, availableBytes: availableGiB * 1024 ** 3, rawAvailableBytes: rawGiB * 1024 ** 3 });
+  const allocation = assertPreviewAllocation(root, db, { sourceCache, volume: volume(100) });
   expect(allocation.requiredBytes).toBeGreaterThan(1024 ** 3);
-  expect(() => assertPreviewAllocation(root, db, { sourceCache, volume: { ...capacity, bavail: 10.5 * 1024 ** 3 } }))
+  expect(() => assertPreviewAllocation(root, db, { sourceCache, volume: volume(10.5) }))
     .toThrow(/existing-preview \(2\.00 GiB\)/);
+  // Purgeable space counts: statfs alone would refuse this launch.
+  expect(assertPreviewAllocation(root, db, { sourceCache, volume: volume(20, 8) }).availableBytes).toBe(20 * 1024 ** 3);
+  // Purging is asynchronous, so a volume whose statfs figure is under the raw floor is refused whatever it promises.
+  expect(() => assertPreviewAllocation(root, db, { sourceCache, volume: volume(100, 4) })).toThrow(/allocation refused/);
   expect(fs.statSync(retained).size).toBe(2 * 1024 ** 3);
   expect(fs.readdirSync(root)).toEqual([]);
 });

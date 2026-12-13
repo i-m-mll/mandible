@@ -479,6 +479,7 @@ export function registerRequestRoutes(
       const precondition = { expected_revision: requestQueue.lifecycleRevision(request.id),
         expected_custody_generation: requestQueue.requestResponsibility(request).custody_generation };
       const viewer = requireAttribution(db, req);
+      if (isUserRequest(db, req)) requestQueue.operatorOpenedRequest(request);
       const proof_digest = requestQueue.reviewApprovalProof(request);
       const [review, review_candidate_blocker] = await Promise.all([
         readRequestReview(db, request, isUserRequest(db, req) ? viewer.user_id : null),

@@ -262,6 +262,7 @@ conversation_search_read() (
       api_send_capture GET "$cancel_request" "" "$output_file" >/dev/null
     fi
     rm -f "$output_file"
+    api_cleanup_temp_files
   }
   trap release_search EXIT
   trap 'exit 130' INT

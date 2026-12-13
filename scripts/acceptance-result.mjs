@@ -18,7 +18,7 @@ export function compactAcceptanceResult(result) {
   const short = { truncated: true, schema: result.schema, status: result.status, candidate: result.candidate, binding: result.binding, scope: result.scope,
     timing: result.timing, phases: result.phases, warnings: result.warnings, error: text(result.error, 1024), failure: compactFailure(result.failure),
     cleanup_error: text(result.cleanup_error, 512), receipt: text(result.receipt, 512), secondary_errors: slice(result.secondary_errors, 8)?.map(value => text(value, 512)),
-    subprocess: result.subprocess,
+    subprocess: result.subprocess, disk: result.disk,
     checks: { readiness: checks.readiness, desktop_interaction: checks.desktop_interaction, health_coverage: checks.health_coverage,
       startup_trace: checks.startup_trace, installed_verification: checks.installed_verification, daemon_preflight: checks.daemon_preflight,
       log_digest: checks.log_digest, log_bytes: checks.log_bytes, cleanup: checks.cleanup,
@@ -33,7 +33,7 @@ export function compactAcceptanceResult(result) {
   const binding = result.binding && Object.fromEntries(bindingKeys.map(key => [key, key === 'started_at'
     ? (typeof result.binding[key] === 'number' ? result.binding[key] : undefined) : text(result.binding[key], 512)]));
   const minimal = { truncated: true, schema: text(result.schema, 128), status: text(result.status, 16), candidate: text(result.candidate, 64),
-    binding, receipt: short.receipt, error: short.error, cleanup_error: short.cleanup_error };
+    binding, receipt: short.receipt, disk: result.disk, error: short.error, cleanup_error: short.cleanup_error };
   const withLogs = { ...minimal, checks: { failure_logs: short.checks.failure_logs } };
   return fits(withLogs) ? withLogs : minimal;
 }

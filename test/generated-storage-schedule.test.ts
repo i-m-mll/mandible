@@ -9,6 +9,7 @@ import { DOMAIN_EVENTS } from '../src/contracts.js';
 import { createMigratedDb } from './helpers/ledger-fixtures.js';
 import { createNoopHookManager } from './helpers/noop-hook-manager.js';
 import { testRuntimeRoot } from './helpers/runtime-isolation.js';
+import { waitUntilPasses } from './helpers/wait-until.js';
 
 const storage = 'releases';
 type Cursor = { storage: string; after: string } | null;
@@ -127,4 +128,25 @@ it('fails a pass that fails outside an entry, with the findings before it, and r
   expect(findings[1]).toBeNull();
   expect(open()).toBe(false);
   await daemon.stop();
+});
+
+it('evicts every pending-only package in the pass admission asks for, and raises while a run is deferred', async () => {
+  const modes: string[] = [];
+  const db = createMigratedDb();
+  const incident = new GeneratedStorageIncident(db, () => {});
+  const daemon = new GeneratedStorageMaintenance(async (_cursor, report, _signal, evictPending) => {
+    modes.push(evictPending); report(end());
+  }, pass => { incident.observe(pass); }, null);
+  const open = () => openDaemonIncident(db, GENERATED_STORAGE_TASK) !== null;
+  try {
+    await daemon.evictPendingPackages();
+    daemon.enqueue();
+    await waitUntilPasses(() => expect(modes).toEqual(['all', 'cap']));
+    incident.acceptanceShortfall('Acceptance waits for free space.');
+    expect(open()).toBe(true);
+    await daemon.evictPendingPackages();
+    expect(open()).toBe(true);
+    incident.acceptanceShortfall(null);
+    expect(open()).toBe(false);
+  } finally { await daemon.stop(); db.close(); }
 });

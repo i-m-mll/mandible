@@ -9,7 +9,7 @@ import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, w
 import { processIdentity, withInstallationGatewayLock } from '../scripts/lifecycle-lock.mjs';
 import { reconcileGeneratedScratch, generatedChildrenIdle } from '../scripts/generated-scratch.mjs';
 import { createPendingRelease, disposePendingRelease, retainAcceptedRelease, applicationIdentity, assertAcceptedReleaseAvailable, disposeAcceptedRelease, acceptedReleaseFilesystemReferences, readHandoffRoots } from '../scripts/accepted-release.mjs';
-import { reconcileAcceptedReleases, acceptedReleaseDatabaseReferences } from '../scripts/accepted-release-retention.mjs';
+import { reconcileAcceptedReleases, acceptedReleaseDatabaseReferences, markAcceptedReleaseNeeded } from '../scripts/accepted-release-retention.mjs';
 import { retireAcceptedReleaseRunLock, withAcceptedReleaseRunLock } from '../scripts/accepted-release-lock.mjs';
 import { installedFileIdentity } from '../scripts/installed-release.mjs';
 import { addRequestAction, updateRequestAction, setRequestActionVeto } from '../src/request-actions.js';
@@ -202,6 +202,37 @@ it('serializes reference acquisition with disposal and protects sealed/running a
     await disposeAcceptedRelease(pkg.reference, candidate, 'Final operational reference released', { home, claim });
     expect(fs.existsSync(pkg.root)).toBe(false);
     expect(() => assertAcceptedReleaseAvailable(pkg.reference)).toThrow();
+  } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+it('bounds packages only a pending request retains, least recently needed first, and never evicts an approved one', async () => {
+  const home = temporary(); const db = retentionDb(path.join(home, 'db')); const producer = await deadOwner();
+  // A recorded size is trusted, so a fixture stands for a full-size app.
+  const sized = (pkg: Awaited<ReturnType<typeof release>>, neededAt: number) => {
+    const file = path.join(path.dirname(pkg.root), '.package-use', `${pkg.receipt.package.handle.runId}.json`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ bytes: 1024 ** 3, needed_at: neededAt }));
+  };
+  try {
+    const pending = [];
+    for (let index = 0; index < 6; index += 1) {
+      const pkg = await release(home, db, `pending-${index}`, 'pending', producer);
+      stageSelection(db, `pending-${index}`, pkg); sized(pkg, 100 + index);
+      pending.push(pkg);
+    }
+    markAcceptedReleaseNeeded(pending[0].reference, 1_000);
+    const held = [];
+    for (const status of ['approved', 'executing']) {
+      const pkg = await release(home, db, status, status, producer);
+      stageSelection(db, status, pkg); sized(pkg, 0);
+      held.push(pkg);
+    }
+    await reconcileAcceptedReleases(db, home, { apply: true });
+    expect(pending.map(pkg => fs.existsSync(pkg.app))).toEqual([true, false, false, true, true, true]);
+    await reconcileAcceptedReleases(db, home, { apply: true, evictPending: 'all' });
+    expect(pending.some(pkg => fs.existsSync(pkg.app))).toBe(false);
+    expect(held.every(pkg => fs.existsSync(pkg.app))).toBe(true);
+    expect(() => assertAcceptedReleaseAvailable(pending[0].reference)).toThrow();
   } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });
 

@@ -66,12 +66,19 @@ export function createTestRuntime() {
   const archive = verifiedSqliteArchive();
   const toolchain = selectedTestToolchain();
   const git = toolchain?.git ?? null;
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mandible-test-run-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mtr-'));
   const home = path.join(root, 'home');
+  const tmp = path.join(root, 't');
   fs.mkdirSync(home);
+  fs.mkdirSync(tmp);
   const env = {
     ...process.env,
     HOME: home,
+    // The run owns its temp directory: every fixture's os.tmpdir() lands under
+    // the root removed by close(), so no helper needs its own cleanup. The
+    // short root and subdirectory names keep Unix socket paths under macOS's
+    // 104 bytes.
+    TMPDIR: tmp,
     APPDATA: path.join(home, 'AppData', 'Roaming'),
     XDG_CONFIG_HOME: path.join(home, '.config'),
     XDG_CACHE_HOME: path.join(home, '.cache'),

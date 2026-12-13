@@ -110,8 +110,11 @@ async function reconcilePending(db, home, root, apply, acceptanceCache) {
   })) : collect();
 }
 
-/** Historical actions and results are evidence. Only the exact usable selection retains a sealed payload. */
-export function acceptedReleaseDatabaseReferences(db, reference, receipt) {
+/**
+ * Historical actions and results are evidence. Only the exact usable selection retains a sealed payload.
+ * With `evictPending`, a pending request's selection does not retain it: that package is a cache entry.
+ */
+export function acceptedReleaseDatabaseReferences(db, reference, receipt, { evictPending = false } = {}) {
   const { record_id: recordId, request_id: requestId } = receipt.acceptance;
   const names = ledgerRequestNames(db);
   const row = db.prepare(`SELECT ${names.withRequestId} FROM ${names.request_candidate_acceptances} WHERE id = ? OR json_extract(result_json, '$.receipt') = ?`).get(recordId ?? null, reference);
@@ -132,7 +135,7 @@ export function acceptedReleaseDatabaseReferences(db, reference, receipt) {
   if (selection?.reference !== reference || selection.acceptanceId !== row.id) return [];
 
   if (action.state === 'staged' && ['pending', 'approved', 'executing'].includes(request.status)) {
-    return [`selected by live request ${request.id}`];
+    return evictPending && request.status === 'pending' ? [] : [`selected by live request ${request.id}`];
   }
 
   const retryRequest = action.state === 'staged' && requestHasRetryableStatus(request);
@@ -155,12 +158,88 @@ export function acceptedReleaseDatabaseReferences(db, reference, receipt) {
   return runtimePublicationSelectsRelease(db, identity, selection) ? [`selected by retryable delivery ${hook.id}`] : [];
 }
 
-export function claimAcceptedReleaseDisposal(db, reference, receipt, mark) {
+export function claimAcceptedReleaseDisposal(db, reference, receipt, mark, options = {}) {
   return db.transaction(() => {
-    const live = acceptedReleaseDatabaseReferences(db, reference, receipt);
+    const live = acceptedReleaseDatabaseReferences(db, reference, receipt, options);
     if (live.length) throw new Error(`Reference acquired before disposal claim: ${live.join(', ')}`);
     mark();
   }).immediate();
+}
+
+/** Packages retained only by a pending request's selection are a cache of this many bytes: a run rebuilds one. */
+export const PENDING_PACKAGE_CACHE_BYTES = 4 * 1024 ** 3;
+const PACKAGE_USE_DIRECTORY = '.package-use';
+
+function packageUseFile(receipt) {
+  const { root, runId } = receipt.package.handle;
+  return path.join(path.dirname(root), PACKAGE_USE_DIRECTORY, `${runId}.json`);
+}
+
+function readPackageUse(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (error) { if (error?.code === 'ENOENT') return {}; throw error; }
+}
+
+function writePackageUse(file, use) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temporary = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(use));
+  fs.renameSync(temporary, file);
+}
+
+/** The operator needed this package now: opening its request makes it the last to be evicted. */
+export function markAcceptedReleaseNeeded(reference, at = Date.now()) {
+  const file = packageUseFile(readImmutableAcceptedRelease(reference));
+  writePackageUse(file, { ...readPackageUse(file), needed_at: at });
+}
+
+function treeBytes(target) {
+  const entry = fs.lstatSync(target);
+  if (!entry.isDirectory()) return entry.size;
+  return fs.readdirSync(target).reduce((total, name) => total + treeBytes(path.join(target, name)), 0);
+}
+
+/** Its size, measured once, and when it was last needed: the later of its run's end and the operator opening its request. */
+function packageUse(db, receipt, apply) {
+  const file = packageUseFile(receipt);
+  const use = readPackageUse(file);
+  const bytes = Number.isFinite(use.bytes) ? use.bytes : treeBytes(receipt.package.handle.root);
+  if (apply && bytes !== use.bytes) writePackageUse(file, { ...use, bytes });
+  const row = db.prepare(`SELECT finished_at FROM ${ledgerRequestNames(db).request_candidate_acceptances} WHERE id = ?`).get(receipt.acceptance.record_id ?? null);
+  return { bytes, neededAt: Math.max(row?.finished_at ?? 0, use.needed_at ?? 0) };
+}
+
+function sealedReference(file) {
+  return `accepted-release:${createHash('sha256').update(fs.readFileSync(file)).digest('hex')}:${Buffer.from(file).toString('base64url')}`;
+}
+
+/**
+ * The sealed packages to evict from the pending-package cache: past its byte
+ * limit, least recently needed first, or with `all` every one of them. A
+ * package anything else retains is never a cache entry. An entry that cannot
+ * be judged here is left to its own reconciliation, which reports it.
+ */
+function pendingPackageEvictions(entries, { db, home, roots, apply, evictPending }) {
+  const cached = [];
+  for (const { file } of entries) {
+    if (!file) continue;
+    try {
+      const reference = sealedReference(file);
+      const receipt = readImmutableAcceptedRelease(reference);
+      const { root } = receipt.package.handle;
+      if (acceptedReleaseDisposition(receipt) || !fs.lstatSync(root, { throwIfNoEntry: false })) continue;
+      const metadata = JSON.parse(fs.readFileSync(path.join(root, 'metadata.json'), 'utf8'));
+      if (metadata.ownership.state !== 'terminal' && acceptedReleaseProducerReferences(metadata).length) continue;
+      if (acceptedReleaseFilesystemReferences(home, reference, roots).length) continue;
+      if (!acceptedReleaseDatabaseReferences(db, reference, receipt).length
+          || acceptedReleaseDatabaseReferences(db, reference, receipt, { evictPending: true }).length) continue;
+      cached.push({ reference, ...packageUse(db, receipt, apply) });
+    } catch { continue; }
+  }
+  if (evictPending === 'all') return new Set(cached.map(({ reference }) => reference));
+  let total = 0;
+  return new Set(cached.sort((a, b) => b.neededAt - a.neededAt)
+    .filter(({ bytes }) => (total += bytes) > PENDING_PACKAGE_CACHE_BYTES).map(({ reference }) => reference));
 }
 
 function releaseEntries(storage) {
@@ -180,7 +259,7 @@ function releaseEntries(storage) {
   return files.map(entry => ({ ...entry, storage, key: `${path.basename(storage)}/${entry.runId}` }));
 }
 
-async function reconcileAcceptedReleaseEntry({ file, root: pendingRoot, recovery, storage }, { db, home, roots, apply, acceptanceCache }) {
+async function reconcileAcceptedReleaseEntry({ file, root: pendingRoot, recovery, storage }, { db, home, roots, apply, acceptanceCache, evictions }) {
   try {
     if (recovery) {
       const runId = path.basename(recovery);
@@ -211,33 +290,37 @@ async function reconcileAcceptedReleaseEntry({ file, root: pendingRoot, recovery
       })) : recover()];
     }
     if (pendingRoot) return [await reconcilePending(db, home, pendingRoot, apply, acceptanceCache)];
-    const bytes = fs.readFileSync(file);
-    const reference = `accepted-release:${createHash('sha256').update(bytes).digest('hex')}:${Buffer.from(file).toString('base64url')}`;
+    const reference = sealedReference(file);
     const receipt = readImmutableAcceptedRelease(reference);
     const root = receipt.package.handle.root;
     const outcome = acceptedReleaseDisposition(receipt);
     const hasRoot = !!fs.lstatSync(root, { throwIfNoEntry: false });
+    const selection = { evictPending: evictions.has(reference) };
     if (!hasRoot && outcome?.cleanup === 'completed') {
-      if (apply) await retireAcceptedReleaseRunLock(root);
+      if (apply) {
+        await retireAcceptedReleaseRunLock(root);
+        fs.rmSync(packageUseFile(receipt), { force: true });
+      }
       return [{ reference, action: 'disposed', reason: 'payload removed; cleanup completed' }];
     }
     if (!hasRoot && !outcome) return [{ reference, action: 'skip', reason: 'missing payload without cleanup evidence' }];
     if (outcome) {
-      const reasons = [...acceptedReleaseFilesystemReferences(home, reference, roots), ...acceptedReleaseDatabaseReferences(db, reference, receipt)];
+      const reasons = [...acceptedReleaseFilesystemReferences(home, reference, roots), ...acceptedReleaseDatabaseReferences(db, reference, receipt, selection)];
       if (reasons.length) return [{ reference, action: 'retain', reasons }];
-      const claim = mark => claimAcceptedReleaseDisposal(db, reference, receipt, mark);
+      const claim = mark => claimAcceptedReleaseDisposal(db, reference, receipt, mark, selection);
       const result = apply ? await disposeAcceptedRelease(reference, receipt.candidate, 'Resume recorded disposition.', { home, claim })
         : recoverOwnedRunDisposition(outcome.receipt);
       return [{ reference, ...result }];
     }
     const metadata = JSON.parse(fs.readFileSync(path.join(root, 'metadata.json'), 'utf8'));
     const run = metadata.ownership;
-    const reasons = [...acceptedReleaseFilesystemReferences(home, reference, roots), ...acceptedReleaseDatabaseReferences(db, reference, receipt)];
+    const reasons = [...acceptedReleaseFilesystemReferences(home, reference, roots), ...acceptedReleaseDatabaseReferences(db, reference, receipt, selection)];
     if (run.state !== 'terminal') reasons.push(...acceptedReleaseProducerReferences(metadata));
     if (reasons.length) return [{ reference, action: 'retain', reasons }];
-    if (!apply) return [{ reference, action: 'dispose', reason: 'no operational references' }];
-    const claim = mark => claimAcceptedReleaseDisposal(db, reference, receipt, mark);
-    return [{ reference, ...await disposeAcceptedRelease(reference, receipt.candidate, 'Operational references released.', { home, claim }) }];
+    const why = selection.evictPending ? 'Evicted from the pending-package cache.' : 'Operational references released.';
+    if (!apply) return [{ reference, action: 'dispose', reason: why }];
+    const claim = mark => claimAcceptedReleaseDisposal(db, reference, receipt, mark, selection);
+    return [{ reference, ...await disposeAcceptedRelease(reference, receipt.candidate, why, { home, claim }) }];
   } catch (error) {
     // Acceptance may have removed its pending package since it was listed.
     if (pendingRoot && !fs.lstatSync(pendingRoot, { throwIfNoEntry: false })) return [];
@@ -245,7 +328,8 @@ async function reconcileAcceptedReleaseEntry({ file, root: pendingRoot, recovery
   }
 }
 
-export function acceptedReleaseStorage(db, home, { apply = false, acceptanceCache } = {}) {
+/** `evictPending`: `cap` bounds the pending-package cache; `all` evicts every package only a pending request retains. */
+export function acceptedReleaseStorage(db, home, { apply = false, acceptanceCache, evictPending = 'cap' } = {}) {
   return { name: 'releases', entries: () => {
     const location = path.join(home, ACCEPTED_RELEASE_DIRECTORY);
     if (!fs.existsSync(location)) return [];
@@ -253,9 +337,10 @@ export function acceptedReleaseStorage(db, home, { apply = false, acceptanceCach
     const versioned = path.join(storage, VERSIONED_RELEASE_DIRECTORY);
     const versionedEntry = fs.lstatSync(versioned, { throwIfNoEntry: false });
     if (versionedEntry && !versionedEntry.isDirectory()) throw new Error('Versioned accepted release storage is not canonical.');
-    const context = { db, home, roots: readHandoffRoots(home), apply, acceptanceCache };
-    return [...releaseEntries(storage), ...(versionedEntry ? releaseEntries(versioned) : [])]
-      .map(entry => ({ key: entry.key, reconcile: () => reconcileAcceptedReleaseEntry(entry, context) }));
+    const context = { db, home, roots: readHandoffRoots(home), apply, acceptanceCache, evictPending };
+    const entries = [...releaseEntries(storage), ...(versionedEntry ? releaseEntries(versioned) : [])];
+    const evictions = pendingPackageEvictions(entries, context);
+    return entries.map(entry => ({ key: entry.key, reconcile: () => reconcileAcceptedReleaseEntry(entry, { ...context, evictions }) }));
   } };
 }
 

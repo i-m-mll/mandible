@@ -75,6 +75,11 @@ export interface TrashCreateInput {
    * branch's preview is discarded with it.
    */
   inferred?: boolean;
+  /**
+   * The branch is a registered delivery of a merge into `merged_into`, so a
+   * tip the target contains proves it merged even with no commits of its own.
+   */
+  delivered?: boolean;
 }
 
 export interface TrashRestoreInput {
@@ -816,15 +821,15 @@ export async function branchHasOwnCommits(repoRoot: string, branch: string, tip 
 
 /**
  * Prove the branch's own commits contribute no bytes to `target`: it has
- * commits of its own, and either its tip is an ancestor of the target or a
+ * commits of its own or is a registered delivery into `target`, and either its tip is an ancestor of the target or a
  * synthetic merge reproduces the target's exact tree. A branch with no commits
  * of its own merged nothing, wherever its tip is. `git cherry` is not enough
  * because it ignores merge-resolution tree changes.
  */
-export async function proveMergedInto(repoRoot: string, branch: string, branchTip: string, target: string): Promise<MergeEvidence> {
+export async function proveMergedInto(repoRoot: string, branch: string, branchTip: string, target: string, delivered = false): Promise<MergeEvidence> {
   const targetOid = await branchOid(repoRoot, target);
   if (!targetOid) throw new TrashServiceError(`merge target not found: ${target}`, "target_not_found", 404);
-  if (!await branchHasOwnCommits(repoRoot, branch, branchTip)) {
+  if (!delivered && !await branchHasOwnCommits(repoRoot, branch, branchTip)) {
     throw new TrashServiceError(`${branch} has no commits of its own to merge into ${target}`, "branch_not_merged", 409, { target });
   }
   if (await isAncestor(repoRoot, branchTip, targetOid)) return "merged";
@@ -1049,7 +1054,7 @@ async function planRemoval(db: Db, input: TrashCreateInput, project: RegistryPro
   if (mergedInto === branch) {
     throw new TrashServiceError("merged_into must name a different branch", "invalid_merge_target");
   }
-  const evidence = mergedInto ? await proveMergedInto(checkout.root, branch, originalOid, mergedInto) : null;
+  const evidence = mergedInto ? await proveMergedInto(checkout.root, branch, originalOid, mergedInto, input.delivered === true) : null;
   const worktree = (await parseWorktrees(checkout.root)).find((entry) => entry.branch === branch) ?? null;
   if (worktree && path.resolve(worktree.path) === path.resolve(checkout.root)) {
     throw new TrashServiceError("refusing to remove the registered root worktree", "current_worktree", 409);
