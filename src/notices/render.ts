@@ -10,6 +10,7 @@ const BRANCH_REASONS: Record<BranchKeptReason, (base: string) => string> = {
   protected: () => "protected branch",
   app_managed: () => "app-managed worktree",
   trash_refused: () => "removal refused",
+  work_unit_open: () => "work unit open",
 };
 
 type UnfinishedState = Exclude<OutcomeStep["state"], "done" | "skipped">;

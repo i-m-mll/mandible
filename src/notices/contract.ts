@@ -33,7 +33,7 @@ export type OutcomeStepState = (typeof OUTCOME_STEP_STATES)[number];
 
 /** Why a landed branch still exists. */
 export const BRANCH_KEPT_REASONS = [
-  "not_merged", "preview_in_use", "uncommitted_changes", "protected", "app_managed", "trash_refused",
+  "not_merged", "preview_in_use", "uncommitted_changes", "protected", "app_managed", "trash_refused", "work_unit_open",
 ] as const;
 export type BranchKeptReason = (typeof BRANCH_KEPT_REASONS)[number];
 

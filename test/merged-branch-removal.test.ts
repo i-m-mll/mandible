@@ -79,20 +79,35 @@ afterEach(() => {
   fs.rmSync(home, { recursive: true, force: true });
 });
 
-/** A `<head>__<name>` lane with its own worktree and one commit, merged into the head unless `merged` is false. */
-function lane(name: string, options: { merged?: boolean } = {}): { branch: string; worktree: string } {
-  const branch = `${HEAD}__${name}`;
+/**
+ * A `feature/lane-<name>` lane with its own worktree and one commit, registered as a
+ * resolved work unit beneath `parent` (the head by default), as `wt merge`
+ * leaves it, and merged into it unless `merged` is false.
+ */
+function lane(name: string, options: { merged?: boolean; parent?: { branch: string; worktree: string } } = {}): { branch: string; worktree: string } {
+  const branch = `feature/lane-${name}`;
   const worktree = path.join(repo, "worktrees", name);
-  git(repo, ["worktree", "add", "-b", branch, worktree, HEAD]);
+  git(repo, ["worktree", "add", "-b", branch, worktree, options.parent?.branch ?? HEAD]);
   writeFile(worktree, `${name}.txt`, `${name}\n`);
   git(worktree, ["add", "."]);
   git(worktree, ["commit", "-m", branch]);
   if (options.merged !== false) {
-    git(repo, ["checkout", HEAD]);
-    git(repo, ["merge", "--no-ff", "--no-edit", branch]);
-    git(repo, ["checkout", "main"]);
+    if (options.parent) git(options.parent.worktree, ["merge", "--no-ff", "--no-edit", branch]);
+    else {
+      git(repo, ["checkout", HEAD]);
+      git(repo, ["merge", "--no-ff", "--no-edit", branch]);
+      git(repo, ["checkout", "main"]);
+    }
   }
+  registerUnit(`wu-${name}`, branch, options.parent?.branch ?? HEAD, "resolved");
   return { branch, worktree };
+}
+
+function registerUnit(id: string, branch: string, parent: string | null, state: string, issue = `${id}-issue`): void {
+  db.prepare(
+    `INSERT INTO work_units (id, issue_id, repo_id, branch, parent_branch, kind, state, created_at)
+     VALUES (?, ?, ?, ?, ?, 'solo', ?, 1)`,
+  ).run(id, issue, path.basename(repo), branch, parent, state);
 }
 
 async function merge(queue: RequestQueue, at = { root: repo, project: "removal-test" }): Promise<string> {
@@ -191,13 +206,13 @@ describe("merged-branch removal", () => {
   });
 
   it.each([
-    { unit: "left open", name: `${HEAD}__preview`, repo_id: "another-repository", after: "open" },
-    { unit: "resolved by ancestry", name: "integration/preview", repo_id: null, after: "resolved" },
-  ])("keeps the branch of a preview in use with its work unit $unit, and removes it as soon as a pass discards the preview", async ({ name, repo_id, after }) => {
+    { unit: "resolved by its merge into the head", name: `${HEAD}__preview`, before: "resolved" },
+    { unit: "resolved by ancestry", name: "integration/preview", before: "committed" },
+  ])("keeps the branch of a preview in use with its work unit $unit, and removes it as soon as a pass discards the preview", async ({ name, before }) => {
     const landed = lane("preview");
     git(repo, ["branch", "-m", landed.branch, name]);
-    db.prepare(`INSERT INTO work_units (id, issue_id, repo_id, branch, kind, state, created_at) VALUES ('unit', 'issue1', ?, ?, 'solo', 'open', 1)`)
-      .run(repo_id ?? path.basename(repo), name);
+    db.prepare("DELETE FROM work_units").run();
+    registerUnit("unit", name, HEAD, before);
     const preview = await launchPreview({ root: previewPaths(name).root, branch: name, worktree: landed.worktree });
 
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -208,7 +223,7 @@ describe("merged-branch removal", () => {
       await queue.drainFinalizers();
       await waitUntil(() => results(id)[HEAD] === "removed" && results(id)[name] !== "pending", "the removals");
       expect(results(id)[name]).toBe("kept preview_in_use");
-      expect(db.prepare("SELECT state FROM work_units").get()).toEqual({ state: after });
+      expect(db.prepare("SELECT state FROM work_units").get()).toEqual({ state: "resolved" });
       expect([branchExists(name), fs.existsSync(landed.worktree), preview.running()]).toEqual([true, true, true]);
 
       preview.idle(3 * 60 * 60_000);
@@ -335,25 +350,39 @@ describe("merged-branch removal", () => {
     }
   });
 
-  it("keeps a branch with no commits of its own and its work unit, dirty or clean, while removing one whose commits landed", async () => {
-    const merged = lane("merged");
-    const fresh = (branch: string, base: string, draft: boolean) => {
+  it("removes the head and the resolved lanes registered beneath it, and no branch the merge merely contains", async () => {
+    const sibling = "feature/sibling";
+    const siblingWorktree = path.join(repo, "worktrees", "sibling");
+    git(repo, ["worktree", "add", "-b", sibling, siblingWorktree, HEAD]);
+    writeFile(siblingWorktree, "sibling.txt", "sibling\n");
+    git(siblingWorktree, ["add", "."]);
+    git(siblingWorktree, ["commit", "-m", sibling]);
+    git(repo, ["branch", "-D", HEAD]);
+    git(repo, ["branch", HEAD, sibling]);
+    registerUnit("wu-sibling", sibling, "main", "open", "shared");
+    registerUnit("wu-head", HEAD, sibling, "open", "shared");
+
+    const outer = lane("outer", { merged: false });
+    const nested = lane("nested", { parent: outer });
+    git(repo, ["checkout", HEAD]);
+    git(repo, ["merge", "--no-ff", "--no-edit", outer.branch]);
+    git(repo, ["checkout", "main"]);
+    const dirty = lane("dirty");
+    writeFile(dirty.worktree, "draft.txt", "uncommitted\n");
+    const held = lane("held");
+    registerUnit("wu-held-open", held.branch, HEAD, "open");
+    db.prepare("UPDATE work_units SET request_id = 'another-request' WHERE id = 'wu-held-open'").run();
+
+    const fresh = (branch: string, base: string) => {
       const worktree = path.join(repo, "worktrees", branch.replaceAll("/", "__"));
       git(repo, ["worktree", "add", "-b", branch, worktree, base]);
-      if (draft) writeFile(worktree, "draft.txt", "uncommitted\n");
+      writeFile(worktree, "draft.txt", "uncommitted\n");
       return worktree;
     };
-    const child = fresh(`${HEAD}__fresh`, HEAD, true);
-    const dirty = fresh("feature/fresh-dirty", "main", true);
-    const clean = fresh("feature/fresh-clean", "main", false);
-    const unit = db.prepare(
-      `INSERT INTO work_units (id, issue_id, repo_id, branch, kind, state, created_at)
-       VALUES (?, ?, ?, ?, 'solo', ?, 1)`,
-    );
-    unit.run("wu-merged", "merged1", path.basename(repo), merged.branch, "committed");
-    unit.run("wu-child", "child1", path.basename(repo), `${HEAD}__fresh`, "open");
-    unit.run("wu-dirty", "dirty1", path.basename(repo), "feature/fresh-dirty", "open");
-    unit.run("wu-clean", "clean1", path.basename(repo), "feature/fresh-clean", "open");
+    const freshMain = fresh("feature/fresh", "main");
+    const freshChild = fresh(`${HEAD}__fresh`, HEAD);
+    registerUnit("wu-fresh", "feature/fresh", "main", "open");
+    registerUnit("wu-fresh-child", `${HEAD}__fresh`, HEAD, "open");
 
     const queue = new RequestQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false });
     try {
@@ -361,19 +390,16 @@ describe("merged-branch removal", () => {
       await queue.drainFinalizers();
       expect(results(id)).toEqual({
         [HEAD]: "removed",
-        [merged.branch]: "removed",
-        [`${HEAD}__fresh`]: "kept not_merged",
+        [outer.branch]: "removed",
+        [nested.branch]: "removed",
+        [dirty.branch]: "kept uncommitted_changes",
+        [held.branch]: "kept work_unit_open",
       });
-      expect(fs.existsSync(merged.worktree) || branchExists(merged.branch)).toBe(false);
-      expect([child, dirty, clean].every(fs.existsSync)).toBe(true);
-      expect([`${HEAD}__fresh`, "feature/fresh-dirty", "feature/fresh-clean"].every(branchExists)).toBe(true);
-      expect(fs.readFileSync(path.join(dirty, "draft.txt"), "utf8")).toBe("uncommitted\n");
-      expect(db.prepare("SELECT id, state FROM work_units ORDER BY id").all()).toEqual([
-        { id: "wu-child", state: "open" },
-        { id: "wu-clean", state: "open" },
-        { id: "wu-dirty", state: "open" },
-        { id: "wu-merged", state: "resolved" },
-      ]);
+      expect([HEAD, outer.branch, nested.branch].some(branchExists)).toBe(false);
+      expect([sibling, "feature/fresh", `${HEAD}__fresh`, dirty.branch, held.branch].every(branchExists)).toBe(true);
+      expect([siblingWorktree, freshMain, freshChild, held.worktree].every(fs.existsSync)).toBe(true);
+      expect(fs.readFileSync(path.join(dirty.worktree, "draft.txt"), "utf8")).toBe("uncommitted\n");
+      expect(fs.readFileSync(path.join(freshMain, "draft.txt"), "utf8")).toBe("uncommitted\n");
     } finally {
       await queue.dispose();
     }
@@ -551,7 +577,7 @@ describe("merged-branch removal", () => {
       const id = await merge(queue);
       await queue.drainFinalizers();
       held.mockRestore();
-      expect(results(id)).toEqual({ [HEAD]: "pending", [`${HEAD}__child`]: "pending" });
+      expect(results(id)).toEqual({ [HEAD]: "pending", "feature/lane-child": "pending" });
       const removal = () => createOutcomeReporter(db)(id)!.steps.filter(step => step.kind === "branch_removal")
         .map(step => ({ state: step.state, detail: "detail" in step ? step.detail : undefined }));
 
@@ -570,7 +596,7 @@ describe("merged-branch removal", () => {
 
       fs.renameSync(away, repo);
       await runner.removeBranches("sweep");
-      expect(results(id)).toEqual({ [HEAD]: "removed", [`${HEAD}__child`]: "removed" });
+      expect(results(id)).toEqual({ [HEAD]: "removed", "feature/lane-child": "removed" });
       expect(branchExists(HEAD)).toBe(false);
     } finally {
       await queue.dispose();
