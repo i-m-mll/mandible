@@ -92,6 +92,11 @@ export function volumeSpace(target: string): VolumeSpace {
   };
 }
 
+/** The free space Mandible keeps for everything else on a volume: 5% of its capacity, and at least 4 GiB. */
+export function freeSpaceFloorBytes(capacityBytes: number): number {
+  return Math.max(4 * 1024 ** 3, Math.ceil(capacityBytes * 0.05));
+}
+
 /** Whether writing `requiredBytes` leaves `floorBytes` available and the raw floor intact. */
 export function fitsFreeSpace(space: VolumeSpace, requiredBytes: number, floorBytes: number): boolean {
   return space.availableBytes - requiredBytes >= floorBytes && space.rawAvailableBytes >= RAW_FREE_FLOOR_BYTES;

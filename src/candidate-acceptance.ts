@@ -26,6 +26,7 @@ import { runSupervisedCommand, type SupervisedCommandFailure } from "../scripts/
 import { acceptanceBuildEnvironment, acceptanceBuildOutputs } from "../scripts/desktop-build-layout.mjs";
 import { withOwnedRunLock } from "../scripts/owned-run.mjs";
 import { removeInBackground } from "./staged-deletion.js";
+import { volumeSpace } from "./free-space.js";
 import { reclaimAcceptanceScratch, requireIdleAcceptanceWorkspace } from "../scripts/acceptance-workspace.mjs";
 
 export const CANDIDATE_ACCEPTANCE_INTERRUPTED = failureText("environment", "Acceptance stopped because the Mandible daemon restarted while it was running");
@@ -47,6 +48,8 @@ export interface CandidateAcceptanceRecord extends CandidateAcceptanceCandidate 
   /** From the stored result; empty while running or when the run stored none. */
   phases: CandidateAcceptancePhase[];
   warnings: string[];
+  /** The accepted-release reference a passing run retained. */
+  receipt: string | null;
 }
 
 export interface CandidateAcceptanceInput {
@@ -105,42 +108,51 @@ function storedWarnings(text: string | null): string[] {
 export function latestCandidateAcceptances(db: Db, requestIds: string[]): Map<string, CandidateAcceptanceRecord> {
   if (requestIds.length === 0) return new Map();
   const rows = db.prepare(`
-    SELECT request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at, error, phases_json, warnings_json
+    SELECT request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at, error, phases_json, warnings_json, receipt
     FROM (
       SELECT request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at, error,
         CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.phases') END AS phases_json,
+        CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.receipt') END AS receipt,
         CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.warnings') END AS warnings_json,
         ROW_NUMBER() OVER (PARTITION BY request_id ORDER BY started_at DESC, rowid DESC) AS rank
       FROM request_candidate_acceptances WHERE request_id IN (${requestIds.map(() => "?").join(", ")})
     ) WHERE rank = 1
-  `).all(...requestIds) as Array<Omit<CandidateAcceptanceRecord, "phases" | "warnings"> & { request_id: string; phases_json: string | null; warnings_json: string | null }>;
-  return new Map(rows.map(({ request_id, phases_json, warnings_json, ...record }) => [request_id,
-    { ...record, phases: storedPhases(phases_json), warnings: storedWarnings(warnings_json) }]));
+  `).all(...requestIds) as Array<Omit<CandidateAcceptanceRecord, "phases" | "warnings" | "receipt"> & { request_id: string; phases_json: string | null; warnings_json: string | null; receipt: unknown }>;
+  return new Map(rows.map(({ request_id, phases_json, warnings_json, receipt, ...record }) => [request_id,
+    { ...record, phases: storedPhases(phases_json), warnings: storedWarnings(warnings_json), receipt: typeof receipt === "string" ? receipt : null }]));
 }
 
 export function latestCandidateAcceptance(db: Db, requestId: string): CandidateAcceptanceRecord | null {
   return latestCandidateAcceptances(db, [requestId]).get(requestId) ?? null;
 }
 
+export const ACCEPTED_PACKAGE_RELEASED = "Its accepted package is no longer retained, so the candidate needs acceptance again.";
+
 /**
  * The request view's acceptance state for one request's current candidate.
  * `open` means a run of it is waiting or running; `live` is that run's
- * phases so far.
+ * phases so far. `deferred` is why a run of it waits for free space.
+ * `packageReleased` says a passing run's package is gone: it no longer passes.
  */
 export function candidateAcceptanceProjection(
   record: CandidateAcceptanceRecord | null,
   candidate: CandidateAcceptanceCandidate | null,
   open: boolean,
   live: CandidateAcceptancePhase[] = [],
+  { deferred = null, packageReleased = () => false }: { deferred?: string | null; packageReleased?: (receipt: string | null) => boolean } = {},
 ): CandidateAcceptanceProjection {
   const current = record && candidate && record.pin_sha === candidate.pin_sha && record.tree_sha === candidate.tree_sha
     && record.base_sha === candidate.base_sha && record.head_sha === candidate.head_sha ? record : null;
   const none = { warnings: [], phases: [] };
   if (open) return { state: "running", reason: null, started_at: current?.status === "running" ? current.started_at : null, finished_at: null, warnings: [], phases: live };
+  if (deferred !== null) return { state: "none", reason: deferred, started_at: null, finished_at: null, ...none };
   if (!record) return { state: "none", reason: null, started_at: null, finished_at: null, ...none };
   if (!current) {
     return { state: "stale", reason: `It ran for base ${record.base_sha.slice(0, 12)} and head ${record.head_sha.slice(0, 12)}, not the current candidate.`,
       started_at: record.started_at, finished_at: record.finished_at, ...none };
+  }
+  if (current.status === "passed" && packageReleased(current.receipt)) {
+    return { state: "stale", reason: ACCEPTED_PACKAGE_RELEASED, started_at: current.started_at, finished_at: current.finished_at, ...none };
   }
   return { state: current.status, reason: current.error, started_at: current.started_at, finished_at: current.finished_at,
     ...(current.status === "running" ? none : { warnings: current.warnings, phases: current.phases }) };
@@ -153,18 +165,33 @@ export function candidateAcceptanceRefusal(acceptance: CandidateAcceptanceProjec
     case "passed": return null;
     case "running": return "Candidate acceptance of this exact candidate is in progress. Approve after it passes.";
     case "failed": return `Candidate acceptance of this exact candidate failed. ${sentence(acceptance.reason ?? "It recorded no reason.")} To run it again: ${run}.`;
-    case "stale": return `The recorded candidate acceptance was for a different candidate. ${acceptance.reason} Run ${run} for the current candidate.`;
-    case "none": return `Runtime self-update approval requires a passing candidate acceptance of the exact candidate merge, and none has run. Run ${run}.`;
+    case "stale": return acceptance.reason === ACCEPTED_PACKAGE_RELEASED ? ACCEPTED_PACKAGE_RELEASED
+      : `The recorded candidate acceptance was for a different candidate. ${acceptance.reason} Run ${run} for the current candidate.`;
+    case "none": return acceptance.reason
+      ? `Runtime self-update approval requires a passing candidate acceptance of the exact candidate merge. ${sentence(acceptance.reason)}`
+      : `Runtime self-update approval requires a passing candidate acceptance of the exact candidate merge, and none has run. Run ${run}.`;
   }
 }
 
+type AcceptanceJob = { candidate: CandidateAcceptanceCandidate; input: () => Omit<CandidateAcceptanceInput, "signal"> };
+
+/**
+ * Whether a run may start now: null admits it; otherwise why it does not fit.
+ * A run that does not fit is deferred, not failed: a shortfall is no verdict
+ * on the candidate.
+ */
+export type CandidateAcceptanceAdmission = () => Promise<string | null>;
+
 /**
  * Runs acceptance one at a time, because every run uses the same checkout.
- * Runs wait in memory; a durable row exists only once a run starts.
+ * Runs wait in memory; a durable row exists only once a run starts. A run
+ * that admission defers waits, without a row, until `retryDeferred`.
  */
 export class CandidateAcceptanceRuns {
   private chain: Promise<void> = Promise.resolve();
-  private readonly waiting = new Map<string, { candidate: CandidateAcceptanceCandidate; input: () => Omit<CandidateAcceptanceInput, "signal"> }>();
+  private readonly waiting = new Map<string, AcceptanceJob>();
+  private readonly deferred = new Map<string, AcceptanceJob & { reason: string }>();
+  private admitting = false;
   private active: { requestId: string; pinSha: string; recordId: string; controller: AbortController; phases: Map<string, { status: AcceptancePhaseEvent["status"]; started_at: number; elapsed_ms: number | null }> } | null = null;
   private stopped = false;
   private paused = false;
@@ -176,7 +203,34 @@ export class CandidateAcceptanceRuns {
     private readonly changed: (requestId: string) => void,
     /** Capture live authority before execution; reconcile synchronously inside the verdict transaction. */
     private readonly prepareFinalization?: (requestId: string, candidate: CandidateAcceptanceCandidate) => (recordId: string) => void,
+    private readonly admission?: CandidateAcceptanceAdmission,
+    /** Told why runs are deferred, or null once none is. */
+    private readonly shortfall?: (reason: string | null) => void,
   ) {}
+
+  /** Why the request's run of exactly this pin is deferred, or null. */
+  deferral(requestId: string, pinSha: string): string | null {
+    const job = this.deferred.get(requestId);
+    return job?.candidate.pin_sha === pinSha ? job.reason : null;
+  }
+
+  /**
+   * Offer every deferred run admission again, after space may have been
+   * freed. Not while a run is being admitted: admission's own eviction pass
+   * would otherwise retry the runs it just deferred, without end.
+   */
+  retryDeferred(): void {
+    if (this.stopped || this.paused || this.admitting) return;
+    for (const [requestId, job] of this.deferred) {
+      if (this.waiting.has(requestId)) continue;
+      this.waiting.set(requestId, job);
+      this.schedule(requestId);
+    }
+  }
+
+  private reportShortfall(): void {
+    this.shortfall?.([...this.deferred.values()].at(-1)?.reason ?? null);
+  }
 
   /** Fail the rows a previous daemon left running; a restart interrupted them. */
   start(): void {
@@ -247,6 +301,7 @@ export class CandidateAcceptanceRuns {
   /** Drop the request's waiting run and fail its running one with `reason`. */
   abort(requestId: string, reason: string): void {
     this.waiting.delete(requestId);
+    if (this.deferred.delete(requestId)) this.reportShortfall();
     const active = this.active;
     if (active?.requestId !== requestId) return;
     this.active = null;
@@ -258,6 +313,7 @@ export class CandidateAcceptanceRuns {
   stop(): Promise<void> {
     this.stopped = true;
     this.waiting.clear();
+    this.deferred.clear();
     this.active?.controller.abort();
     return this.chain;
   }
@@ -270,7 +326,22 @@ export class CandidateAcceptanceRuns {
   private async next(requestId: string): Promise<void> {
     const job = this.waiting.get(requestId);
     if (!job || this.stopped || this.paused) return;
+    let shortfall: string | null = null;
+    this.admitting = true;
+    try { shortfall = this.admission ? await this.admission() : null; }
+    finally { this.admitting = false; }
+    if (this.waiting.get(requestId) !== job || this.stopped || this.paused) return;
     this.waiting.delete(requestId);
+    const announced = this.deferred.has(requestId);
+    if (shortfall !== null) {
+      this.deferred.set(requestId, { candidate: job.candidate, input: job.input, reason: shortfall });
+      this.reportShortfall();
+      getDaemonLogger()("warn", "request_candidate_acceptance_deferred", { subsystem: "request", request_id: requestId, reason: shortfall });
+      if (!announced) this.changed(requestId);
+      return;
+    }
+    this.deferred.delete(requestId);
+    if (announced) this.reportShortfall();
     const { candidate } = job;
     const recordId = randomUUID();
     const startedAt = this.now();
@@ -612,6 +683,13 @@ function withCheckoutPhase(outcome: CandidateAcceptanceOutcome, checkout: Checko
 }
 
 /**
+ * The free space one run is admitted with: the retained app (about 0.6 GB),
+ * the checkout's rewritten build outputs (about 0.6 GB) and scratch. Each
+ * run's result records what it actually took as `disk`, to calibrate this.
+ */
+export const ACCEPTANCE_DISK_NEED_BYTES = 2 * 1024 ** 3;
+
+/**
  * Production executor. The persistent detached acceptance checkout keeps Rust
  * and dependency builds incremental; it is owned by this daemon and is reset to
  * the exact pin commit before each run. No stage fails for taking long: each
@@ -619,6 +697,15 @@ function withCheckoutPhase(outcome: CandidateAcceptanceOutcome, checkout: Checko
  * a whole only at the backstop.
  */
 export const runCandidateAcceptance: CandidateAcceptanceExecutor = async (input) => {
+  const before = volumeSpace(acceptanceCheckoutPath());
+  const outcome = await runMeasuredAcceptance(input);
+  const after = volumeSpace(acceptanceCheckoutPath());
+  const disk = { need_bytes: ACCEPTANCE_DISK_NEED_BYTES, available_drop_bytes: before.availableBytes - after.availableBytes,
+    raw_drop_bytes: before.rawAvailableBytes - after.rawAvailableBytes };
+  return { ...outcome, result: { ...(outcome.result && typeof outcome.result === "object" ? outcome.result : {}), disk } };
+};
+
+const runMeasuredAcceptance: CandidateAcceptanceExecutor = async (input) => {
   const startedAt = Number(input.env.MANDIBLE_ACCEPTANCE_STARTED_AT ?? Date.now());
   const backstop = acceptanceBackstop(input.signal, { startedAt });
   try {

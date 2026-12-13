@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { RAW_FREE_FLOOR_BYTES, fitsFreeSpace, volumeSpace } from "../src/free-space.ts";
+import { RAW_FREE_FLOOR_BYTES, fitsFreeSpace, freeSpaceFloorBytes, volumeSpace } from "../src/free-space.ts";
 
 /**
  * Preview disk policy: a preview may allocate what its own inputs can grow to,
@@ -7,14 +7,8 @@ import { RAW_FREE_FLOOR_BYTES, fitsFreeSpace, volumeSpace } from "../src/free-sp
  */
 export const PREVIEW_SPACE_POLICY = "mandible-preview-space@2";
 export const PREVIEW_SPACE_MARGIN_BYTES = 128 * 1024 * 1024;
-const MIN_FLOOR_BYTES = 4 * 1024 ** 3;
-const FLOOR_CAPACITY_FRACTION = 0.05;
 
-export { volumeSpace };
-
-export function freeSpaceFloorBytes(capacityBytes) {
-  return Math.max(MIN_FLOOR_BYTES, Math.ceil(capacityBytes * FLOOR_CAPACITY_FRACTION));
-}
+export { freeSpaceFloorBytes, volumeSpace };
 
 /** Bytes of a SQLite database file and its WAL, or 0 when absent. */
 export function sqliteFamilyBytes(file) {

@@ -771,6 +771,58 @@ describe("candidate acceptance gate", () => {
     expect(runs).toHaveLength(1);
   });
 
+  it("accepts a candidate again when its package was evicted: on opening, and on approval, never reading passed without it", async () => {
+    const request = await submit();
+    const evict = () => {
+      const receipt = latestCandidateAcceptance(db, request.id)!.receipt!;
+      fs.rmSync(readImmutableAcceptedRelease(receipt).package.handle.root, { recursive: true });
+    };
+    await waitUntilPasses(() => expect(runs).toHaveLength(1));
+    runs[0]!.settle({ status: "passed", result: {}, error: null });
+    await queue.drainCandidateAcceptances();
+    evict();
+    const stale = await acceptanceOf(request.id);
+    expect(stale).toMatchObject({ state: "stale" });
+    expect(stale!.reason).not.toMatch(/mandible /);
+    expect(runs).toHaveLength(1);
+
+    queue.operatorOpenedRequest((await queue.getRequest(request.id))!);
+    await waitUntilPasses(() => expect(runs).toHaveLength(2));
+    runs[1]!.settle({ status: "passed", result: {}, error: null });
+    await queue.drainCandidateAcceptances();
+    expect(await acceptanceOf(request.id)).toMatchObject({ state: "passed" });
+
+    evict();
+    await expect(approveAsFixtureOperator(queue, request.id, operatorId)).rejects.toThrow(/in progress/);
+    expect(runs).toHaveLength(3);
+    runs[2]!.settle({ status: "passed", result: {}, error: null });
+    await queue.drainCandidateAcceptances();
+    await approveAsFixtureOperator(queue, request.id, operatorId);
+    expect((await queue.getRequest(request.id))?.status).toBe("executing");
+  });
+
+  it("defers a run that does not fit without a result, and starts it once space returns", async () => {
+    (await queue.dispose());
+    const gib = 1024 ** 3;
+    let available = 10 * gib;
+    queue = new RequestQueue({ db, hookManager: createInstalledServiceHookManager(db, { serviceDefinitionInspector: inspector }), backgroundMaintenance: false,
+      executor: async () => new Promise(() => {}), candidateAcceptanceExecutor: acceptanceExecutor,
+      freeSpace: () => ({ availableBytes: available, rawAvailableBytes: available, capacityBytes: 200 * gib }) });
+    const request = await submit();
+    await waitUntilPasses(async () => expect((await acceptanceOf(request.id))!.reason).toMatch(/free space/));
+    expect(await acceptanceOf(request.id)).toMatchObject({ state: "none" });
+    expect(runs).toHaveLength(0);
+    expect(db.prepare("SELECT status FROM request_candidate_acceptances WHERE request_id = ?").all(request.id)).toEqual([]);
+    await expect(approveAsFixtureOperator(queue, request.id, operatorId)).rejects.toThrow(/free space/);
+
+    available = 100 * gib;
+    (queue as unknown as { acceptanceRuns: CandidateAcceptanceRuns }).acceptanceRuns.retryDeferred();
+    await waitUntilPasses(() => expect(runs).toHaveLength(1));
+    runs[0]!.settle({ status: "passed", result: {}, error: null });
+    await queue.drainCandidateAcceptances();
+    expect(await acceptanceOf(request.id)).toMatchObject({ state: "passed" });
+  });
+
   it("runs a run a restart interrupted again at startup", async () => {
     const request = (await submit());
     await waitUntilPasses(() => expect(runs).toHaveLength(1));

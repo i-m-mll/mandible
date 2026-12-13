@@ -23,20 +23,20 @@ import { getMandibleCacheDir } from '../src/platform-paths.ts';
  * daemon's pass: acceptance runs an unapproved candidate's code on the live
  * home, ledger and cache.
  */
-function storageClasses({ home, cache, db, apply, daemonPass }) {
+function storageClasses({ home, cache, db, apply, daemonPass, evictPending }) {
   const daemonOnly = daemonPass ? [previewStorage(path.join(cache, 'previews'), { home, db, apply }), previewResidueStorage(path.join(cache, 'previews'), { home, apply }),
     ledgerBackupStorage(ledgerBackupDirectory(db.name), { apply })] : [];
   return [
     ...['acceptance', 'route-cost-sweep'].map(name => generatedScratchStorage(path.join(cache, name), { apply })),
     { name: 'handoffs', entries: () => [{ key: 'debris', reconcile: () => reconcileHandoffDebris(home, { apply }) }] },
-    acceptedReleaseStorage(db, home, { apply, acceptanceCache: path.join(cache, 'acceptance') }),
+    acceptedReleaseStorage(db, home, { apply, acceptanceCache: path.join(cache, 'acceptance'), evictPending }),
     ...daemonOnly,
   ];
 }
 
 /** One slice of a pass. The pass is complete when `cursor` is null; otherwise the next slice continues from it. */
-export async function generatedStorage({ home, cache, db, apply = false, daemonPass = false, cursor, until, report }) {
-  const slice = await runStorageSlice(storageClasses({ home, cache, db, apply, daemonPass }), { cursor, until, report });
+export async function generatedStorage({ home, cache, db, apply = false, daemonPass = false, evictPending = 'cap', cursor, until, report }) {
+  const slice = await runStorageSlice(storageClasses({ home, cache, db, apply, daemonPass, evictPending }), { cursor, until, report });
   const { entries } = readHandoffRoots(home);
   const defects = entries.filter(entry => entry.kind === 'defect');
   const roots = entries.filter(entry => entry.kind === 'root');
@@ -52,10 +52,10 @@ export function acceptedPayloads(home) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { values } = parseArgs({ options: { home: { type: 'string' }, db: { type: 'string' }, cache: { type: 'string' },
-    apply: { type: 'boolean', default: false }, 'daemon-pass': { type: 'boolean', default: false }, cursor: { type: 'string' },
+    apply: { type: 'boolean', default: false }, 'daemon-pass': { type: 'boolean', default: false }, 'evict-pending-packages': { type: 'boolean', default: false }, cursor: { type: 'string' },
     retain: { type: 'string' }, release: { type: 'string' }, reason: { type: 'string' }, 'review-by': { type: 'string' }, help: { type: 'boolean' } } });
   if (values.help) {
-    console.log('Usage: bun scripts/generated-storage.mjs [--apply] [--daemon-pass] [--home <path>] [--db <path>] [--cache <path>] [--cursor <json>]\nInventory is read-only by default. --daemon-pass adds the previews cache and migration backups; with --apply it requires --home, --db and --cache. Investigation: --apply --retain <metadata.json> --reason <need> --review-by <ISO-date>; release: --apply --release <metadata.json> --reason <resolution>.');
+    console.log('Usage: bun scripts/generated-storage.mjs [--apply] [--daemon-pass] [--home <path>] [--db <path>] [--cache <path>] [--cursor <json>] [--evict-pending-packages]\nInventory is read-only by default. --evict-pending-packages evicts every package only a pending request retains, not just those past the cache limit. --daemon-pass adds the previews cache and migration backups; with --apply it requires --home, --db and --cache. Investigation: --apply --retain <metadata.json> --reason <need> --review-by <ISO-date>; release: --apply --release <metadata.json> --reason <resolution>.');
     process.exit(0);
   }
   if (values.retain || values.release) {
@@ -93,7 +93,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     // Written synchronously: an entry that hangs must already have been reported.
     const report = event => fs.writeSync(1, `${JSON.stringify(event)}\n`);
     try {
-      const { rows: _reported, ...slice } = await generatedStorage({ home, cache, db, apply: values.apply, daemonPass: values['daemon-pass'], cursor: values.cursor ? JSON.parse(values.cursor) : undefined, report });
+      const { rows: _reported, ...slice } = await generatedStorage({ home, cache, db, apply: values.apply, daemonPass: values['daemon-pass'], evictPending: values['evict-pending-packages'] ? 'all' : 'cap', cursor: values.cursor ? JSON.parse(values.cursor) : undefined, report });
       report({ event: 'slice', ...slice });
     }
     finally { db.close(); }

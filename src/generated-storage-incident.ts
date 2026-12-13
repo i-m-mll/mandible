@@ -15,15 +15,15 @@ export type HandoffRoot = { kind: 'root'; name: string; releases: string[]; acti
 export type StorageRow = { storage: string; key: string; action: string; reason?: string; instance?: string };
 export type GeneratedStorageState = { defects: unknown[]; roots: HandoffRoot[]; payloads: number };
 export type GeneratedStorageOutcome = ({ outcome: "failed"; error: unknown } | { outcome: "completed"; result: GeneratedStorageState }) & { rows: StorageRow[] };
-export type GeneratedStorageFindings = { failed: unknown; defects: unknown[]; pending: StorageRow[]; stale: HandoffRoot[]; payloads: number | null };
+export type GeneratedStorageFindings = { failed: unknown; defects: unknown[]; pending: StorageRow[]; stale: HandoffRoot[]; payloads: number | null; shortfall: string | null };
 
-function findings(pass: GeneratedStorageOutcome, observedAt: number): GeneratedStorageFindings | null {
-  const pending = pass.rows.filter(({ action }) => action === "interrupted" || action === "cleanup-pending");
-  if (pass.outcome === "failed") return { failed: pass.error instanceof Error ? pass.error.message : pass.error, defects: [], pending, stale: [], payloads: null };
-  const { defects, roots, payloads } = pass.result;
+function findings(pass: GeneratedStorageOutcome | null, shortfall: string | null, observedAt: number): GeneratedStorageFindings | null {
+  const pending = pass ? pass.rows.filter(({ action }) => action === "interrupted" || action === "cleanup-pending") : [];
+  if (pass?.outcome === "failed") return { failed: pass.error instanceof Error ? pass.error.message : pass.error, defects: [], pending, stale: [], payloads: null, shortfall };
+  const { defects, roots, payloads } = pass?.result ?? { defects: [], roots: [], payloads: 0 };
   const stale = roots.filter(root => (root.fenced || !root.active) && (root.since === null || observedAt - root.since > FINISHED_HANDOFF_GRACE_MS));
-  if (!defects.length && !pending.length && !stale.length && payloads <= ACCEPTED_PAYLOAD_ALARM) return null;
-  return { failed: null, defects, pending, stale, payloads };
+  if (!defects.length && !pending.length && !stale.length && payloads <= ACCEPTED_PAYLOAD_ALARM && shortfall === null) return null;
+  return { failed: null, defects, pending, stale, payloads, shortfall };
 }
 
 /**
@@ -32,12 +32,15 @@ function findings(pass: GeneratedStorageOutcome, observedAt: number): GeneratedS
  * disposal failed, a finished or ownerless handoff still holds a release a day
  * later, or accepted payloads accumulate past the alarm whatever the cause. A
  * busy entry is not a finding, but is logged, so that a pass that left entries
- * untouched is visible. The incident reflects the last pass: the next
+ * untouched is visible. Acceptance that is deferred for free space is a
+ * finding until it is admitted. The incident reflects the last pass: the next
  * one without a finding resolves it. An incident left open by a previous
  * process is adopted.
  */
 export class GeneratedStorageIncident {
   private incidentId: string | null;
+  private lastPass: GeneratedStorageOutcome | null = null;
+  private shortfall: string | null = null;
 
   constructor(private readonly db: Db, private readonly logger: Logger) {
     this.incidentId = openDaemonIncident(db, GENERATED_STORAGE_TASK);
@@ -46,14 +49,28 @@ export class GeneratedStorageIncident {
   observe(pass: GeneratedStorageOutcome, observedAt = Date.now()): GeneratedStorageFindings | null {
     const busy = pass.rows.filter(({ action }) => action === "busy");
     if (busy.length) this.logger("info", "generated_storage_busy", { subsystem: "request", rows: busy });
-    const found = findings(pass, observedAt);
+    this.lastPass = pass;
+    return this.raise(observedAt);
+  }
+
+  /** Acceptance deferred because the run does not fit, with why; null once a run is admitted or none waits. */
+  acceptanceShortfall(shortfall: string | null, observedAt = Date.now()): void {
+    if (shortfall === this.shortfall) return;
+    const raised = this.shortfall !== null;
+    this.shortfall = shortfall;
+    if (raised !== (shortfall !== null)) this.raise(observedAt);
+  }
+
+  private raise(observedAt: number): GeneratedStorageFindings | null {
+    const found = findings(this.lastPass, this.shortfall, observedAt);
     try {
       if (found) {
         this.incidentId = raiseDaemonIncident(this.db, {
           task: GENERATED_STORAGE_TASK,
           exitClass: found.failed !== null ? "runner" : found.defects.length ? "validation" : found.pending.length || found.stale.length ? "runner" : "limit",
           observedAt,
-          measurements: { defects: found.defects.length, cleanup_pending: found.pending.length, stale_roots: found.stale.length, payloads: found.payloads ?? -1, payload_alarm: ACCEPTED_PAYLOAD_ALARM },
+          measurements: { defects: found.defects.length, cleanup_pending: found.pending.length, stale_roots: found.stale.length, payloads: found.payloads ?? -1, payload_alarm: ACCEPTED_PAYLOAD_ALARM,
+            acceptance_deferred: found.shortfall === null ? 0 : 1 },
         }).incident_id;
       } else if (this.incidentId !== null) {
         resolveDaemonIncident(this.db, { incidentId: this.incidentId, task: GENERATED_STORAGE_TASK, observedAt });

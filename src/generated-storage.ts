@@ -13,14 +13,16 @@ export type StorageEvent =
   | { event: 'start'; storage: string; key: string }
   | { event: 'end'; storage: string; key: string; rows: StorageRow[] }
   | ({ event: 'slice'; cursor: StorageCursor | null } & GeneratedStorageState);
+/** `all` evicts every package only a pending request retains; `cap` keeps the pending-package cache within its limit. */
+export type PendingPackageEviction = 'cap' | 'all';
 /** Reports every event of one slice, the last of them `slice`. Rejects when the slice is killed or fails. */
-export type RunGeneratedStorageSlice = (cursor: StorageCursor | null, report: (event: StorageEvent) => void, signal: AbortSignal) => Promise<void>;
+export type RunGeneratedStorageSlice = (cursor: StorageCursor | null, report: (event: StorageEvent) => void, signal: AbortSignal, evictPending: PendingPackageEviction) => Promise<void>;
 export type GeneratedStoragePass = GeneratedStorageOutcome & { slices: number; interrupted: number; durationMs: number };
 
 /** Runs one slice in its own process, so that its synchronous work never blocks the daemon. */
 export function generatedStorageSliceRunner({ home, cache, db, daemonPass, limitMs = STORAGE_SLICE_LIMIT_MS }: { home: string; cache: string; db: string; daemonPass: boolean; limitMs?: number }): RunGeneratedStorageSlice {
   const script = fileURLToPath(new URL('../scripts/generated-storage.mjs', import.meta.url));
-  return async (cursor, report, signal) => {
+  return async (cursor, report, signal, evictPending) => {
     const decoder = new TextDecoder();
     let partial = '';
     let malformed: unknown = null;
@@ -33,7 +35,7 @@ export function generatedStorageSliceRunner({ home, cache, db, daemonPass, limit
       catch (error) { malformed = error; }
     };
     try {
-      await runSupervisedCommand(process.execPath, ['--no-install', script, '--apply', ...(daemonPass ? ['--daemon-pass'] : []), '--home', home, '--cache', cache, '--db', db,
+      await runSupervisedCommand(process.execPath, ['--no-install', script, '--apply', ...(daemonPass ? ['--daemon-pass'] : []), ...(evictPending === 'all' ? ['--evict-pending-packages'] : []), '--home', home, '--cache', cache, '--db', db,
         ...(cursor ? ['--cursor', JSON.stringify(cursor)] : [])], { capture: true, timeout: limitMs, graceMs: 500, signal, onOutput });
     } catch (error) {
       const { timedOut, stderr } = error as { timedOut?: boolean; stderr?: string };
@@ -60,6 +62,8 @@ export type PreviewWorktrees = { find: FindMissingWorktrees; failed: (error: unk
 export class GeneratedStorageMaintenance {
   private active: Promise<void> | null = null;
   private pending = false;
+  private evictAll = false;
+  private evicted: Array<() => void> = [];
   private stopped = false;
   private hourly: ReturnType<typeof setInterval> | undefined;
   private worktreeCheck: ReturnType<typeof setInterval> | undefined;
@@ -96,19 +100,36 @@ export class GeneratedStorageMaintenance {
     this.active ??= Promise.resolve().then(() => this.drain());
   }
 
+  /** Settles when a pass that evicted every package only a pending request retains has finished, or the passes stopped. */
+  evictPendingPackages(): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    return new Promise(resolve => {
+      this.evicted.push(resolve);
+      this.evictAll = true;
+      this.enqueue();
+    });
+  }
+
   private async drain(): Promise<void> {
     try {
       while (this.pending && !this.stopped) {
         this.pending = false;
-        const pass = await this.runPass();
+        const evictPending = this.evictAll ? 'all' : 'cap';
+        const waiting = this.evicted.splice(0);
+        this.evictAll = false;
+        const pass = await this.runPass(evictPending);
+        if (pass) this.observe(pass);
+        for (const resolve of waiting) resolve();
         if (!pass) return;
-        this.observe(pass);
       }
-    } finally { this.active = null; }
+    } finally {
+      this.active = null;
+      for (const resolve of this.evicted.splice(0)) resolve();
+    }
   }
 
   /** Null when stopped: what an aborted pass saw is not recorded, and the startup pass reconciles it again. */
-  private async runPass(): Promise<GeneratedStoragePass | null> {
+  private async runPass(evictPending: PendingPackageEviction): Promise<GeneratedStoragePass | null> {
     const startedAt = Date.now();
     const rows: StorageRow[] = [];
     let slices = 0;
@@ -123,7 +144,7 @@ export class GeneratedStorageMaintenance {
           if (event.event === 'start') started = { storage: event.storage, key: event.key };
           else if (event.event === 'slice') finished = event;
           else { started = null; rows.push(...event.rows); }
-        }, this.controller.signal);
+        }, this.controller.signal, evictPending);
         if (!finished) failure = new Error('The storage slice ended without a result.');
       } catch (error) { failure = error; }
       if (this.stopped) return null;
