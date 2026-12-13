@@ -23,6 +23,7 @@ import { observeOperationalLogStoreOpen } from "./operational-log-incident.js";
 import { allowsOperationalMutations, resolveInstanceInfo } from "./instance-policy.js";
 import { RequestQueue } from "./request-queue.js";
 import { runCandidateAcceptance } from "./candidate-acceptance.js";
+import { volumeSpace } from "./free-space.js";
 import { NavMetadataEnricher } from "./nav-enrichment.js";
 import { SessionRegistry } from "./registry.js";
 import { ReaperTimer } from "./session-reaper.js";
@@ -328,6 +329,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     // Issue 7d83fe5 — the main daemon owns candidate acceptance of runtime
     // self-update requests and runs it automatically.
     candidateAcceptanceExecutor: instance.role === "main" && operationalMutationsAllowed ? runCandidateAcceptance : null,
+    freeSpace: volumeSpace,
     outcomeReporter: createOutcomeReporter(db),
   });
   registerRequestRoutes(router, requestQueue, ledgerReader);

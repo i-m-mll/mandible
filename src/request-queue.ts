@@ -103,6 +103,8 @@ import { validateRuntimeSource, verifyRuntimeHandoffAuthority } from "./runtime-
 import { runtimeHandoffLockRefusal, type RuntimeHandoffLock } from "../scripts/runtime-handoff-lock.mjs";
 import { requestChangesBuildInputs } from "./runtime-build-scope.js";
 import {
+  ACCEPTANCE_DISK_NEED_BYTES,
+  ACCEPTED_PACKAGE_RELEASED,
   CandidateAcceptanceRuns,
   CANDIDATE_ACCEPTANCE_INTERRUPTED,
   candidateAcceptanceProjection,
@@ -190,7 +192,9 @@ import { promoteBriefingGroupProposal } from "./feedback/briefing-groups.js";
 import { appendRequestLifecycleEvent, listRequestLifecycleEvents, requestInitiatingOrigin } from "./request-lifecycle.js";
 import { requestHasRetryableStatus, requestCanRepeatExecution } from "./request-retry.js";
 import { acceptedReleaseSelection, bindAcceptedRelease } from "./accepted-release-selection.js";
-import { LegacyAcceptanceEvidenceMissing } from "../scripts/accepted-release.mjs";
+import { LegacyAcceptanceEvidenceMissing, assertAcceptedReleaseAvailable } from "../scripts/accepted-release.mjs";
+import { markAcceptedReleaseNeeded } from "../scripts/accepted-release-retention.mjs";
+import { fitsFreeSpace, freeSpaceFloorBytes, RAW_FREE_FLOOR_BYTES, type VolumeSpace } from "./free-space.js";
 import { GeneratedStorageMaintenance, generatedStorageSliceRunner } from './generated-storage.js';
 import { GeneratedStorageIncident } from './generated-storage-incident.js';
 import { retireFailedDelivery } from './failed-delivery-retirement.js';
@@ -560,7 +564,13 @@ function targetRefValue(read: string | null | undefined, reviewedBase: string | 
   return read ?? (reviewedBase && isUnbornBase(reviewedBase) ? reviewedBase : null);
 }
 
-type CandidateRef = Pick<MandibleRequest, "merge_candidate_pin_sha" | "merge_candidate_tree_sha" | "merge_preflight_base_sha" | "merge_head_sha" | "merge_effective_head_sha">;
+type CandidateRef = Pick<MandibleRequest, "merge_candidate_pin_sha" | "merge_candidate_tree_sha" | "merge_preflight_base_sha" | "merge_head_sha" | "merge_effective_head_sha"> & { status?: MandibleRequest["status"] };
+
+/** Whether the package a passing acceptance retained is still there to install. */
+function acceptedPackageAvailable(receipt: string): boolean {
+  try { assertAcceptedReleaseAvailable(receipt); return true; }
+  catch { return false; }
+}
 type RestartQueuedApproval = RequestLifecycleEvent & { queue_order: number };
 type RestartQueueRelease = "released" | "waiting" | "needs_approval";
 
@@ -619,6 +629,8 @@ export interface RequestQueueOptions {
   // Issue a09b4d2 — runs candidate acceptance of an exact retained candidate.
   // Only the daemon that owns acceptance supplies one.
   candidateAcceptanceExecutor?: CandidateAcceptanceExecutor | null;
+  /** Measures free space where acceptance writes; without it, acceptance runs are admitted unmeasured. */
+  freeSpace?: (target: string) => VolumeSpace;
   // Background recovery is disabled for database copies used by previews.
   backgroundMaintenance?: boolean;
   // Preview copies may edit their own request rows, but must not inspect or change
@@ -858,6 +870,8 @@ export class RequestQueue {
   private _rebuildFailure: RebuildFailure | null = null;
   private readonly acceptanceRuns: CandidateAcceptanceRuns | null;
   private readonly generatedStorage: GeneratedStorageMaintenance | null;
+  private storageIncident: GeneratedStorageIncident | null = null;
+  private readonly freeSpace: ((target: string) => VolumeSpace) | null;
   // Bug: 681739e — durable marker (meta key) recording when a self-merge
   // scheduled the restart. On the next startup, requests approved before this
   // instant that never recorded a result are recovered immediately instead of
@@ -878,6 +892,7 @@ export class RequestQueue {
     this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
     this.allowExternalEffects = options.allowExternalEffects !== false;
     this.backgroundMaintenance = options.backgroundMaintenance !== false && this.allowExternalEffects;
+    this.freeSpace = options.freeSpace ?? null;
     this.generatedStorage = this.backgroundMaintenance && this.db.name !== ':memory:'
       ? this.generatedStorageMaintenance() : null;
     const broadcast = options.broadcast ?? defaultBroadcast;
@@ -905,7 +920,8 @@ export class RequestQueue {
     this.restartAvailability = options.restartAvailability;
     this.acceptanceRuns = options.candidateAcceptanceExecutor
       ? new CandidateAcceptanceRuns(this.db, options.candidateAcceptanceExecutor, this.now, (requestId) => this.candidateAcceptanceChanged(requestId),
-        (requestId, candidate) => this.prepareAcceptanceFinalization(requestId, candidate))
+        (requestId, candidate) => this.prepareAcceptanceFinalization(requestId, candidate),
+        this.freeSpace ? () => this.admitAcceptance(this.freeSpace!) : undefined, reason => this.storageIncident?.acceptanceShortfall(reason))
       : null;
     // Before anything can start a run: rows a previous daemon left running were interrupted.
     this.acceptanceRuns?.start();
@@ -1133,7 +1149,47 @@ export class RequestQueue {
     if (!stored.applies) return null;
     const candidate = this.acceptanceCandidate(request);
     const open = Boolean(candidate && this.acceptanceRuns?.isOpen(request.id, candidate.pin_sha));
-    return candidateAcceptanceProjection(stored.latest, candidate, open, open ? this.acceptanceRuns!.livePhases(request.id) : []);
+    const deferred = candidate && this.acceptanceRuns?.deferral(request.id, candidate.pin_sha) || null;
+    return candidateAcceptanceProjection(stored.latest, candidate, open, open ? this.acceptanceRuns!.livePhases(request.id) : [],
+      { deferred, packageReleased: receipt => request.status === "pending" && receipt !== null && !acceptedPackageAvailable(receipt) });
+  }
+
+  /**
+   * Admit an acceptance run when the volume keeps the preview floor after its
+   * declared need, evicting every package only a pending request retains
+   * before deferring it. Null admits; otherwise why the run does not fit.
+   */
+  private async admitAcceptance(freeSpace: (target: string) => VolumeSpace): Promise<string | null> {
+    const shortfall = (): string | null => {
+      let space: VolumeSpace;
+      try { space = freeSpace(getMandibleCacheDir()); }
+      catch (error) { return `Acceptance waits because free space could not be measured: ${errorMessage(error) ?? String(error)}.`; }
+      const floor = freeSpaceFloorBytes(space.capacityBytes);
+      if (fitsFreeSpace(space, ACCEPTANCE_DISK_NEED_BYTES, floor)) return null;
+      const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+      return `Acceptance waits for free space: it needs ${gib(ACCEPTANCE_DISK_NEED_BYTES)} above a floor of ${gib(floor)}, `
+        + `and ${gib(space.availableBytes)} is available (${gib(space.rawAvailableBytes)} without purgeable space, which must stay above ${gib(RAW_FREE_FLOOR_BYTES)}).`;
+    };
+    if (shortfall() === null) return null;
+    await this.generatedStorage?.evictPendingPackages();
+    return shortfall();
+  }
+
+  /**
+   * The operator opened the request: its retained package becomes the most
+   * recently needed, and a candidate whose package was evicted is accepted
+   * again.
+   */
+  operatorOpenedRequest(request: MandibleRequest): void {
+    if (request.status !== "pending" || !this.acceptanceRuns || !this.candidateAcceptanceApplies(request)) return;
+    const acceptance = this.candidateAcceptanceForRequest(request);
+    const receipt = latestCandidateAcceptance(this.db, request.id)?.receipt ?? null;
+    if (acceptance?.state === "passed" && receipt) {
+      try { markAcceptedReleaseNeeded(receipt, this.now()); }
+      catch (error) { requestLog("warn", "request_accepted_package_use_failed", { subsystem: "request", request_id: request.id, error: errorMessage(error) ?? String(error) }); }
+    }
+    if (acceptance?.state !== "stale" || acceptance.reason !== ACCEPTED_PACKAGE_RELEASED) return;
+    void this.onObservedRepoChain(request, () => this.startCandidateAcceptanceAutomatically(request.id, true));
   }
 
   /**
@@ -1163,7 +1219,7 @@ export class RequestQueue {
     await this.assertReviewedCandidateCurrent(request);
     this.assertObservation(request.id, observed);
     const acceptance = this.candidateAcceptanceForRequest(request)!;
-    if (acceptance.state === "running") return acceptance;
+    if (acceptance.state === "running" || runs.deferral(request.id, candidate.pin_sha) !== null) return acceptance;
     if (acceptance.state === "passed") {
       try {
         acceptedReleaseSelection(this.db, request, listRequestActions(this.db, request.id), false);
@@ -1584,9 +1640,11 @@ export class RequestQueue {
     const refusal = previewLedgerRefusal({ base: previews, home: binding.home, ledger: binding.db });
     if (refusal) requestLog('warn', 'preview_retention_disabled', { subsystem: 'request', reason: refusal });
     const runSlice = generatedStorageSliceRunner({ ...binding, cache, daemonPass: refusal === null });
+    this.storageIncident = incident;
     return new GeneratedStorageMaintenance(runSlice, pass => {
       if (pass.rows.some(({ storage, action }) => storage === 'previews' && action === 'discard')) void this.removeBranches('discarded-preview');
       const found = incident.observe(pass);
+      this.acceptanceRuns?.retryDeferred();
       requestLog('info', 'generated_storage_pass', { subsystem: 'request', outcome: pass.outcome, slices: pass.slices, interrupted: pass.interrupted, duration_ms: pass.durationMs });
       if (found) requestLog('warn', 'generated_storage_cleanup_pending', { subsystem: 'request', ...found });
     }, refusal ? null : {
@@ -4587,7 +4645,13 @@ export class RequestQueue {
     const publicationBlocker = await this.publicationBlockerForRequest(request, "exclusive");
     this.assertObservation(request.id, observed);
     if (publicationBlocker) throw new RequestQueueError("merge_check_failed", `${publicationBlocker.message} No protected state changed.`);
-    const acceptance = this.candidateAcceptanceForRequest(request);
+    let acceptance = this.candidateAcceptanceForRequest(request);
+    const candidate = this.acceptanceCandidate(request);
+    if (acceptance?.state === "stale" && acceptance.reason === ACCEPTED_PACKAGE_RELEASED && candidate && this.acceptanceRuns) {
+      requestLog("info", "request_candidate_acceptance_started", { subsystem: "request", request_id: request.id, pin_sha: candidate.pin_sha });
+      this.acceptanceRuns.enqueue(request.id, candidate, () => this.acceptanceInput(this.requireRequest(request.id), candidate.pin_sha));
+      acceptance = this.candidateAcceptanceForRequest(request);
+    }
     const refusal = acceptance && candidateAcceptanceRefusal(acceptance, request.id);
     if (refusal) throw new RequestQueueError("merge_check_failed", `${refusal} No protected state changed.`);
     if (acceptance) {

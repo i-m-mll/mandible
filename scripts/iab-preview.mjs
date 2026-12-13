@@ -8,6 +8,7 @@ import { previewHost, previewRegistration, reconcilePreviewRegistration, claimPr
 import { retainFromLedger } from './preview-retention.mjs';
 import { readHealth, previewPorts } from './preview-port.mjs';
 import { PREVIEW_SPACE_POLICY, PREVIEW_SPACE_MARGIN_BYTES, assertStageFits, freeSpaceFloorBytes, sqliteFamilyBytes, volumeSpace } from './preview-space-policy.mjs';
+import { RAW_FREE_FLOOR_BYTES, fitsFreeSpace } from '../src/free-space.ts';
 import {
   withPreview, inspectPreview, assertPreviewKnown, exactPreviewRun, discardPreview, PreviewDiscardInterruptedError, previewInstanceId, previewOutsidePaths, persistPreview, stopPreviewProcess,
   reloadLocalFrontDoor, assertOrdinaryPreviewLifecycleAllowed, localSessionAuthorityDir, mandibleHome, readPidFile,
@@ -755,11 +756,13 @@ export function assertPreviewAllocation(root, sourceDb, options = {}) {
   if (!fs.statSync(sourceDb).isFile()) throw new Error("Preview source database must be a file");
   const sourceCache = options.sourceCache ?? sourceConversationStructureCachePath(sourceDb);
   const requiredBytes = sqliteFamilyBytes(sourceDb) + sqliteFamilyBytes(sourceCache) + PREVIEW_SPACE_MARGIN_BYTES;
-  const { availableBytes, capacityBytes } = volumeSpace(path.dirname(root), options.volume);
-  const floorBytes = freeSpaceFloorBytes(capacityBytes);
-  if (availableBytes - requiredBytes < floorBytes) {
+  const space = options.volume ?? volumeSpace(path.dirname(root));
+  const { availableBytes } = space;
+  const floorBytes = freeSpaceFloorBytes(space.capacityBytes);
+  if (!fitsFreeSpace(space, requiredBytes, floorBytes)) {
     throw new Error(`Preview allocation refused (${PREVIEW_SPACE_POLICY}): this preview needs up to ${formatBytes(requiredBytes)}, `
-      + `and ${formatBytes(availableBytes)} available would fall below the free-space floor of ${formatBytes(floorBytes)}. `
+      + `and ${formatBytes(availableBytes)} available would fall below the free-space floor of ${formatBytes(floorBytes)}`
+      + ` (or ${formatBytes(space.rawAvailableBytes)} not yet purged is below ${formatBytes(RAW_FREE_FLOOR_BYTES)}). `
       + `Existing previews: ${describePreviewRoots(path.dirname(root))}. Discard a preview you no longer need, or free space elsewhere.`);
   }
   return { schema: PREVIEW_SPACE_POLICY, requiredBytes, availableBytes, floorBytes };

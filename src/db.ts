@@ -2,6 +2,7 @@ import { assertNotProductionDbUnderTest } from "../cli/production-db-guard.cjs";
 import SqliteDatabase from "./sqlite.js";
 import fs from "node:fs";
 import path from "node:path";
+import { volumeSpace } from "./free-space.js";
 import {
   assertMigrationSequence,
   CURRENT_SCHEMA_VERSION,
@@ -115,26 +116,10 @@ function fileSizeOrZero(target: string): number {
   }
 }
 
-/**
- * Free bytes on the filesystem that would hold `dir`, or null when the platform
- * cannot answer. `dir` need not exist yet — the nearest existing ancestor is on
- * the same filesystem for every case that matters here.
- */
+/** Free bytes for a write to `dir`, or null when they cannot be measured; the copy itself is verified either way. */
 function availableBytes(dir: string): number | null {
-  const statfsSync = (fs as unknown as {
-    statfsSync?: (target: string) => { bsize: number; bavail: number };
-  }).statfsSync;
-  if (typeof statfsSync !== "function") return null;
   try {
-    let probe = path.resolve(dir);
-    while (!fs.existsSync(probe)) {
-      const parent = path.dirname(probe);
-      if (parent === probe) return null;
-      probe = parent;
-    }
-    const stats = statfsSync(probe);
-    if (!stats || !Number.isFinite(stats.bsize) || !Number.isFinite(stats.bavail)) return null;
-    return stats.bsize * stats.bavail;
+    return volumeSpace(dir).availableBytes;
   } catch {
     return null;
   }

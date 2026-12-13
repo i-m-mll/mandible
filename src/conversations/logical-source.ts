@@ -6,6 +6,7 @@ import path from "node:path";
 import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import * as zlib from "node:zlib";
+import { fitsFreeSpace, volumeSpace } from "../free-space.js";
 
 
 /** Provider aliases always name logical JSONL; encoding is a physical observation. */
@@ -257,8 +258,7 @@ async function cacheRoom(root: string, required: number, options: LogicalSourceO
   if (required > quota) throw new Error("logical source exceeds seekable cache quota");
   const { used } = await evictToBudget(root, quota - required, true);
   if (used + required > quota) throw new Error("seekable cache quota is occupied by active readers");
-  const space = await fs.promises.statfs(root, { bigint: true });
-  if (space.bavail * space.bsize < BigInt(required + (options.reserveBytes ?? DEFAULT_RESERVE_BYTES))) {
+  if (!fitsFreeSpace(volumeSpace(root), required, options.reserveBytes ?? DEFAULT_RESERVE_BYTES)) {
     throw new Error("insufficient free space for logical source cache");
   }
 }
