@@ -28,7 +28,8 @@ import {
   seedPreviewUserPreferences,
   seedProjectedConversationStructureCache,
 } from "./iab-preview.mjs";
-import { sqliteFamilyBytes, volumeSpace } from "./preview-space-policy.mjs";
+import { sqliteFamilyBytes } from "./preview-space-policy.mjs";
+import { fitsFreeSpace, volumeSpace } from "../src/free-space.ts";
 
 const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -701,9 +702,9 @@ async function main() {
     // shares the volume.
     const needBytes = sqliteFamilyBytes(resolveLedgerDbPath())
       + sqliteFamilyBytes(conversationStructureCachePath(resolveLedgerDbPath(), process.env.MANDIBLE_CONVERSATION_STRUCTURE_DB));
-    const { availableBytes } = volumeSpace(root);
-    if (availableBytes < needBytes + RUN_FREE_FLOOR_BYTES) {
-      throw new Error(`insufficient free space: ${gib(availableBytes)} GiB available, the run needs ${gib(needBytes)} GiB plus a ${gib(RUN_FREE_FLOOR_BYTES)} GiB floor`);
+    const space = volumeSpace(root);
+    if (!fitsFreeSpace(space, needBytes, RUN_FREE_FLOOR_BYTES)) {
+      throw new Error(`insufficient free space: ${gib(space.availableBytes)} GiB available (${gib(space.rawAvailableBytes)} GiB not yet purged), the run needs ${gib(needBytes)} GiB plus a ${gib(RUN_FREE_FLOOR_BYTES)} GiB floor`);
     }
     let started = performance.now();
     await copySnapshot(sourceDb, dbCopy);

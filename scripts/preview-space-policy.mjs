@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { RAW_FREE_FLOOR_BYTES, fitsFreeSpace, volumeSpace } from "../src/free-space.ts";
 
 /**
  * Preview disk policy: a preview may allocate what its own inputs can grow to,
@@ -9,10 +10,7 @@ export const PREVIEW_SPACE_MARGIN_BYTES = 128 * 1024 * 1024;
 const MIN_FLOOR_BYTES = 4 * 1024 ** 3;
 const FLOOR_CAPACITY_FRACTION = 0.05;
 
-export function volumeSpace(directory, volume = fs.statfsSync(directory)) {
-  const blockBytes = Number(volume.bsize);
-  return { availableBytes: Number(volume.bavail) * blockBytes, capacityBytes: Number(volume.blocks ?? 0) * blockBytes };
-}
+export { volumeSpace };
 
 export function freeSpaceFloorBytes(capacityBytes) {
   return Math.max(MIN_FLOOR_BYTES, Math.ceil(capacityBytes * FLOOR_CAPACITY_FRACTION));
@@ -30,8 +28,8 @@ export function sqliteFamilyBytes(file) {
 export function assertStageFits({ stage, directory, requiredBytes, floorBytes }) {
   const space = volumeSpace(directory);
   const floor = floorBytes ?? freeSpaceFloorBytes(space.capacityBytes);
-  if (space.availableBytes - requiredBytes < floor) {
-    throw new Error(`Insufficient free space for ${stage}: available=${space.availableBytes}, estimated_required=${requiredBytes}, free_space_floor=${floor}`);
+  if (!fitsFreeSpace(space, requiredBytes, floor)) {
+    throw new Error(`Insufficient free space for ${stage}: available=${space.availableBytes}, raw_available=${space.rawAvailableBytes}, estimated_required=${requiredBytes}, free_space_floor=${floor}, raw_free_space_floor=${RAW_FREE_FLOOR_BYTES}`);
   }
-  return { available_bytes: space.availableBytes, estimated_required_bytes: requiredBytes, free_space_floor_bytes: floor };
+  return { available_bytes: space.availableBytes, raw_available_bytes: space.rawAvailableBytes, estimated_required_bytes: requiredBytes, free_space_floor_bytes: floor };
 }
