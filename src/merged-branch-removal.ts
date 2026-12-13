@@ -64,22 +64,28 @@ async function worktreesByBranch(root: string): Promise<Map<string, string>> {
 }
 
 /**
- * The local branches a merge landed, each `pending`: the head branch, its
- * `<head>__*` children, then the given work-unit branches. Names absent from the checkout are not candidates.
+ * The local branches a merge delivered, by registration: the head, then the
+ * branches of the resolved work units registered beneath it. A branch that an
+ * open or committed work unit still holds is kept, never removed. Names absent
+ * from the checkout are not candidates.
  */
 export async function listLandedBranches(
   root: string,
   head: string | null,
-  workUnitBranches: readonly string[],
+  lanes: readonly string[],
+  held: ReadonlySet<string>,
 ): Promise<BranchRemoval[]> {
-  const local = await gitLines(root, ["for-each-ref", "--format=%(refname:short)", "refs/heads/"]);
-  const present = new Set(local);
-  const children = head ? local.filter(branch => branch.startsWith(`${head}__`)).sort() : [];
-  const ordered = [...(head ? [head] : []), ...children, ...[...workUnitBranches].sort()];
+  const present = new Set(await gitLines(root, ["for-each-ref", "--format=%(refname:short)", "refs/heads/"]));
+  const ordered = [...(head ? [head] : []), ...[...lanes].sort()];
   const worktrees = await worktreesByBranch(root);
-  return [...new Set(ordered)].filter(branch => present.has(branch)).map(branch => ({
-    branch, result: "pending", reason: null, worktree_path: worktrees.get(branch) ?? null,
-  }));
+  return [...new Set(ordered)].filter(branch => present.has(branch)).map(branch => held.has(branch)
+    ? { branch, result: "kept", reason: "work_unit_open", worktree_path: worktrees.get(branch) ?? null }
+    : { branch, result: "pending", reason: null, worktree_path: worktrees.get(branch) ?? null });
+}
+
+/** Whether a worktree holds uncommitted or untracked changes; ignored files do not count. */
+async function worktreeHasChanges(worktree: string): Promise<boolean> {
+  return (await gitLines(worktree, ["status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none"])).length > 0;
 }
 
 export async function branchExists(root: string, branch: string): Promise<boolean> {
@@ -94,7 +100,8 @@ export async function branchExists(root: string, branch: string): Promise<boolea
 
 /**
  * Remove one landed branch and its worktree through the trash service, and
- * return its new record. A branch already gone from the checkout is removed.
+ * return its new record. A branch already gone from the checkout is removed;
+ * one whose worktree has changes of its owner's is kept for that owner.
  * Every refusal becomes a kept reason; `error` carries the refusal's message
  * when it was not one the trash service names.
  */
@@ -108,6 +115,10 @@ export async function removeLandedBranch(
     if (!await branchExists(landing.checkoutRoot, entry.branch)) {
       return { entry: { ...base, result: "removed", reason: null }, error: null };
     }
+    const worktree = (await worktreesByBranch(landing.checkoutRoot)).get(entry.branch);
+    if (worktree && existsSync(worktree) && await worktreeHasChanges(worktree)) {
+      return { entry: { ...base, result: "kept", reason: "uncommitted_changes", worktree_path: worktree }, error: null };
+    }
     const removal = await trashBranch(db, {
       project: landing.checkoutRoot,
       checkout_root: landing.checkoutRoot,
@@ -115,6 +126,7 @@ export async function removeLandedBranch(
       reason: "merged",
       actor: "merge-finalizer",
       merged_into: landing.target,
+      delivered: true,
       inferred: true,
       issue_refs: [...landing.issueRefs],
     });
