@@ -104,7 +104,7 @@ case "${1:-}" in
       unset MANDIBLE_AGENT_REF
     fi
     mandible_leave_installed_runtime
-    exec "$@" ;;
+    api_exec "$@" ;;
   settings)
     if [[ $# != 2 || "${2:-}" != read ]]; then
       mandible_command_help settings >&2; exit 2

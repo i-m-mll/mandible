@@ -21,6 +21,21 @@ describe("CLI API route coverage", () => {
     }
   });
 
+  it("leaves no temp root when a subcommand replaces itself with Bun", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-cli-exec-"));
+    try {
+      const result = spawnSync(path.join(process.cwd(), "bin", "mandible"), ["logs", "daemon", "--help"], {
+        env: { ...process.env, TMPDIR: tempDir, MANDIBLE_SESSION_ID: "" },
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(fs.readdirSync(tempDir)).toEqual([]);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it("cleans the dispatcher's identity lookup before executing a child", async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-cli-identity-"));
     const daemon = await startStubDaemon(({ url }) => url === "/api/sessions/dispatch-session"

@@ -12,7 +12,7 @@ usage() {
 
 if [[ "${1:-}" == "daemon" ]]; then
   shift
-  exec "$(mandible_bun_runtime)" --no-install "$(mandible_cli_module cli/operational-logs)" "$@"
+  api_exec "$(mandible_bun_runtime)" --no-install "$(mandible_cli_module cli/operational-logs)" "$@"
 fi
 
 mandible_prepare_syntax_runtime || exit $?
@@ -144,4 +144,4 @@ if [[ $# -eq 0 || "${1:-}" == "-h" || "${1:-}" == "--help" || "${1:-}" == "help"
 fi
 
 export MANDIBLE_DB="$(api_live_db_path)"
-exec "$(mandible_bun_runtime)" --no-install "$(mandible_cli_module cli/source-logs)" "$@"
+api_exec "$(mandible_bun_runtime)" --no-install "$(mandible_cli_module cli/source-logs)" "$@"
