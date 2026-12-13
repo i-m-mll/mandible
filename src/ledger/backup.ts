@@ -328,10 +328,10 @@ export function getDefaultMetadataBackupPath(): string {
 }
 
 /**
- * Where backups were written before the durable/cache split. Existing backups
- * are deliberately left where they are: the directory holds gigabytes, and
- * silently relocating it at startup would be a large unrequested copy. This
- * exists so status output can report them instead of implying they vanished.
+ * Where backups were written before the durable/cache split. Status output
+ * reports a backup still there. Only the metadata backup file itself moves to
+ * the durable path, by the `backup_destination_durable_default` migration, and
+ * only when the stored destination pinned this path.
  */
 export function getLegacyMetadataBackupPath(): string {
   return path.join(getMandibleCacheDir(), "backups", "mandible-metadata.sql");

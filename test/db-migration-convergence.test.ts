@@ -42,6 +42,7 @@ import { startDaemon } from "../src/index.js";
 import { unpackLedgerBackup } from "../src/ledger-backups.js";
 import { checkHealth } from "../src/lifecycle.js";
 import { readLedgerChangeFeed } from "../src/ledger/change-feed.js";
+import { getDefaultMetadataBackupPath, getLegacyMetadataBackupPath, resolveMetadataBackupPath } from "../src/ledger/backup.js";
 import { planMaintenanceIssueRepair } from "../src/ledger/maintenance-issue-repair.js";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
 import { branchCoverage } from "../src/protection-anchors.js";
@@ -818,6 +819,69 @@ describe("v296 agenda rules and pins", () => {
         .toEqual([{ id: "item-a1", title: "First", author_kind: "agent", author_agent_ref: "agent:claude:s:s", pinned_at: null, updated_at: 2 }]);
       expect(db.prepare("SELECT agenda_item_id FROM review_rounds").all()).toEqual([{ agenda_item_id: "item-a1" }]);
       expect(db.pragma("foreign_key_check")).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("v300 backup destination follows the durable default", () => {
+  const legacy = () => getLegacyMetadataBackupPath();
+  const durable = () => getDefaultMetadataBackupPath();
+  const store = (db: Db, value: string) =>
+    db.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('backup.destination', ?, 1)").run(value);
+  const destination = (db: Db) => (db.prepare("SELECT value FROM settings WHERE key = 'backup.destination'").get() as { value: string } | undefined)?.value;
+  const write = (file: string, text: string, mtimeSeconds: number) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+    fs.utimesSync(file, mtimeSeconds, mtimeSeconds);
+  };
+  afterEach(() => {
+    fs.rmSync(path.dirname(legacy()), { recursive: true, force: true });
+    fs.rmSync(path.dirname(durable()), { recursive: true, force: true });
+  });
+
+  it("clears the legacy default and moves the newer legacy file to the durable path", () => {
+    const db = migrateFixtureThrough(299);
+    try {
+      store(db, legacy());
+      write(legacy(), "new", 2_000);
+      write(durable(), "old", 1_000);
+      migrate(db);
+      expect(destination(db)).toBeUndefined();
+      expect(resolveMetadataBackupPath(destination(db))).toBe(durable());
+      expect(fs.readFileSync(durable(), "utf8")).toBe("new");
+      expect(fs.existsSync(legacy())).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("keeps a durable file that is not older than the legacy one", () => {
+    const db = migrateFixtureThrough(299);
+    try {
+      store(db, legacy());
+      write(legacy(), "old", 1_000);
+      write(durable(), "new", 2_000);
+      migrate(db);
+      expect(destination(db)).toBeUndefined();
+      expect(fs.readFileSync(durable(), "utf8")).toBe("new");
+      expect(fs.readFileSync(legacy(), "utf8")).toBe("old");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("leaves a custom destination and the legacy file alone", () => {
+    const db = migrateFixtureThrough(299);
+    try {
+      const custom = path.join(tempDir, "custom", "backup.sql");
+      store(db, custom);
+      write(legacy(), "legacy", 2_000);
+      migrate(db);
+      expect(destination(db)).toBe(custom);
+      expect(fs.existsSync(legacy())).toBe(true);
+      expect(fs.existsSync(durable())).toBe(false);
     } finally {
       db.close();
     }
