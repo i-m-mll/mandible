@@ -529,30 +529,3 @@ it.each(["bookkeeping", "reviewed head", "approver", "recorded SHA"])("guards re
     } else await expect(pending).rejects.toThrow("Recorded merge evidence changed");
   } finally { hold?.release(); await pending?.catch(() => undefined); await queue.dispose(); db.close(); }
 });
-
-it("does not retire a negative ancestry candidate whose authority changes while identity is held", async () => {
-  const db = createMigratedDb();
-  const repo = createRequestCheckRepo();
-  registerWorkRepo(db, repo); createLedgerProject(db, repo);
-  commitOnBranch(repo, "feature/negative", { "negative.txt": "not merged\n" });
-  commitOnBranch(repo, "feature/candidate", { "candidate.txt": "candidate\n" });
-  const queue = new RequestQueue({ db, now: () => 10_000, backgroundMaintenance: false, workUnitAbandonedScanRetentionMs: 1000, hookManager: createNoopHookManager() });
-  const request = await queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", title: "Negative ancestry", command: "mandible auth merge feature/candidate --into main",
-    repo: path.basename(repo), cwd: repo, base_branch: "main", head_branch: "feature/candidate", merge_head_sha: git(repo, ["rev-parse", "feature/candidate"]) });
-  db.prepare(`INSERT INTO work_units (id,issue_id,repo_id,branch,kind,state,created_at) VALUES ('negative-unit','private',?,'feature/negative','solo','abandoned',0)`).run(path.basename(repo));
-  clearRepoIdentityCache();
-  const hold = holdIdentity(repo);
-  const scan = (queue as any).resolveAncestryWorkUnitsOnMerge(queue.getRequestExact(request.id)!) as Promise<string[]>;
-  void scan.catch(() => undefined);
-  try {
-    await hold.reached(scan);
-    db.prepare("UPDATE work_units SET branch = 'feature/changed-negative', custody_generation = custody_generation + 1 WHERE id = 'negative-unit'").run();
-    hold.release();
-    await expect(scan).rejects.toThrow("changed during");
-    expect(db.prepare("SELECT state,merge_scan_retired_at FROM work_units WHERE id = 'negative-unit'").get())
-      .toEqual({ state: "abandoned", merge_scan_retired_at: null });
-    await (queue as any).resolveAncestryWorkUnitsOnMerge(queue.getRequestExact(request.id)!);
-    expect(db.prepare("SELECT state,merge_scan_retired_at FROM work_units WHERE id = 'negative-unit'").get())
-      .toEqual({ state: "abandoned", merge_scan_retired_at: 10_000 });
-  } finally { hold.release(); await scan.catch(() => undefined); await queue.dispose(); db.close(); }
-});

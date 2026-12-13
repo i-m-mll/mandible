@@ -207,7 +207,7 @@ describe("merged-branch removal", () => {
 
   it.each([
     { unit: "resolved by its merge into the head", name: `${HEAD}__preview`, before: "resolved" },
-    { unit: "resolved by ancestry", name: "integration/preview", before: "committed" },
+    { unit: "committed and resolved by this merge", name: "integration/preview", before: "committed" },
   ])("keeps the branch of a preview in use with its work unit $unit, and removes it as soon as a pass discards the preview", async ({ name, before }) => {
     const landed = lane("preview");
     git(repo, ["branch", "-m", landed.branch, name]);

@@ -128,7 +128,6 @@ import { canonicalRepoKeyForPath, observeRepoIdentities, RepoIdentityReadSetChan
 import { REMOVE_MERGED_BRANCHES_STEP } from "./notices/contract.js";
 import { RETRIED_KEPT_REASONS, awaitsPreviewDiscard, checkoutTopLevel, isRetriedKeptBranch, listLandedBranches, removeLandedBranch, type BranchRemoval, type MergeLanding } from "./merged-branch-removal.js";
 import { findMissingWorktrees, previewLedgerRefusal } from "../scripts/preview-custody.mjs";
-import { branchHasOwnCommits } from "./trash-service.js";
 import {
   auditProtectedBase,
   heldCommits,
@@ -280,7 +279,6 @@ const BACKSTOP_INCIDENT_JOBS: ReadonlySet<BackstopJob> = new Set(["finalizer", "
 export const FINALIZER_STEP_NAMES = [
   "revalidate_pending",
   "auto_dismiss_duplicates",
-  "resolve_ancestry_work_units",
   "move_reviewed_renames",
   "archive_worker_threads",
   REMOVE_MERGED_BRANCHES_STEP,
@@ -292,7 +290,6 @@ type FinalizerStepName = (typeof FINALIZER_STEP_NAMES)[number];
 // EARLIER pass (or before a crash) is not lost when a later pass skips the
 // already-done step or a fresh queue replays the row.
 type FinalizerStepOutput = {
-  resolved_work_unit_ids?: string[];
   archived_thread_count?: number;
   renamed_artifacts?: ReviewedRenameMove[];
   /** `BRANCH_REMOVAL_OUTPUT`, written as each branch resolves. */
@@ -617,9 +614,6 @@ export interface RequestQueueOptions {
   broadcast?: (event: SseEvent) => void;
   executor?: typeof executeRequestCommand;
   hookManager?: RequestQueueHooks;
-  // Issue 93d978e — override the abandoned-work-unit merge-scan retention
-  // window (default 30 days) so tests can exercise the retirement sweep.
-  workUnitAbandonedScanRetentionMs?: number;
   // Issue ded17e6 — injectable process-restart hook so the self-merge drain
   // can be exercised without exiting the test runner. Defaults to process.exit.
   restartFn?: () => void;
@@ -666,7 +660,6 @@ function checkoutGitEnv(): NodeJS.ProcessEnv {
 }
 
 const GIT_OID_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
-const REFS_HEADS_PREFIX = "refs/heads/";
 
 // Issue 08a5f04 (review F1) — upper bound on the number of first-parent
 // commits a base transition may contain and still qualify for provenance
@@ -684,127 +677,48 @@ type BaseTransitionResult =
   | { accounted: false; protected_target: boolean; reason: string; detail: Record<string, unknown> };
 
 
-type ClosureWorkUnitCandidate = { id: string; repo_id: string; branch: string | null; request_id: string | null };
+/** A committed or abandoned unit a merge may have delivered by registration or by naming its issue. */
+type DeliveryCandidate = {
+  id: string;
+  repo_id: string;
+  branch: string | null;
+  parent_branch: string | null;
+  state: "committed" | "abandoned" | "resolved";
+  request_id: string | null;
+  issue_id: string | null;
+  ledger_issue_id: string | null;
+};
+
+type BranchSnapshot = { branch: string; repo_root: string; last_commit_hash: string };
 
 /**
- * Whether a merge that closes a unit's issue landed that unit: the unit is in
- * the merge's repo and no other request holds it (issue 618ae40).
+ * What a merge can have delivered beyond its head: units registered beneath
+ * the head through `parent_branch` (with the resolved units the chain passes
+ * through), and units of the issues it names.
  */
-function workUnitLandedByClosure(row: ClosureWorkUnitCandidate, completed: MandibleRequest, sameRepo: RequestRepoMatcher): boolean {
+type DeliveryReadSet = { registered: DeliveryCandidate[]; named: DeliveryCandidate[]; snapshots: BranchSnapshot[] };
+
+/** Whether a unit is this merge's to resolve: in the merge's repo and held by no other request (issue 618ae40). */
+function deliverableBy(row: DeliveryCandidate, completed: MandibleRequest, sameRepo: RequestRepoMatcher): boolean {
   return (row.request_id === null || row.request_id === completed.id) && sameRepo.matches(row.repo_id);
 }
 
-/**
- * Issue 93d978e — batches merge-side work-unit ancestry checks.
- *
- * Replaces per-row `git merge-base --is-ancestor` spawns with a lazily built
- * per-`(repoRoot, target)` reachable-commit hash set (one `git rev-list <target>`)
- * plus one `git for-each-ref refs/heads` tip map per root. This is provably
- * equivalent to the per-row check: `is-ancestor A B` ⇔ `A ∈ rev-list(B)`
- * (inclusive of B itself). Unlike `for-each-ref --merged`, the reachable-set
- * approach still resolves deleted-branch `last_commit_hash` snapshots and
- * request-head-only evidence, so it preserves current semantics exactly.
- *
- * One instance is constructed per `workUnitsMergedByRequest` call and never
- * shared across requests — the repo state has changed by definition. Any git
- * failure resolves to `false`, matching the previous `gitIsAncestor` catch-all.
- */
-class AncestryBatch {
-  // key = `${root}\0${target}`; null = rev-list failed (cached, no re-spawn).
-  private readonly reachable = new Map<string, Set<string> | null>();
-  // per-root branch tip map; null = for-each-ref failed.
-  private readonly tips = new Map<string, Map<string, string> | null>();
-
-  // Issue 93d978e — true once any (root, target) rev-list build or any per-root
-  // for-each-ref build failed (cached as null). A failed build makes every
-  // ancestry test against it read as "not an ancestor", so a caller that mutates
-  // state off those negatives (the abandoned-row retirement sweep) must skip the
-  // pass rather than tombstone a genuinely merged snapshot that only looked
-  // unmerged because the batch could not be built.
-  hadFailure(): boolean {
-    for (const value of this.reachable.values()) {
-      if (value === null) return true;
-    }
-    for (const value of this.tips.values()) {
-      if (value === null) return true;
-    }
-    return false;
+/** The branches registered beneath `head` through `parent_branch` edges, `head` excluded. */
+function registeredBeneath(head: string, edges: ReadonlyArray<{ branch: string | null; parent_branch: string | null }>): Set<string> {
+  const children = new Map<string, string[]>();
+  for (const { branch, parent_branch } of edges) {
+    if (branch && parent_branch) children.set(parent_branch, [...children.get(parent_branch) ?? [], branch]);
   }
-
-  // Issue 75f52ac — async so the rev-list / for-each-ref spawns run off the
-  // daemon event loop inside the background finalizer queue. Same args,
-  // timeouts, maxBuffer, and null-on-failure semantics as the previous sync
-  // implementation; equivalence to per-row `git merge-base --is-ancestor` is
-  // preserved (see class docstring).
-  async isAncestor(root: string, candidate: string, target: string): Promise<boolean> {
-    let resolved: string | null;
-    if (GIT_OID_RE.test(candidate)) {
-      resolved = candidate.toLowerCase();
-    } else if (candidate.startsWith(REFS_HEADS_PREFIX)) {
-      const name = candidate.slice(REFS_HEADS_PREFIX.length);
-      resolved = (await this.tipsFor(root))?.get(name) ?? null;
-    } else {
-      resolved = null;
+  const reached = new Set<string>();
+  const frontier = [head];
+  for (let parent = frontier.pop(); parent !== undefined; parent = frontier.pop()) {
+    for (const child of children.get(parent) ?? []) {
+      if (child === head || reached.has(child)) continue;
+      reached.add(child);
+      frontier.push(child);
     }
-    if (!resolved) return false;
-    const set = await this.reachableFor(root, target);
-    return set ? set.has(resolved) : false;
   }
-
-  private async reachableFor(root: string, target: string): Promise<Set<string> | null> {
-    const key = `${root}\0${target}`;
-    const cached = this.reachable.get(key);
-    if (cached !== undefined) return cached;
-    let result: Set<string> | null = null;
-    try {
-      const { stdout } = await execFileAsync("git", ["rev-list", target], {
-        cwd: root,
-        encoding: "utf8",
-        timeout: 10000,
-        maxBuffer: 64 * 1024 * 1024,
-      });
-      result = new Set<string>();
-      for (const line of String(stdout).split("\n")) {
-        const sha = line.trim().toLowerCase();
-        if (sha) result.add(sha);
-      }
-    } catch {
-      result = null;
-    }
-    this.reachable.set(key, result);
-    return result;
-  }
-
-  private async tipsFor(root: string): Promise<Map<string, string> | null> {
-    const cached = this.tips.get(root);
-    if (cached !== undefined) return cached;
-    let result: Map<string, string> | null = null;
-    try {
-      const { stdout } = await execFileAsync(
-        "git",
-        ["for-each-ref", "--format=%(objectname) %(refname)", REFS_HEADS_PREFIX],
-        { cwd: root, encoding: "utf8", timeout: 5000 },
-      );
-      const out = String(stdout);
-      result = new Map<string, string>();
-      for (const line of out.split("\n")) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        const space = trimmed.indexOf(" ");
-        if (space < 0) continue;
-        const sha = trimmed.slice(0, space).toLowerCase();
-        const refname = trimmed.slice(space + 1);
-        const name = refname.startsWith(REFS_HEADS_PREFIX)
-          ? refname.slice(REFS_HEADS_PREFIX.length)
-          : refname;
-        result.set(name, sha);
-      }
-    } catch {
-      result = null;
-    }
-    this.tips.set(root, result);
-    return result;
-  }
+  return reached;
 }
 
 export class RequestQueue {
@@ -819,13 +733,6 @@ export class RequestQueue {
   readonly notices: NoticeLog | null;
   private readonly uncertainRepoExecutions = new Map<string, string>();
   private disposing: Promise<void> | null = null;
-  // Issue 93d978e — abandoned work units older than this window are retired
-  // from merge-side ancestry scans (reversible tombstone, not deletion).
-  private readonly workUnitAbandonedScanRetentionMs: number;
-  // Issue 93d978e — memoized presence of work_units.merge_scan_retired_at.
-  // Lightweight test DBs that create work_units ad hoc lack the column; when
-  // absent, both the scan filter and the retirement sweep are skipped.
-  private workUnitRetirementColumn: boolean | undefined;
   private readonly inFlight = new Map<string, Promise<void>>();
   private readonly queuedAdmissions = new Set<Promise<void>>();
   private readonly executionEnvs = new Map<string, NodeJS.ProcessEnv>();
@@ -913,8 +820,6 @@ export class RequestQueue {
     }, this.now) : null;
     this.hookManager = options.hookManager ?? new RequestHookManager(this.db);
     this.operatorSigning = options.operatorSigning ?? null;
-    this.workUnitAbandonedScanRetentionMs =
-      options.workUnitAbandonedScanRetentionMs ?? 30 * 24 * 60 * 60 * 1000;
     this.restartFn = options.restartFn ?? (() => process.exit(0));
     this.startupEpoch = options.startupEpoch;
     this.restartAvailability = options.restartAvailability;
@@ -8095,11 +8000,11 @@ export class RequestQueue {
    *     perceived-latency fix. The UI flips the row here, before any finalizer.
    *   Stage 2 (then request:resolved): critical finalizers whose completed
    *     state consumers rely on at request:resolved — persist merge_head_sha,
-   *     deferred ledger completion (incl. issue closes), and direct work-unit
+   *     deferred ledger completion (incl. issue closes), and work-unit
    *     resolution. request:resolved keeps its exact prior shape/semantics.
    *   Stage 3 (async queue, then request:finalized): the heavy git/codex spawns —
-   *     pending-request revalidation, proven duplicate supersession, ancestry work-unit
-   *     resolution + retention sweep, and worker-thread archiving.
+   *     pending-request revalidation, proven duplicate supersession, reviewed
+   *     rename moves, worker-thread archiving and merged-branch removal.
    *
    * Failures (exit_code != 0), rejections, and expiries never reach here; they
    * emit request:resolved only, unchanged.
@@ -8150,7 +8055,7 @@ export class RequestQueue {
     this.assertObservation(evidenced.id, evidencedObservation);
     if (evidenced.type === "merge" && mergeHeadSha && evidenced.merge_head_sha == null) {
       // Persist merge_head_sha now: the head branch may be deleted before Stage 3
-      // runs, and later steps depend on it for ancestry evidence.
+      // runs, and later steps depend on it.
       this.db
         .prepare(
           "UPDATE requests SET merge_head_sha = COALESCE(merge_head_sha, ?), updated_at = ? WHERE id = ?"
@@ -8161,11 +8066,10 @@ export class RequestQueue {
     (await this.applyLedgerCompletionForRequest(finalized));
     // Bug: 8a281b3 — resolve work units on successful merge (best-effort;
     // work_units table may not exist in test DBs or fresh installs mid-migration).
-    // Direct matches finish here; ancestry scans remain in Stage 3.
     let directObservation = this.observationToken(finalized.id, finalized);
     if (this.tableExists("work_units")) {
       try {
-        const resolved = await this.resolveDirectWorkUnitsOnMerge(finalized);
+        const resolved = await this.resolveWorkUnitsOnMerge(finalized);
         directObservation = resolved.observation;
       } catch (err) {
         if (err instanceof RepoIdentityReadSetChanged || this.phaseAbort.signal.aborted) throw err;
@@ -8262,7 +8166,7 @@ export class RequestQueue {
     }
     let finalized = this.requireRequest(requestId);
     const decisionSnapshot = () => this.finalizerDecisionSnapshot(requestId);
-    let validatedDecision = decisionSnapshot();
+    const validatedDecision = decisionSnapshot();
     const state = this.readFinalizerState(requestId);
 
     const steps: Array<{ name: FinalizerStepName; run: () => Promise<FinalizerStepOutput | void> }> = [
@@ -8276,16 +8180,6 @@ export class RequestQueue {
         name: "auto_dismiss_duplicates",
         run: async () => {
           await this.autoSupersedeDuplicates(finalized);
-        },
-      },
-      {
-        name: "resolve_ancestry_work_units",
-        run: async () => {
-          if (this.tableExists("work_units")) {
-            const resolved = await this.resolveAncestryWorkUnitsOnMerge(finalized, successor => { validatedDecision = successor; });
-            return { resolved_work_unit_ids: resolved };
-          }
-          return { resolved_work_unit_ids: [] };
         },
       },
       {
@@ -8495,31 +8389,15 @@ export class RequestQueue {
     const rows = this.db.prepare(
       "SELECT repo_id, branch, parent_branch, state FROM work_units WHERE branch IS NOT NULL AND state IN ('open', 'committed', 'resolved')",
     ).all() as Array<{ repo_id: string; branch: string; parent_branch: string | null; state: string }>;
-    const beneath = (units: typeof rows) => {
-      const children = new Map<string, string[]>();
-      for (const row of units) {
-        if (row.state === "resolved" && row.parent_branch) children.set(row.parent_branch, [...children.get(row.parent_branch) ?? [], row.branch]);
-      }
-      const reached = new Set([head]);
-      const frontier = [head];
-      for (let parent = frontier.pop(); parent !== undefined; parent = frontier.pop()) {
-        for (const child of children.get(parent) ?? []) {
-          if (!reached.has(child)) frontier.push(child);
-          reached.add(child);
-        }
-      }
-      return reached;
-    };
-    const anyRepo = beneath(rows);
-    const relevant = rows.filter(row => anyRepo.has(row.branch));
+    const resolved = (units: typeof rows) => units.filter(row => row.state === "resolved");
+    const anyRepo = registeredBeneath(head, resolved(rows));
+    const relevant = rows.filter(row => row.branch === head || anyRepo.has(row.branch));
     if (relevant.length === 0) return { lanes: [], held: new Set() };
     const identity = await observeRepoIdentities(this.db, [request.repo, ...relevant.map(row => row.repo_id)],
       [request.target_repo_root, request.cwd, ...relevant.map(row => row.repo_id)], this.phaseAbort.signal);
     const sameRepo = requestRepoMatcher(this.db, request, identity);
     const local = relevant.filter(row => sameRepo.matches(row.repo_id));
-    const reached = beneath(local);
-    reached.delete(head);
-    return { lanes: [...reached], held: new Set(local.filter(row => row.state !== "resolved").map(row => row.branch)) };
+    return { lanes: [...registeredBeneath(head, resolved(local))], held: new Set(local.filter(row => row.state !== "resolved").map(row => row.branch)) };
   }
 
   /**
@@ -9732,42 +9610,35 @@ export class RequestQueue {
   }
 
   /**
-   * Issue 75f52ac — Stage 2 direct work-unit resolution.
-   * Consumers rely on this completed state at request:resolved, so it runs before
-   * that broadcast. Observe identity before the DB-only commit; no ancestry scan:
-   * 1. Work units whose request_id matches the completed request
-   * 2. Work units whose branch matches the request's head_branch
-   * 4. Work units of the issues the request's applying closures name that it
-   *    landed (closureUnitsLanded, issue 618ae40)
-   * The ancestry scan (original step 3) and retention sweep spawn git and move
-   * to Stage 3 (resolveAncestryWorkUnitsOnMerge). Bug: 8a281b3.
+   * The work units a successful merge resolves: exactly those it delivered by a
+   * recorded relationship (issue caaa817).
+   * 1. Units bound to the request or on its head branch.
+   * 2. Committed or abandoned units registered beneath the head through a
+   *    `parent_branch` chain of units this merge resolves or already resolved.
+   * 3. Committed or abandoned units of the issues the request closes or keeps open.
+   * For 2 and 3 the merge must contain the unit's tip, read from the live
+   * branch ref, or from the scanner snapshot once the ref is gone. A committed
+   * unit with neither names no undelivered work, as submission accounting
+   * judges it. An open unit has no commit, so 2 and 3 never resolve one.
+   * Consumers rely on this state at request:resolved, so it runs before that
+   * broadcast; identity is observed before the DB-only commit.
    */
-  private async resolveDirectWorkUnitsOnMerge(completed: MandibleRequest): Promise<{ resolvedIds: string[]; observation: string }> {
+  private async resolveWorkUnitsOnMerge(completed: MandibleRequest): Promise<{ resolvedIds: string[]; observation: string }> {
     const observed = this.observationToken(completed.id, completed);
     const read = () => (completed.head_branch ? this.db.prepare("SELECT * FROM work_units WHERE branch = ? AND state IN ('open', 'committed', 'abandoned') ORDER BY id").all(completed.head_branch) as Record<string, unknown>[] : []).map(row => Object.fromEntries(["id", "repo_id", "branch", "state", "request_id", "assigned_session_id", "owner_user_id", "responsibility_session_id", "custody_generation"].map(key => [key, row[key] ?? null]))) as Array<{ repo_id: string }>;
-    const readClosure = () => {
-      const candidates = this.closureWorkUnitCandidates(this.explicitClosureIssueRefs(completed));
-      const branches = [...new Set(candidates.flatMap(row => row.branch ? [row.branch] : []))];
-      const snapshots = branches.length === 0 ? [] : this.db.prepare(
-        `SELECT branch, repo_root, last_commit_hash FROM branches
-         WHERE last_commit_hash IS NOT NULL AND branch IN (SELECT value FROM json_each(?))
-         ORDER BY branch, repo_root`,
-      ).all(JSON.stringify(branches)) as Array<{ branch: string; repo_root: string; last_commit_hash: string }>;
-      return { candidates, snapshots };
-    };
     for (let attempt = 0; ; attempt++) {
       const rows = read();
-      const closure = readClosure();
-      const readSet = JSON.stringify([rows, closure]);
-      const repoValues = [...rows.map(row => row.repo_id), ...closure.candidates.map(row => row.repo_id), ...closure.snapshots.map(row => row.repo_root)];
+      const delivery = this.readDeliveryCandidates(completed);
+      const readSet = JSON.stringify([rows, delivery]);
+      const repoValues = [...rows.map(row => row.repo_id), ...delivery.registered.map(row => row.repo_id), ...delivery.named.map(row => row.repo_id), ...delivery.snapshots.map(row => row.repo_root)];
       const identity = await observeRepoIdentities(this.db, [completed.repo, ...repoValues], [completed.target_repo_root, completed.cwd, ...repoValues], this.phaseAbort.signal);
-      const landedByClosure = await this.closureUnitsLanded(completed, closure, requestRepoMatcher(this.db, completed, identity));
+      const delivered = await this.deliveredUnits(completed, delivery, requestRepoMatcher(this.db, completed, identity));
       try {
         return this.db.transaction(() => {
           identity.assertCurrent();
           this.assertObservation(completed.id, observed);
-          if (JSON.stringify([read(), readClosure()]) !== readSet) throw new RepoIdentityReadSetChanged("Work-unit authority changed during direct resolution");
-          const resolvedIds = this.resolveDirectWorkUnitsFromIdentities(completed, identity, landedByClosure);
+          if (JSON.stringify([read(), this.readDeliveryCandidates(completed)]) !== readSet) throw new RepoIdentityReadSetChanged("Work-unit authority changed during merge resolution");
+          const resolvedIds = this.resolveWorkUnitsFromIdentities(completed, identity, delivered);
           return { resolvedIds, observation: this.observationToken(completed.id) };
         })();
       } catch (error) {
@@ -9776,33 +9647,57 @@ export class RequestQueue {
     }
   }
 
-  /**
-   * The closure-matched units this merge landed, as submission accounting
-   * judges them: in the merge's repo, held by no other request, and either
-   * untraceable (no branch tip nor scanner snapshot) or with a tip the merge
-   * contains. A unit with a live tip outside the merge holds its issue open.
-   */
-  private async closureUnitsLanded(
-    completed: MandibleRequest,
-    closure: { candidates: ClosureWorkUnitCandidate[]; snapshots: Array<{ branch: string; repo_root: string; last_commit_hash: string }> },
-    sameRepo: RequestRepoMatcher,
-  ): Promise<Set<string>> {
-    const landed = new Set<string>();
-    const mergeCommit = landedCommitOfMerge(completed.output);
-    const root = completed.cwd ?? completed.target_repo_root;
-    for (const row of closure.candidates) {
-      if (!workUnitLandedByClosure(row, completed, sameRepo)) continue;
-      const tip = row.branch
-        ? await branchTip(sameRepo.roots, row.branch)
-          ?? closure.snapshots.find(snapshot => snapshot.branch === row.branch && sameRepo.matches(snapshot.repo_root))?.last_commit_hash
-          ?? null
-        : null;
-      if (tip === null || (mergeCommit && root && await this.gitIsAncestor(root, tip, mergeCommit))) landed.add(row.id);
-    }
-    return landed;
+  /** The candidates of rules 2 and 3 of `resolveWorkUnitsOnMerge`, with the scanner snapshots of their branches. */
+  private readDeliveryCandidates(completed: MandibleRequest): DeliveryReadSet {
+    const columns = "id, repo_id, branch, parent_branch, state, request_id, issue_id, ledger_issue_id";
+    const head = completed.head_branch;
+    const chained = head
+      ? this.db.prepare(`SELECT ${columns} FROM work_units WHERE branch IS NOT NULL AND parent_branch IS NOT NULL AND state IN ('committed', 'abandoned', 'resolved') ORDER BY id`).all() as DeliveryCandidate[]
+      : [];
+    const beneath = head ? registeredBeneath(head, chained) : new Set<string>();
+    const registered = chained.filter(row => beneath.has(row.branch!));
+    const refs = this.namedIssueRefs(completed);
+    const linked = new Set(refs.size > 0 && this.tableExists("ledger_work_unit_issue_links")
+      ? (this.db.prepare("SELECT work_unit_id FROM ledger_work_unit_issue_links WHERE issue_id IN (SELECT value FROM json_each(?))")
+        .all(JSON.stringify([...refs])) as Array<{ work_unit_id: string }>).map(row => row.work_unit_id)
+      : []);
+    const named = refs.size === 0 ? [] : (this.db.prepare(`SELECT ${columns} FROM work_units WHERE state IN ('committed', 'abandoned') ORDER BY id`).all() as DeliveryCandidate[])
+      .filter(row => linked.has(row.id) || this.workUnitMatchesIssueRefs(row, refs));
+    const branches = [...new Set([...registered, ...named].flatMap(row => row.state !== "resolved" && row.branch ? [row.branch] : []))];
+    const snapshots = branches.length === 0 ? [] : this.db.prepare(
+      `SELECT branch, repo_root, last_commit_hash FROM branches
+       WHERE last_commit_hash IS NOT NULL AND branch IN (SELECT value FROM json_each(?))
+       ORDER BY branch, repo_root`,
+    ).all(JSON.stringify(branches)) as BranchSnapshot[];
+    return { registered, named, snapshots };
   }
 
-  private resolveDirectWorkUnitsFromIdentities(completed: MandibleRequest, identity: RepoIdentityObservation, landedByClosure: ReadonlySet<string>): string[] {
+  /** The ids of rules 2 and 3 of `resolveWorkUnitsOnMerge`: candidates the merge delivered and contains. */
+  private async deliveredUnits(completed: MandibleRequest, delivery: DeliveryReadSet, sameRepo: RequestRepoMatcher): Promise<Set<string>> {
+    const mergeCommit = landedCommitOfMerge(completed.output);
+    const root = completed.cwd ?? completed.target_repo_root;
+    const landed = new Set<string>();
+    const seen = new Set<string>();
+    for (const row of [...delivery.registered, ...delivery.named]) {
+      if (row.state === "resolved" || seen.has(row.id) || !deliverableBy(row, completed, sameRepo)) continue;
+      seen.add(row.id);
+      const tip = row.branch
+        ? await branchTip(sameRepo.roots, row.branch)
+          ?? delivery.snapshots.find(snapshot => snapshot.branch === row.branch && sameRepo.matches(snapshot.repo_root))?.last_commit_hash
+          ?? null
+        : null;
+      const contained = tip === null
+        ? row.state === "committed"
+        : Boolean(mergeCommit && root && await this.gitIsAncestor(root, tip, mergeCommit));
+      if (contained) landed.add(row.id);
+    }
+    const chain = delivery.registered.filter(row => sameRepo.matches(row.repo_id) && (row.state === "resolved" || landed.has(row.id)));
+    const reached = completed.head_branch ? registeredBeneath(completed.head_branch, chain) : new Set<string>();
+    const named = new Set(delivery.named.map(row => row.id));
+    return new Set([...landed].filter(id => named.has(id) || delivery.registered.some(row => row.id === id && reached.has(row.branch!))));
+  }
+
+  private resolveWorkUnitsFromIdentities(completed: MandibleRequest, identity: RepoIdentityObservation, delivered: ReadonlySet<string>): string[] {
     const now = this.now();
     const landed = landedCommitOfMerge(completed.output);
     const update = this.db.prepare(
@@ -9810,52 +9705,23 @@ export class RequestQueue {
        SET state = 'resolved', resolved_at = ?, request_id = COALESCE(request_id, ?), landed_commit = ?
        WHERE id = ? AND state IN ('open', 'committed', 'abandoned')`
     );
-    const resolveStmt = { run: (at: number, requestId: string, id: string) => update.run(at, requestId, landed, id) };
-
     const resolvedIds = new Set<string>();
-    const explicitClosureIssueRefs = this.explicitClosureIssueRefs(completed);
+    const resolve = (id: string) => {
+      if (resolvedIds.has(id)) return;
+      mutateWorkUnit(this.db, id, () => update.run(now, completed.id, landed, id));
+      resolvedIds.add(id);
+    };
     const sameRepo = requestRepoMatcher(this.db, completed, identity);
 
-    // 1. Match by request_id
-    const byRequestId = this.db
-      .prepare(
-        "SELECT id FROM work_units WHERE request_id = ? AND state IN ('open', 'committed', 'abandoned')"
-      )
-      .all(completed.id) as Array<{ id: string }>;
-
-    for (const row of byRequestId) {
-      mutateWorkUnit(this.db, row.id, () => resolveStmt.run(now, completed.id, row.id));
-      resolvedIds.add(row.id);
+    for (const row of this.db.prepare("SELECT id FROM work_units WHERE request_id = ? AND state IN ('open', 'committed', 'abandoned')").all(completed.id) as Array<{ id: string }>) {
+      resolve(row.id);
     }
-
-    // 2. Match by branch
     if (completed.head_branch) {
-      const byBranch = this.db
-        .prepare(
-          `SELECT id, repo_id FROM work_units
-           WHERE branch = ? AND state IN ('open', 'committed', 'abandoned')`
-        )
-        .all(completed.head_branch) as Array<{ id: string; repo_id: string }>;
-
-      for (const row of byBranch) {
-        if (
-          !resolvedIds.has(row.id) &&
-          sameRepo.matches(row.repo_id)
-        ) {
-          mutateWorkUnit(this.db, row.id, () => resolveStmt.run(now, completed.id, row.id));
-          resolvedIds.add(row.id);
-        }
+      for (const row of this.db.prepare("SELECT id, repo_id FROM work_units WHERE branch = ? AND state IN ('open', 'committed', 'abandoned')").all(completed.head_branch) as Array<{ id: string; repo_id: string }>) {
+        if (sameRepo.matches(row.repo_id)) resolve(row.id);
       }
     }
-
-    // 4. Lane units of the issues this merge closes, whose branches
-    // integration cleanup may already have deleted.
-    for (const row of this.closureWorkUnitCandidates(explicitClosureIssueRefs)) {
-      if (!resolvedIds.has(row.id) && landedByClosure.has(row.id)) {
-        mutateWorkUnit(this.db, row.id, () => resolveStmt.run(now, completed.id, row.id));
-        resolvedIds.add(row.id);
-      }
-    }
+    for (const id of delivered) resolve(id);
 
     if (resolvedIds.size > 0) {
       requestLog("info", "request_work_units_resolved", {
@@ -9869,275 +9735,20 @@ export class RequestQueue {
   }
 
   /**
-   * Open or committed work units of the issues a merge closes, matched by their
-   * issue (bidirectional prefix, bug f3dbb3e), ledger issue, or ledger issue link.
-   */
-  private closureWorkUnitCandidates(closureIssueRefs: ReadonlySet<string>): ClosureWorkUnitCandidate[] {
-    if (closureIssueRefs.size === 0) return [];
-    const linked = new Set(this.tableExists("ledger_work_unit_issue_links")
-      ? (this.db.prepare("SELECT work_unit_id FROM ledger_work_unit_issue_links WHERE issue_id IN (SELECT value FROM json_each(?))")
-        .all(JSON.stringify([...closureIssueRefs])) as Array<{ work_unit_id: string }>).map(row => row.work_unit_id)
-      : []);
-    const refs = new Set(closureIssueRefs);
-    return (this.db.prepare(
-      "SELECT id, issue_id, ledger_issue_id, repo_id, branch, request_id FROM work_units WHERE state IN ('open', 'committed') ORDER BY id"
-    ).all() as Array<ClosureWorkUnitCandidate & { issue_id: string | null; ledger_issue_id: string | null }>)
-      .filter(row => linked.has(row.id) || this.workUnitMatchesIssueRefs(row, refs))
-      .map(({ id, repo_id, branch, request_id }) => ({ id, repo_id, branch, request_id }));
-  }
-
-  /**
-   * Issue 75f52ac — Stage 3 (async) ancestry-based work-unit resolution plus the
-   * retention sweep. Matches child feature branches merged through an integration
-   * branch (original step 3 of resolveWorkUnitsOnMerge); request-land may delete
-   * those branches before the scanner runs, so it prefers the scanner's
-   * last_commit_hash snapshot. Idempotent: guarded UPDATEs skip already-resolved
-   * rows, and the retirement sweep is NULL-guarded. Returns the resolved ids.
-   */
-  private async resolveAncestryWorkUnitsOnMerge(completed: MandibleRequest, acceptOwnedSuccessor?: (decision: string) => void): Promise<string[]> {
-    const now = this.now();
-    const landed = landedCommitOfMerge(completed.output);
-    const recoverMerged = this.db.prepare(
-      `UPDATE work_units
-       SET state = 'resolved', resolved_at = ?, landed_commit = ?
-       WHERE id = ? AND state IN ('open', 'committed', 'abandoned')`
-    );
-    const recoverMergedStmt = { run: (at: number, id: string) => recoverMerged.run(at, landed, id) };
-    const recoverClosedMerged = this.db.prepare(
-      `UPDATE work_units
-       SET state = 'resolved', resolved_at = ?, request_id = COALESCE(request_id, ?), landed_commit = ?
-       WHERE id = ? AND state IN ('open', 'committed', 'abandoned')`
-    );
-    const recoverClosedMergedStmt = { run: (at: number, requestId: string, id: string) => recoverClosedMerged.run(at, requestId, landed, id) };
-
-    // Stage 2 already attached direct matches to this request. Carry them into
-    // the durable Stage 3 output so request:finalized reports the complete set,
-    // not only child branches discovered by the ancestry scan.
-    const resolvedIds = new Set<string>(
-      (this.db.prepare(
-        `SELECT id FROM work_units
-         WHERE request_id = ? AND state = 'resolved'
-         ORDER BY id`,
-      ).all(completed.id) as Array<{ id: string }>).map((row) => row.id),
-    );
-    const directResolvedCount = resolvedIds.size;
-    const explicitClosureIssueRefs = this.explicitClosureIssueRefs(completed);
-
-    // Issue 93d978e — one batch per pass; its per-(root,target) git build
-    // outcomes gate the retirement sweep below.
-    const batch = new AncestryBatch();
-    const retirementBefore = now - this.workUnitAbandonedScanRetentionMs;
-    const readRetirement = () => this.workUnitsHaveRetirementColumn()
-      ? (this.db.prepare("SELECT * FROM work_units WHERE state = 'abandoned' AND merge_scan_retired_at IS NULL AND COALESCE(last_commit_at, activated_at, created_at) < ? ORDER BY id").all(retirementBefore) as Record<string, unknown>[]).map(row => ["id", "repo_id", "branch", "state", "last_commit_at", "activated_at", "created_at", "request_id", "owner_user_id", "responsibility_session_id", "custody_generation", "resolved_at"].map(key => row[key] ?? null))
-      : [];
-    const retirementState = JSON.stringify(readRetirement());
-    const scan = await this.workUnitsMergedByRequest(completed, batch);
-    const committed = this.db.transaction(() => {
-      scan.assertCurrent();
-      if (!batch.hadFailure() && JSON.stringify(readRetirement()) !== retirementState) throw new RepoIdentityReadSetChanged("Retirement authority changed during ancestry observation");
-      for (const row of scan.matches) {
-        if (!resolvedIds.has(row.id)) {
-          if (this.workUnitMatchesIssueRefs(row, explicitClosureIssueRefs)) {
-            mutateWorkUnit(this.db, row.id, () => recoverClosedMergedStmt.run(now, completed.id, row.id));
-          } else {
-            mutateWorkUnit(this.db, row.id, () => recoverMergedStmt.run(now, row.id));
-          }
-          resolvedIds.add(row.id);
-        }
-      }
-
-      // Issue 93d978e — retire abandoned rows that have aged past the retention
-      // window from future merge-side ancestry scans. Runs AFTER the scan so the
-      // current merge still gets its chance at every stale row. This is a
-      // reversible tombstone (clearing merge_scan_retired_at re-admits the row),
-      // not a deletion — state and provenance are preserved. The NULL guard keeps
-      // it idempotent across finalizer re-runs.
-      //
-      // Integration reconciliation: skip the sweep entirely when the ancestry
-      // batch had any git build failure this pass. A failed rev-list/for-each-ref
-      // makes every ancestry test read as "not an ancestor", so a genuinely merged
-      // deleted-branch snapshot would look unmerged; retiring off those false
-      // negatives could tombstone real merges and exclude them from future
-      // automatic resolution. A transient git failure must not cost data.
-      if (this.workUnitsHaveRetirementColumn()) {
-        if (batch.hadFailure()) {
-          requestLog("warn", "request_work_units_scan_retirement_skipped", {
-            subsystem: "request",
-            request_id: completed.id,
-            reason: "ancestry_batch_build_failed",
-          });
-        } else {
-          const retireCutoff = now - this.workUnitAbandonedScanRetentionMs;
-          const retired = this.db.prepare(
-            `UPDATE work_units SET merge_scan_retired_at = ?
-             WHERE state = 'abandoned' AND merge_scan_retired_at IS NULL
-               AND COALESCE(last_commit_at, activated_at, created_at) < ?`
-          ).run(now, retireCutoff);
-          if (retired.changes > 0) {
-            requestLog("info", "request_work_units_scan_retired", {
-              subsystem: "request",
-              request_id: completed.id,
-              retired_count: retired.changes,
-            });
-          }
-        }
-      }
-
-      if (resolvedIds.size > directResolvedCount) {
-        requestLog("info", "request_work_units_resolved", {
-          subsystem: "request",
-          request_id: completed.id,
-          resolved_count: resolvedIds.size - directResolvedCount,
-          head_branch: completed.head_branch,
-          scope: "ancestry",
-        });
-      }
-      return { ids: [...resolvedIds], decision: this.finalizerDecisionSnapshot(completed.id) };
-    })();
-    // Transfer the successor captured inside the validated transaction, never a fresh post-await token.
-    acceptOwnedSuccessor?.(committed.decision);
-    return committed.ids;
-  }
-
-  // Issue 93d978e — memoized presence of the merge_scan_retired_at column.
-  // Lightweight test DBs that create work_units ad hoc lack it; when false,
-  // the retirement filter and sweep are skipped so behavior matches pre-107.
-  private workUnitsHaveRetirementColumn(): boolean {
-    if (this.workUnitRetirementColumn === undefined) {
-      try {
-        const cols = this.db
-          .prepare("PRAGMA table_info(work_units)")
-          .all() as Array<{ name: string }>;
-        this.workUnitRetirementColumn = cols.some(
-          (col) => col.name === "merge_scan_retired_at",
-        );
-      } catch {
-        this.workUnitRetirementColumn = false;
-      }
-    }
-    return this.workUnitRetirementColumn;
-  }
-
-  // Issue 75f52ac — async so the batched ancestry git spawns run off the event
-  // loop inside the Stage 3 finalizer queue.
-  private async workUnitsMergedByRequest(completed: MandibleRequest, batch: AncestryBatch): Promise<{
-    matches: Array<{ id: string; issue_id: string; ledger_issue_id: string | null }>;
-    assertCurrent(): void;
-  }> {
-    if (completed.type !== "merge" || !completed.base_branch) {
-      const observed = this.observationToken(completed.id, completed);
-      return { matches: [], assertCurrent: () => this.assertObservation(completed.id, observed) };
-    }
-    // Issue 93d978e — retired abandoned rows are excluded from merge scans;
-    // guarded so DBs without the column behave exactly as before.
-    const retirementFilter = this.workUnitsHaveRetirementColumn()
-      ? "AND (wu.state != 'abandoned' OR wu.merge_scan_retired_at IS NULL)"
-      : "";
-    const readCandidates = () => this.db.prepare(
-      `SELECT
-         wu.id,
-         wu.issue_id,
-         wu.ledger_issue_id,
-         wu.repo_id,
-         wu.state,
-         wu.branch,
-         b.repo_root,
-         b.last_commit_hash
-       FROM work_units wu
-       LEFT JOIN branches b ON b.branch = wu.branch
-       WHERE wu.state IN ('open', 'committed', 'abandoned')
-         AND wu.branch IS NOT NULL
-         ${retirementFilter}
-         AND (wu.request_id IS NULL OR wu.request_id = ?)
-       ORDER BY wu.id, b.repo_root`
-    ).all(completed.id) as Array<{
-      id: string;
-      issue_id: string;
-      ledger_issue_id: string | null;
-      repo_id: string;
-      state: string;
-      branch: string;
-      repo_root: string | null;
-      last_commit_hash: string | null;
-    }>;
-
-    const candidates = readCandidates();
-    const candidateState = JSON.stringify(candidates);
-    const observed = this.observationToken(completed.id, completed);
-    const readAuthority = (id: string) => {
-      const row = this.db.prepare("SELECT * FROM work_units WHERE id = ?").get(id) as Record<string, unknown> | undefined;
-      return JSON.stringify(row ? ["id", "state", "repo_id", "branch", "issue_id", "ledger_issue_id", "request_id", "assigned_session_id", "owner_user_id", "responsibility_session_id", "custody_generation", "merge_scan_retired_at"].map(key => row[key] ?? null) : null);
-    };
-    const authorities = new Map(candidates.map(row => [row.id, readAuthority(row.id)]));
-    const readBranch = (branch: string) => JSON.stringify(this.db.prepare("SELECT repo_root, last_commit_hash FROM branches WHERE branch = ? ORDER BY repo_root").all(branch));
-    const branchStates = new Map(candidates.map(row => [row.id, readBranch(row.branch)]));
-    const identity = await observeRepoIdentities(this.db, [completed.repo, ...candidates.flatMap(row => [row.repo_id, row.repo_root])], [completed.target_repo_root, completed.cwd, ...candidates.flatMap(row => [row.repo_id, row.repo_root])], this.phaseAbort.signal);
-    identity.assertCurrent();
-    const sameRepo = requestRepoMatcher(this.db, completed, identity);
-    // Issue 93d978e — the caller owns one batch per pass so its git-build
-    // outcomes (see AncestryBatch.hadFailure) can gate the retirement sweep;
-    // the reachable-commit sets and branch tip maps are cached for this request
-    // only (the repo changed by definition).
-    const resolved = new Map<string, {
-      id: string;
-      issue_id: string;
-      ledger_issue_id: string | null;
-    }>();
-    for (const row of candidates) {
-      if (row.branch === completed.head_branch) {
-        continue;
-      }
-      if (!sameRepo.matches(row.repo_id)) {
-        continue;
-      }
-      const branchSnapshotMatchesRequest = row.repo_root
-        ? sameRepo.matches(row.repo_root)
-        : true;
-      const roots = [...sameRepo.roots];
-      if (row.repo_root && branchSnapshotMatchesRequest) roots.unshift(row.repo_root);
-      const uniqueRoots = [...new Set(roots.filter(Boolean))];
-      const lastCommitHash = branchSnapshotMatchesRequest ? row.last_commit_hash : null;
-      let merged = false;
-      for (const root of uniqueRoots) {
-        if (await this.workUnitBranchWasMerged(
-          root,
-          row.branch,
-          lastCommitHash,
-          completed,
-          { requestHeadOnly: row.state === "abandoned" },
-          batch,
-        )) {
-          merged = true;
-          break;
-        }
-      }
-      if (merged) {
-        resolved.set(row.id, {
-          id: row.id,
-          issue_id: row.issue_id,
-          ledger_issue_id: row.ledger_issue_id,
-        });
-      }
-    }
-    return { matches: [...resolved.values()], assertCurrent: () => {
-      identity.assertCurrent();
-      this.assertObservation(completed.id, observed);
-      if (JSON.stringify(readCandidates()) !== candidateState) throw new RepoIdentityReadSetChanged("Ancestry candidates changed during observation");
-      for (const row of candidates) if (readAuthority(row.id) !== authorities.get(row.id) || readBranch(row.branch) !== branchStates.get(row.id)) throw new RepoIdentityReadSetChanged("Work-unit authority or branch snapshot changed during ancestry observation");
-    } };
-  }
-
-  /**
-   * The issues a merge closes, as submitted refs and the ledger ids they name:
+   * The issues a merge names, as submitted refs and the ledger ids they name:
    * its `issue_close` actions that apply or will, so a conditional closure
-   * (issue 2927dd8) counts only once it applied. A row with no actions predates
-   * them and closes its stored refs.
+   * (issue 2927dd8) counts only once it applied, and its `issue_keep_open`
+   * actions. A row with no actions predates them and closes its stored refs.
    */
-  private explicitClosureIssueRefs(completed: MandibleRequest): Set<string> {
+  private namedIssueRefs(completed: MandibleRequest): Set<string> {
     const refs = new Set<string>();
     const persisted = this.tableExists("request_actions") && listRequestActions(this.db, completed.id).length > 0;
-    for (const value of persisted ? requestActionIssueCloseRefs(this.db, completed.id) : storedIssueClosures(completed)) {
-      if (value) refs.add(value);
+    const keptOpen = persisted
+      ? (this.db.prepare("SELECT target_issue_ref FROM request_actions WHERE request_id = ? AND kind = 'issue_keep_open' AND state IN ('staged', 'applied')")
+        .all(completed.id) as Array<{ target_issue_ref: string }>).map(row => row.target_issue_ref)
+      : [];
+    for (const value of [...(persisted ? requestActionIssueCloseRefs(this.db, completed.id) : storedIssueClosures(completed)), ...keptOpen]) {
+      if (value.trim()) refs.add(value);
     }
     if (!this.tableExists("ledger_issues") || refs.size === 0) {
       return refs;
@@ -10199,47 +9810,6 @@ export class RequestQueue {
       return false;
     }
     return refA === refB;
-  }
-
-  private async workUnitBranchWasMerged(
-    repoRoot: string,
-    branch: string,
-    lastCommitHash: string | null,
-    completed: MandibleRequest,
-    options: { requestHeadOnly?: boolean } = {},
-    batch?: AncestryBatch,
-  ): Promise<boolean> {
-    // Abandoned work needs request-specific evidence; base ancestry alone can
-    // match stale work that landed before this request.
-    const targets = options.requestHeadOnly
-      ? [
-          completed.merge_head_sha,
-          !completed.merge_head_sha && completed.head_branch ? `refs/heads/${completed.head_branch}` : null,
-        ].filter((value): value is string => Boolean(value))
-      : [
-          completed.merge_head_sha,
-          completed.base_branch ? `refs/heads/${completed.base_branch}` : null,
-        ].filter((value): value is string => Boolean(value));
-
-    const candidates = [
-      lastCommitHash && /^[0-9a-f]{40}$/i.test(lastCommitHash) ? lastCommitHash : null,
-      `refs/heads/${branch}`,
-    ].filter((value): value is string => Boolean(value));
-
-    // Issue 93d978e — route through the per-request batch when supplied so the
-    // reachable-commit set is built once per (root, target); fall back to the
-    // per-row spawn only for callers that do not pass a batch.
-    for (const candidate of candidates) {
-      for (const target of targets) {
-        const merged = batch
-          ? await batch.isAncestor(repoRoot, candidate, target)
-          : (await this.gitIsAncestor(repoRoot, candidate, target));
-        if (merged) {
-          return branchHasOwnCommits(repoRoot, branch);
-        }
-      }
-    }
-    return false;
   }
 
   private async gitIsAncestor(cwd: string, candidate: string, target: string): Promise<boolean> {
@@ -10353,8 +9923,8 @@ export class RequestQueue {
   }
 
   // Issue 75f52ac — request:finalized payload: emitted once every Stage 3 step is
-  // terminal. Surfaces per-step outcomes (including failures), the ancestry
-  // work units resolved in Stage 3, and the archived-thread count.
+  // terminal. Surfaces per-step outcomes (including failures), the work units
+  // the merge resolved, and the archived-thread count.
   private buildFinalizedPayload(
     request: MandibleRequest,
     state: FinalizerState,
@@ -10376,8 +9946,8 @@ export class RequestQueue {
       request_id: request.id,
       merge_finalized_at: request.merge_finalized_at ?? null,
       steps,
-      resolved_work_unit_ids:
-        state.resolve_ancestry_work_units?.output?.resolved_work_unit_ids ?? [],
+      resolved_work_unit_ids: (this.db.prepare("SELECT id FROM work_units WHERE request_id = ? AND state = 'resolved' ORDER BY id")
+        .all(request.id) as Array<{ id: string }>).map(row => row.id),
       archived_thread_count:
         state.archive_worker_threads?.output?.archived_thread_count ?? 0,
     };

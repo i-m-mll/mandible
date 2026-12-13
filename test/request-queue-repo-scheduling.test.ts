@@ -178,8 +178,8 @@ describe("RequestQueue per-repo canonical identity (ded17e6)", () => {
           `INSERT INTO branches (repo_root, branch, last_commit_hash) VALUES (?, 'feature/dot-child', ?)`
         ).run(realRoot, childHead);
         db.prepare(
-          `INSERT INTO work_units (id, issue_id, repo_id, branch, kind, state, created_at)
-           VALUES ('wu-dot', 'dot123', 'dotfiles', 'feature/dot-child', 'partition', 'committed', ?)`
+          `INSERT INTO work_units (id, issue_id, repo_id, branch, parent_branch, kind, state, created_at)
+           VALUES ('wu-dot', 'dot123', 'dotfiles', 'feature/dot-child', 'integration/dot-batch', 'partition', 'committed', ?)`
         ).run(now);
 
         let queue: RequestQueue;
@@ -196,8 +196,6 @@ describe("RequestQueue per-repo canonical identity (ded17e6)", () => {
           (await queue.dispose());
           return "committed";
         }
-        // Ancestry resolution is Stage 3, admitted after request:resolved. A
-        // completed row alone does not mean that finalizer drain has work yet.
         await awaitFixtureResolution(queue, request.id, async () => {
           await approveFixtureRequest(queue, request.id);
           await waitForStatus(queue, request.id, "completed");
