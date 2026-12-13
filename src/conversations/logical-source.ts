@@ -71,7 +71,8 @@ const flights = new Map<string, Promise<CachedSource>>();
 const leases = new Map<string, number>();
 let activeDecodes = 0;
 const decodeWaiters: Array<() => void> = [];
-const DEFAULT_CACHE_BYTES = 2 * 1024 ** 3;
+/** The byte budget of the decoded-source cache, kept at decode time and by the storage pass. */
+export const LOGICAL_SOURCE_CACHE_BYTES = 2 * 1024 ** 3;
 const DEFAULT_MAX_LOGICAL_BYTES = 1024 ** 3;
 const DEFAULT_RESERVE_BYTES = 256 * 1024 ** 2;
 
@@ -192,18 +193,21 @@ async function openProvider(filename: string, declaredRoot?: string): Promise<{ 
   return { handle, physicalPath };
 }
 
-async function cacheRoom(root: string, required: number, options: LogicalSourceOptions): Promise<void> {
-  const quota = options.cacheBytes ?? DEFAULT_CACHE_BYTES;
-  if (required > quota) throw new Error("logical source exceeds seekable cache quota");
+export type LogicalSourceTrim = { used: number; evicted: string[]; orphans: string[] };
+
+/**
+ * Removes unleased decoded entries, oldest write first, until at most `budget`
+ * bytes remain, then every manifest whose entry is gone. With `apply` the
+ * caller holds the writer lock; without it nothing changes.
+ */
+async function evictToBudget(root: string, budget: number, apply: boolean): Promise<LogicalSourceTrim> {
   const names = await fs.promises.readdir(root);
   const held = new Set<string>();
   for (const name of names) {
     const match = name.match(/^\.lease-([a-f0-9]{64})-(\d+)-/);
     if (!match) continue;
     if (processAlive(Number(match[2]))) held.add(path.join(root, `${match[1]}.jsonl`));
-    else await fs.promises.unlink(path.join(root, name)).catch((error) => {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    });
+    else if (apply) await unlinkIfPresent(path.join(root, name));
   }
   const files = (await Promise.all(names
     .filter((name) => /^[a-f0-9]{64}\.jsonl$/.test(name))
@@ -212,14 +216,46 @@ async function cacheRoom(root: string, required: number, options: LogicalSourceO
       return { filename, stat: await fs.promises.stat(filename).catch(() => null) };
     }))).filter((entry) => entry.stat !== null);
   let used = files.reduce((sum, entry) => sum + entry.stat!.size, 0);
+  const evicted: string[] = [];
   for (const entry of files.sort((a, b) => a.stat!.mtimeMs - b.stat!.mtimeMs)) {
-    if (used + required <= quota) break;
+    if (used <= budget) break;
     if (leases.get(entry.filename) || held.has(entry.filename)) continue;
-    await fs.promises.unlink(entry.filename).catch((error) => {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    });
+    if (apply) await unlinkIfPresent(entry.filename);
+    evicted.push(path.basename(entry.filename));
     used -= entry.stat!.size;
   }
+  const kept = new Set(files.map((entry) => path.basename(entry.filename)).filter((name) => !evicted.includes(name)));
+  const orphans: string[] = [];
+  for (const name of names.filter((candidate) => /^[a-f0-9]{64}\.json$/.test(candidate))) {
+    let digest: unknown;
+    try { digest = (JSON.parse(await fs.promises.readFile(path.join(root, name), "utf8")) as Partial<CachedSource>).digest; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    if (typeof digest === "string" && kept.has(`${digest}.jsonl`)) continue;
+    if (apply) await unlinkIfPresent(path.join(root, name));
+    orphans.push(name);
+  }
+  return { used, evicted, orphans };
+}
+
+async function unlinkIfPresent(file: string): Promise<void> {
+  await fs.promises.unlink(file).catch((error) => {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  });
+}
+
+/** Brings the decoded-source cache at `root` within `budget`; inventory only unless `apply`. */
+export async function trimLogicalSourceCache(root: string, { apply = false, budget = LOGICAL_SOURCE_CACHE_BYTES } = {}): Promise<LogicalSourceTrim> {
+  if (!fs.existsSync(root)) return { used: 0, evicted: [], orphans: [] };
+  return apply ? await withCacheWriter(root, () => evictToBudget(root, budget, true)) : await evictToBudget(root, budget, false);
+}
+
+async function cacheRoom(root: string, required: number, options: LogicalSourceOptions): Promise<void> {
+  const quota = options.cacheBytes ?? LOGICAL_SOURCE_CACHE_BYTES;
+  if (required > quota) throw new Error("logical source exceeds seekable cache quota");
+  const { used } = await evictToBudget(root, quota - required, true);
   if (used + required > quota) throw new Error("seekable cache quota is occupied by active readers");
   const space = await fs.promises.statfs(root, { bigint: true });
   if (space.bavail * space.bsize < BigInt(required + (options.reserveBytes ?? DEFAULT_RESERVE_BYTES))) {
@@ -236,7 +272,7 @@ async function decode(
   let size = 0;
   let header = Buffer.alloc(0);
   const hash = createHash("sha256");
-  const limit = Math.min(options.maxLogicalBytes ?? DEFAULT_MAX_LOGICAL_BYTES, options.cacheBytes ?? DEFAULT_CACHE_BYTES);
+  const limit = Math.min(options.maxLogicalBytes ?? DEFAULT_MAX_LOGICAL_BYTES, options.cacheBytes ?? LOGICAL_SOURCE_CACHE_BYTES);
   try {
     await cacheRoom(root, limit, options);
     const meter = new Transform({
