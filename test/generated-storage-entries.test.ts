@@ -6,6 +6,7 @@ import { createPendingRelease } from '../scripts/accepted-release.mjs';
 import { acceptedReleaseStorage } from '../scripts/accepted-release-retention.mjs';
 import { generatedScratchStorage } from '../scripts/generated-scratch.mjs';
 import { generatedStorage } from '../scripts/generated-storage.mjs';
+import { GeneratedStorageIncident } from '../src/generated-storage-incident.js';
 import { createOwnedRun, finalizeOwnedRun, saveOwnedMetadata } from '../scripts/owned-run.mjs';
 import { deadOwner, retainedRelease } from './helpers/accepted-release-fixture.js';
 import { installation } from './helpers/storage-installation.js';
@@ -78,5 +79,42 @@ describe.skipIf(process.platform !== 'darwin')('storage entries', () => {
     for (const removed of [pending.root, receipt, root]) fs.rmSync(removed, { recursive: true });
     const rows = (await Promise.all(listed.map(entry => entry.reconcile()))).flat();
     expect(rows.filter(row => ['busy', 'cleanup-pending'].includes(row.action))).toEqual([]);
+  });
+});
+
+describe('cache root', () => {
+  /** A decoded source of `bytes` bytes, written `age` seconds ago, with its manifest. */
+  function decoded(root: string, digit: string, bytes: number, age: number) {
+    const digest = digit.repeat(64);
+    const file = path.join(root, `${digest}.jsonl`);
+    fs.writeFileSync(file, Buffer.alloc(bytes));
+    const when = Date.now() / 1000 - age;
+    fs.utimesSync(file, when, when);
+    fs.writeFileSync(path.join(root, `${digit.repeat(63)}f.json`), JSON.stringify({ digest }));
+    return file;
+  }
+
+  it('trims logical sources over budget to it, oldest first, with their manifests', async () => {
+    const { db, options } = installation();
+    const root = path.join(options.cache, 'logical-sources');
+    fs.mkdirSync(root, { recursive: true });
+    const [oldest, older, newest] = [decoded(root, 'a', 400, 30), decoded(root, 'b', 400, 20), decoded(root, 'c', 400, 10)];
+    const orphan = path.join(root, `${'d'.repeat(64)}.json`);
+    fs.writeFileSync(orphan, JSON.stringify({ digest: 'e'.repeat(64) }));
+    const inventory = await generatedStorage({ ...options, db, logicalSourceBudget: 800 } as any);
+    expect([oldest, older, newest, orphan].every(file => fs.existsSync(file))).toBe(true);
+    expect(inventory.rows.find(row => row.storage === 'logical-sources')?.action).toBe('trim');
+    await generatedStorage({ ...options, db, apply: true, logicalSourceBudget: 800 } as any);
+    expect([oldest, older, newest, orphan].map(file => fs.existsSync(file))).toEqual([false, true, true, false]);
+    expect(fs.readdirSync(root).filter(name => name.endsWith('.json'))).toHaveLength(2);
+  });
+
+  it('reports an unclassed entry as a defect that raises the incident', async () => {
+    const { db, options } = installation();
+    for (const name of ['conversations', 'acceptance', 'production-stderr.log.3', 'unknown-cache']) fs.mkdirSync(path.join(options.cache, name), { recursive: true });
+    const { defects, roots, payloads } = await generatedStorage({ ...options, db } as any);
+    expect(defects).toEqual([expect.objectContaining({ storage: 'cache', name: 'unknown-cache' })]);
+    const found = new GeneratedStorageIncident(db, () => {}).observe({ outcome: 'completed', result: { defects, roots, payloads }, rows: [] });
+    expect(found?.defects).toHaveLength(1);
   });
 });

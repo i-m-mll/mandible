@@ -138,16 +138,22 @@ api_live_db_path() {
   printf '%s' "$durable"
 }
 
-# Command-scoped custody for every CLI temporary file. The manifest also tracks
-# spool-local staging paths, so EXIT/INT/TERM cleanup removes bearer/config or
-# capability-token material even when a command is interrupted mid-exchange.
-MANDIBLE_API_TEMP_ROOT=""
+# Command-scoped custody for every CLI temporary file. The root is named by the
+# command's own pid, so command substitutions and background subshells share it,
+# and it is created on first use: a command that needs no temporary file leaves
+# nothing. The manifest also tracks spool-local staging paths, so EXIT/INT/TERM
+# cleanup removes bearer/config or capability-token material even when a command
+# is interrupted mid-exchange. A shell that replaces itself with `exec` loses its
+# traps, so it calls api_exec instead.
+MANDIBLE_API_TEMP_ROOT="${TMPDIR:-/tmp}/mandible-api.$$"
 
 api_ensure_temp_root() {
-  if [[ -z "$MANDIBLE_API_TEMP_ROOT" ]]; then
-    MANDIBLE_API_TEMP_ROOT="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/mandible-api.XXXXXX")" || return 1
-    (umask 077; : > "$MANDIBLE_API_TEMP_ROOT/cleanup-manifest") || return 1
+  MANDIBLE_API_TEMP_ROOT="${TMPDIR:-/tmp}/mandible-api.$$"
+  if [[ ! -d "$MANDIBLE_API_TEMP_ROOT" ]]; then
+    (umask 077; mkdir "$MANDIBLE_API_TEMP_ROOT") 2>/dev/null || [[ -d "$MANDIBLE_API_TEMP_ROOT" ]] || return 1
   fi
+  [[ -d "$MANDIBLE_API_TEMP_ROOT" && ! -L "$MANDIBLE_API_TEMP_ROOT" && -O "$MANDIBLE_API_TEMP_ROOT" ]] || return 1
+  [[ -f "$MANDIBLE_API_TEMP_ROOT/cleanup-manifest" ]] || (umask 077; : > "$MANDIBLE_API_TEMP_ROOT/cleanup-manifest")
 }
 
 api_track_temp() {
@@ -157,7 +163,6 @@ api_track_temp() {
 
 api_untrack_temp() {
   local cleanup_path="$1" manifest next_manifest
-  [[ -n "$MANDIBLE_API_TEMP_ROOT" ]] || return 0
   manifest="$MANDIBLE_API_TEMP_ROOT/cleanup-manifest"
   [[ -f "$manifest" ]] || return 0
   next_manifest="$MANDIBLE_API_TEMP_ROOT/cleanup-manifest.next"
@@ -176,20 +181,22 @@ api_temp_file() {
 
 api_cleanup_temp_files() {
   local cleanup_path
-  if [[ -n "$MANDIBLE_API_TEMP_ROOT" && -f "$MANDIBLE_API_TEMP_ROOT/cleanup-manifest" ]]; then
+  if [[ -f "$MANDIBLE_API_TEMP_ROOT/cleanup-manifest" ]]; then
     while IFS= read -r cleanup_path; do
       [[ -z "$cleanup_path" ]] || rm -f -- "$cleanup_path" 2>/dev/null || true
     done < "$MANDIBLE_API_TEMP_ROOT/cleanup-manifest"
   fi
-  if [[ -n "$MANDIBLE_API_TEMP_ROOT" && -d "$MANDIBLE_API_TEMP_ROOT" ]]; then
+  if [[ -d "$MANDIBLE_API_TEMP_ROOT" && ! -L "$MANDIBLE_API_TEMP_ROOT" ]]; then
     rm -rf -- "$MANDIBLE_API_TEMP_ROOT" 2>/dev/null || true
   fi
-  MANDIBLE_API_TEMP_ROOT=""
 }
 
-if [[ "${1:-}" != --mandible-api-definitions-only ]]; then
-  api_ensure_temp_root || { return 1 2>/dev/null || exit 1; }
-fi
+# Replace this shell with a command, after removing its temporary files.
+api_exec() {
+  api_cleanup_temp_files
+  exec "$@"
+}
+
 trap 'api_cleanup_temp_files' EXIT
 trap 'api_cleanup_temp_files; exit 130' INT
 trap 'api_cleanup_temp_files; exit 143' TERM

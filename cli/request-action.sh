@@ -128,7 +128,7 @@ case "$subcommand" in
     binding=$(mandible_bind_main_arguments "request.action.list" '{"json":{"option":"json","constant":"1"}}' "$request_id" "$@") || exit $?
     eval "$binding"
     tmp=$(mktemp)
-    trap 'rm -f "$tmp"' EXIT
+    trap 'rm -f "$tmp"; api_cleanup_temp_files' EXIT
     status=$(api_send_capture GET "/api/requests/${request_id}/actions" "" "$tmp") || status=""
     if [[ ! "$status" =~ ^2 ]]; then
       echo "Error: GET /api/requests/${request_id}/actions returned HTTP ${status:-000}" >&2

@@ -1870,7 +1870,7 @@ cmd_refs() {
     backfill)
       local root
       root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-      exec "$(mandible_bun_runtime)" --no-install "$(mandible_cli_module cli/issue-refs-backfill)" "$@"
+      api_exec "$(mandible_bun_runtime)" --no-install "$(mandible_cli_module cli/issue-refs-backfill)" "$@"
       ;;
     ""|-h|--help)
       cat <<'REFS_USAGE'
@@ -1887,7 +1887,7 @@ REFS_USAGE
 cmd_markdown() {
   local root
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-  exec "$(mandible_bun_runtime)" --no-install "$(mandible_cli_module cli/issue-markdown-tools)" "$@"
+  api_exec "$(mandible_bun_runtime)" --no-install "$(mandible_cli_module cli/issue-markdown-tools)" "$@"
 }
 
 # --- Main ---

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import Database from '../src/sqlite.ts';
-import { runStorageSlice } from './storage-pass.mjs';
+import { failedRow, runStorageSlice } from './storage-pass.mjs';
 import { previewResidueStorage, previewStorage } from './preview-retention.mjs';
 import { generatedScratchStorage } from './generated-scratch.mjs';
 import { acceptedReleaseStorage } from './accepted-release-retention.mjs';
@@ -16,6 +16,48 @@ import { ledgerBackupStorage } from './ledger-backup-retention.mjs';
 import { ledgerBackupDirectory } from '../src/ledger-backups.ts';
 import { withOwnedRunLock, finalizeOwnedRun, saveOwnedMetadata, ownedRunIdentityMatches } from './owned-run.mjs';
 import { getMandibleCacheDir } from '../src/platform-paths.ts';
+import { trimLogicalSourceCache } from '../src/conversations/logical-source.ts';
+
+const SCRATCH_CACHES = ['acceptance', 'route-cost-sweep'];
+const LOGICAL_SOURCES = 'logical-sources';
+
+/**
+ * Entries directly under the cache root that their owner bounds, or that
+ * nothing bounds yet, by name and the module that writes them. With the
+ * classes of `storageClasses`, these are every entry the cache root may hold.
+ */
+const OWNED_CACHE_ENTRIES = [
+  ['conversations', 'src/conversations/structure-cache-path.ts, src/conversations/prose-index.ts'],
+  ['previews', 'scripts/preview-retention.mjs, in the daemon pass'],
+  ['native-previews', 'scripts/preview-custody.mjs'],
+  ['agent-rpc', 'src/file-rpc-transport.ts'],
+  ['cli', 'src/cowork-cli-cache.ts'],
+  ['local-api', 'src/local-api-socket.ts'],
+  ['package-tools', 'scripts/stage-app-payload.mjs'],
+  ['daemon-load', 'scripts/daemon-load.ts'],
+  ['backups', 'src/ledger/backup.ts, legacy metadata backup location'],
+  ['restart-availability.json', 'src/restart-availability.ts'],
+  [/^(production|local-front-door|launchd)-std(err|out)\.log(\.\d+)?$/, 'src/daemon-log.ts, scripts/service-definitions.mjs'],
+];
+const CLASSED_CACHE_ENTRIES = [...SCRATCH_CACHES, LOGICAL_SOURCES, ...OWNED_CACHE_ENTRIES.map(([name]) => name)];
+
+/** The cache root's entries that no class covers, as pass defects. */
+export function unclassedCacheEntries(cache) {
+  if (!fs.existsSync(cache)) return [];
+  return fs.readdirSync(cache).filter(name => !CLASSED_CACHE_ENTRIES.some(rule => typeof rule === 'string' ? rule === name : rule.test(name)))
+    .map(name => ({ kind: 'defect', storage: 'cache', name, reason: 'unclassed cache entry' }));
+}
+
+/** Decoded provider sources: rebuilt on demand, so kept within their byte budget. */
+function logicalSourceStorage(root, { apply, budget }) {
+  return { name: LOGICAL_SOURCES, entries: () => fs.existsSync(root) ? [{ key: 'budget', reconcile: async () => {
+    try {
+      const { used, evicted, orphans } = await trimLogicalSourceCache(root, { apply, budget });
+      return [{ action: evicted.length || orphans.length ? (apply ? 'trimmed' : 'trim') : 'within-budget',
+        reason: `${evicted.length} entries and ${orphans.length} orphan manifests; ${used} bytes remain` }];
+    } catch (error) { return [failedRow(error)]; }
+  } }] : [] };
+}
 
 /**
  * Every class a pass covers, in order. A class added here needs nothing else:
@@ -23,22 +65,23 @@ import { getMandibleCacheDir } from '../src/platform-paths.ts';
  * daemon's pass: acceptance runs an unapproved candidate's code on the live
  * home, ledger and cache.
  */
-function storageClasses({ home, cache, db, apply, daemonPass, evictPending }) {
+function storageClasses({ home, cache, db, apply, daemonPass, evictPending, logicalSourceBudget }) {
   const daemonOnly = daemonPass ? [previewStorage(path.join(cache, 'previews'), { home, db, apply }), previewResidueStorage(path.join(cache, 'previews'), { home, apply }),
     ledgerBackupStorage(ledgerBackupDirectory(db.name), { apply })] : [];
   return [
-    ...['acceptance', 'route-cost-sweep'].map(name => generatedScratchStorage(path.join(cache, name), { apply })),
+    ...SCRATCH_CACHES.map(name => generatedScratchStorage(path.join(cache, name), { apply })),
     { name: 'handoffs', entries: () => [{ key: 'debris', reconcile: () => reconcileHandoffDebris(home, { apply }) }] },
     acceptedReleaseStorage(db, home, { apply, acceptanceCache: path.join(cache, 'acceptance'), evictPending }),
+    logicalSourceStorage(path.join(cache, LOGICAL_SOURCES), { apply, budget: logicalSourceBudget }),
     ...daemonOnly,
   ];
 }
 
 /** One slice of a pass. The pass is complete when `cursor` is null; otherwise the next slice continues from it. */
-export async function generatedStorage({ home, cache, db, apply = false, daemonPass = false, evictPending = 'cap', cursor, until, report }) {
-  const slice = await runStorageSlice(storageClasses({ home, cache, db, apply, daemonPass, evictPending }), { cursor, until, report });
+export async function generatedStorage({ home, cache, db, apply = false, daemonPass = false, evictPending = 'cap', cursor, until, report, logicalSourceBudget }) {
+  const slice = await runStorageSlice(storageClasses({ home, cache, db, apply, daemonPass, evictPending, logicalSourceBudget }), { cursor, until, report });
   const { entries } = readHandoffRoots(home);
-  const defects = entries.filter(entry => entry.kind === 'defect');
+  const defects = [...entries.filter(entry => entry.kind === 'defect'), ...unclassedCacheEntries(cache)];
   const roots = entries.filter(entry => entry.kind === 'root');
   return { apply, ...slice, defects, roots, payloads: acceptedPayloads(home) };
 }

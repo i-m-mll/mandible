@@ -8465,11 +8465,8 @@ export class RequestQueue {
     this.requireExternalEffects("Merged-branch removal");
     const listed = state[REMOVE_MERGED_BRANCHES_STEP]?.output?.branches;
     if (listed) return listed;
-    return listLandedBranches(
-      (await this.mergeLanding(request)).checkoutRoot,
-      request.head_branch ?? null,
-      await this.landedWorkUnitBranches(request, state.resolve_ancestry_work_units?.output?.resolved_work_unit_ids ?? []),
-    );
+    const { lanes, held } = await this.deliveredLanes(request);
+    return listLandedBranches((await this.mergeLanding(request)).checkoutRoot, request.head_branch ?? null, lanes, held);
   }
 
   private async removeLandedBranch(request: MandibleRequest, landing: MergeLanding, branch: BranchRemoval): Promise<BranchRemoval> {
@@ -8486,21 +8483,43 @@ export class RequestQueue {
     return { checkoutRoot: await checkoutTopLevel(cwd), target: request.base_branch, issueRefs: request.issue_closures ?? [] };
   }
 
-  /** Branches of this repository's work units that the request closes or resolved by ancestry. */
-  private async landedWorkUnitBranches(request: MandibleRequest, ancestryIds: readonly string[]): Promise<string[]> {
-    if (!this.tableExists("work_units")) return [];
-    const issueRefs = this.explicitClosureIssueRefs(request);
-    const ancestry = new Set(ancestryIds);
-    const rows = (this.db.prepare("SELECT id, issue_id, ledger_issue_id, repo_id, branch FROM work_units WHERE branch IS NOT NULL")
-      .all() as Array<{ id: string; issue_id: string | null; ledger_issue_id: string | null; repo_id: string; branch: string }>)
-      .filter(row => ancestry.has(row.id) || this.workUnitMatchesIssueRefs(row, issueRefs));
-    if (rows.length === 0) return [];
-    const identity = await observeRepoIdentities(this.db, [request.repo, ...rows.map(row => row.repo_id)],
-      [request.target_repo_root, request.cwd, ...rows.map(row => row.repo_id)], this.phaseAbort.signal);
+  /**
+   * The lanes a merge delivered, by registration: branches of this
+   * repository's resolved work units whose `parent_branch` chain reaches the
+   * head through resolved units. Ancestry never selects a lane. `held` names
+   * the branches an open or committed work unit of this repository still holds.
+   */
+  private async deliveredLanes(request: MandibleRequest): Promise<{ lanes: string[]; held: Set<string> }> {
+    const head = request.head_branch;
+    if (!head || !this.tableExists("work_units")) return { lanes: [], held: new Set() };
+    const rows = this.db.prepare(
+      "SELECT repo_id, branch, parent_branch, state FROM work_units WHERE branch IS NOT NULL AND state IN ('open', 'committed', 'resolved')",
+    ).all() as Array<{ repo_id: string; branch: string; parent_branch: string | null; state: string }>;
+    const beneath = (units: typeof rows) => {
+      const children = new Map<string, string[]>();
+      for (const row of units) {
+        if (row.state === "resolved" && row.parent_branch) children.set(row.parent_branch, [...children.get(row.parent_branch) ?? [], row.branch]);
+      }
+      const reached = new Set([head]);
+      const frontier = [head];
+      for (let parent = frontier.pop(); parent !== undefined; parent = frontier.pop()) {
+        for (const child of children.get(parent) ?? []) {
+          if (!reached.has(child)) frontier.push(child);
+          reached.add(child);
+        }
+      }
+      return reached;
+    };
+    const anyRepo = beneath(rows);
+    const relevant = rows.filter(row => anyRepo.has(row.branch));
+    if (relevant.length === 0) return { lanes: [], held: new Set() };
+    const identity = await observeRepoIdentities(this.db, [request.repo, ...relevant.map(row => row.repo_id)],
+      [request.target_repo_root, request.cwd, ...relevant.map(row => row.repo_id)], this.phaseAbort.signal);
     const sameRepo = requestRepoMatcher(this.db, request, identity);
-    return rows
-      .filter(row => sameRepo.matches(row.repo_id))
-      .map(row => row.branch);
+    const local = relevant.filter(row => sameRepo.matches(row.repo_id));
+    const reached = beneath(local);
+    reached.delete(head);
+    return { lanes: [...reached], held: new Set(local.filter(row => row.state !== "resolved").map(row => row.branch)) };
   }
 
   /**
