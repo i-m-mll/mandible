@@ -219,6 +219,8 @@ export const MIGRATIONS: readonly Migration[] = [
   SIGNED_AGENDAS_MIGRATION,
   AGENT_DISPATCH_STARTERS_MIGRATION,
   BACKUP_DESTINATION_MIGRATION,
+  // Merge resolution no longer scans work units by ancestry, so nothing retires them from it (issue caaa817).
+  { version: 301, name: "drop_work_unit_merge_scan_retirement", statements: ["ALTER TABLE work_units DROP COLUMN merge_scan_retired_at"] },
 ];
 
 /**
